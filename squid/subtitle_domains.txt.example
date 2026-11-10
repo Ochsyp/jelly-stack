@@ -1,8 +1,28 @@
 # Hostnames Bazarr's subtitle providers serve from, one per line, read by the
-# subtitle_domains ACL in squid/squid.conf. Copy this file to
-# subtitle_domains.txt on the host and list the hosts of the providers Bazarr
-# uses. A leading dot also matches every subdomain, for a provider that serves
-# its API and its downloads from different hosts or redirects its apex to www.
-# The copy is gitignored. Squid does not start while the file is missing.
-subtitles.invalid
-.subtitle-provider.invalid
+# subtitle_domains ACL in squid/squid.conf. Squid lets the apps on the stack
+# network open HTTPS tunnels to these hosts.
+#
+# To set it up on the host:
+#   1. Copy this file to squid/subtitle_domains.txt in /srv/jelly-stack. The
+#      copy is gitignored. Squid does not start while it is missing.
+#   2. For every provider enabled in Bazarr (Settings, Providers), add the hosts
+#      its API and its downloads come from, and replace the placeholder.
+#      .opensubtitles.com covers OpenSubtitles.com, whose API and download
+#      servers are subdomains of it.
+#   3. A leading dot matches the host and every subdomain, for a provider that
+#      splits its API from its downloads or redirects its apex to www. List a
+#      host with or without the dot, never both, and drop any host a dotted
+#      entry already covers. On the Squid 6 the stack runs, a bare host next to
+#      its dotted form, or a host listed before its dotted parent, stops Squid
+#      at start ("ERROR: ... is a subdomain of ...", then "FATAL: Bungled ...").
+#   4. Run `docker restart squid`: Squid reads the file when it starts. Then
+#      `docker logs --since 1m squid 2>&1 | grep -E 'FATAL|ERROR|is a subdomain of'`
+#      must print nothing.
+#
+# A host Squid still denies shows up in its access log as a CONNECT with
+# TCP_DENIED/403, followed by host:port. Add only the host, and only for lines
+# ending in :443: another port or a plain http:// request needs a rule in
+# squid.conf.
+#   sudo grep 'TCP_DENIED/403' /srv/jelly-stack/squid/log/access.log | grep CONNECT
+.opensubtitles.com
+.subtitles.example.invalid

@@ -30,7 +30,8 @@ Nothing deploys automatically. After a merge, bring `/srv/jelly-stack` on the ho
 
 Keep the stack's domain names, the subtitle, indexer and tracker sites, secrets, addresses and
 disk IDs out of the repository. They belong in `.env` or in the host-only files the README lists,
-each of which has a committed `.example`.
+each of which has a committed `.example`. The only sites the Squid list examples name are the
+neutral samples `indexers.prowlarr.com` and `.opensubtitles.com`.
 
 Commit no third-party file, whatever its licence. Download it on the host instead, pinned to a
 version and checked against a SHA-256 sum, as `scripts/fetch-community-dashboards.sh` does for
