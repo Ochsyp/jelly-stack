@@ -66,9 +66,10 @@ Compared with the files the host runs now:
   `update-firewall.service` and the reference crontab. `fstab` is now `host/fstab.example`, so
   its name says it is never installed as is. The crontab, the unit's `ExecStart`,
   `update-containers.sh` and `squid-watchdog.sh` call the scripts at their new paths.
-- Phase 22: Squid reads Bazarr's subtitle providers and the indexer and tracker sites from the
-  host-only files `squid/subtitle_domains.txt` and `squid/torrent_domains.txt`, each with a
-  committed `.example`, so the repository names none of them.
+- Phase 22: Squid reads Bazarr's subtitle providers and the indexer sites from the host-only
+  files `squid/subtitle_domains.txt` and `squid/torrent_domains.txt`, each with a committed
+  `.example`, so the repository names none of the sites the stack uses beyond the two neutral
+  samples in those examples.
 - Phase 22: once the fetch script has run, Node Exporter Full's data source variable no longer
   presets Prometheus; Grafana picks the first Prometheus data source, here the only one.
 - Phase 22: `.gitignore` ignores the `jackett/`, `jellyfin/`, `tdarr/` and `downloads/` trees
@@ -78,6 +79,12 @@ Compared with the files the host runs now:
   without a link while that repository is private.
 - Phase 22: the secret scan no longer uploads a SARIF artifact; its findings, with each secret
   redacted, stay in the job log and summary.
+- `squid/torrent_domains.txt.example` and `squid/subtitle_domains.txt.example` explain how to
+  fill the host-only lists: where each host comes from, the leading dot and the overlaps that
+  stop Squid 6 at start, how to apply a change and how to find a host Squid still denies. They
+  name no indexer, tracker or subtitle site beyond `indexers.prowlarr.com` and
+  `.opensubtitles.com`. Squid's comments no longer say it proxies the trackers, which
+  qBittorrent reaches directly.
 
 ### Removed
 

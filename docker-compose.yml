@@ -433,9 +433,9 @@ services:
         read_only: true
         bind:
           create_host_path: false
-      # Bazarr's subtitle providers and the indexer and tracker sites, host-only so
-      # the repository names none of them: copy squid/subtitle_domains.txt.example
-      # and squid/torrent_domains.txt.example. Squid refuses to start without them.
+      # Bazarr's subtitle providers and the indexer sites, as host-only lists: copy
+      # squid/subtitle_domains.txt.example and squid/torrent_domains.txt.example,
+      # which explain how to fill them. Squid refuses to start without them.
       - type: bind
         source: ${DOCKERCONFDIR}/squid/subtitle_domains.txt
         target: /etc/squid/subtitle_domains.txt

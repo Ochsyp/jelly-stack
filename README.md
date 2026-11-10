@@ -98,9 +98,10 @@ Kept out of git and created on the host:
   reach). Copy each `.example` and fill in the real names before `docker compose up`:
   Compose refuses to start Grafana, Prometheus and Squid while one is missing. nginx
   matches each vhost as `<service>.*`, so it needs no domain.
-- The subtitle, indexer and tracker sites Squid lets the apps reach, so the repository
-  names none: `squid/subtitle_domains.txt` and `squid/torrent_domains.txt`. Copy each
-  `.example` and list the real hosts; Squid does not start while one is missing.
+- The subtitle and indexer sites Squid lets the apps reach: `squid/subtitle_domains.txt` and
+  `squid/torrent_domains.txt`. The repository names none of them beyond the neutral samples
+  `indexers.prowlarr.com` and `.opensubtitles.com`. Copy each `.example`, which explains where
+  each host comes from, and list the real hosts; Squid does not start while one is missing.
 
 ## Related repositories
 

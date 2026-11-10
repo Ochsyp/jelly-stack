@@ -1,11 +1,33 @@
-# Hostnames of the indexer sites Prowlarr and Jackett search and of the
-# trackers they hand to qBittorrent, one per line, read by the torrent_domains
-# ACL in squid/squid.conf. Copy this file to torrent_domains.txt on the host and
-# list the hosts of the indexers set up in Prowlarr and Jackett and of the
-# trackers they hand to qBittorrent, keeping indexers.prowlarr.com, where
-# Prowlarr fetches its indexer definitions. A leading dot also matches every
-# subdomain, so a redirect from the apex to www. still matches. The copy is
-# gitignored. Squid does not start while the file is missing.
+# Hostnames of the indexer sites Prowlarr and Jackett search and of the hosts
+# their .torrent files come from, one per line, read by the torrent_domains ACL
+# in squid/squid.conf. Squid lets the apps on the stack network open HTTPS
+# tunnels to these hosts. qBittorrent reaches trackers and peers directly, so
+# tracker hosts need no entry.
+#
+# To set it up on the host:
+#   1. Copy this file to squid/torrent_domains.txt in /srv/jelly-stack. The
+#      copy is gitignored. Squid does not start while it is missing.
+#   2. Keep indexers.prowlarr.com: Prowlarr fetches its indexer definitions
+#      there.
+#   3. Replace the placeholders with the host of every indexer: the Base Url of
+#      each indexer in Prowlarr and the site link of each indexer in Jackett.
+#      Add the hosts an indexer serves its .torrent files from when they differ
+#      from the site itself.
+#   4. A leading dot matches the host and every subdomain, so a redirect from
+#      the apex to www. still matches. List a host with or without the dot,
+#      never both, and drop any host a dotted entry already covers. On the
+#      Squid 6 the stack runs, a bare host next to its dotted form, or a host
+#      listed before its dotted parent, stops Squid at start ("ERROR: ... is a
+#      subdomain of ...", then "FATAL: Bungled ...").
+#   5. Run `docker restart squid`: Squid reads the file when it starts. Then
+#      `docker logs --since 1m squid 2>&1 | grep -E 'FATAL|ERROR|is a subdomain of'`
+#      must print nothing.
+#
+# A host Squid still denies shows up in its access log as a CONNECT with
+# TCP_DENIED/403, followed by host:port. Add only the host, and only for lines
+# ending in :443: another port or a plain http:// request needs a rule in
+# squid.conf.
+#   sudo grep 'TCP_DENIED/403' /srv/jelly-stack/squid/log/access.log | grep CONNECT
 indexers.prowlarr.com
-indexer.invalid
-.tracker.invalid
+indexer.example.invalid
+.downloads.example.invalid
