@@ -1,0 +1,8 @@
+# yamllint settings for the configs in this repo. The relaxed preset turns most
+# layout rules into warnings; syntax errors, duplicate keys, undeclared aliases,
+# trailing spaces, CRLF line endings and a missing final newline still fail.
+extends: relaxed
+
+rules:
+  # Long PromQL, LogQL and comment lines are deliberate; wrapping them hurts.
+  line-length: disable

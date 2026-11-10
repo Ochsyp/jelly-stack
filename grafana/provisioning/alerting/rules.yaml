@@ -1,0 +1,1194 @@
+apiVersion: 1
+
+# ==============================================================================
+# HOW A RULE IN THIS FILE IS BUILT
+# ==============================================================================
+# Provisioned from disk, so every rule here is read-only in Grafana's UI: edit
+# this file and restart Grafana.
+#
+# A rule asks a question and tests the answer. Abridged from the real
+# disk-space rule further down:
+#
+#   - uid: jelly-stack-disk-space
+#     condition: C                       C's verdict becomes the alert state
+#     data:
+#       - refId: A                       the question -- PromQL, or LogQL
+#         expr: <fullness> > 90          against loki
+#       - *above_0_over_5m               the answer test, named; see THRESHOLDS
+#     for: 10m                           hold that long before firing (0m = now)
+#
+# Every series A returns becomes its own alert instance, and the labels it
+# carries are what {{ $labels.<name> }} interpolates into the annotations.
+#
+# Identical on every rule here: noDataState OK, because a series that vanishes
+# entirely is the *-down, *-stale and container-vanished rules' business;
+# execErrState Alerting; and a severity label that rides into the Discord
+# message. notification_settings names a receiver from contactpoints.yaml, plus
+# optionally a silence window from mutetimes.yaml.
+
+
+# ==============================================================================
+# THRESHOLDS
+# ==============================================================================
+# The refId C blocks: a handful of distinct ones cover every rule, so each is
+# defined once here and referenced as `- *name`. Names read "fires when the
+# value is <x>, looking back <y>"; each block's own comment says what it suits
+# and which rules use it.
+#
+# The lookback is convention, not mechanism -- Grafana evaluates an expression
+# node over whatever refId A returned. It is kept equal to that rule's refId A
+# `from` so the two never appear to disagree.
+#
+# Grafana reads this file with a non-strict yaml.Unmarshal, so it ignores this
+# key; YAML resolves the aliases before Grafana sees any of it.
+x-thresholds:
+
+  # The workhorse: fires on any value above zero. Suits counting queries, where
+  # one matching log line is already the alert, and queries carrying their own
+  # `> x` bound, where surviving the comparison implies being above zero.
+  # Used by: cron-error, container-error, container-critical, disk-space,
+  # mount-missing, disk-forecast, cpu-critical, memory-critical, app-log-error,
+  # promtail-dropped, tunnel-config-changed.
+  above_0_over_5m: &above_0_over_5m
+    refId: C
+    relativeTimeRange:
+      from: 300
+      to: 0
+    datasourceUid: __expr__
+    model:
+      type: threshold
+      expression: A
+      conditions:
+        - evaluator:
+            type: gt
+            params: [0]
+          operator:
+            type: and
+          query:
+            params: ["A"]
+          reducer:
+            type: last
+          type: query
+      refId: C
+
+  # For the 0/1 health metrics and the tunnel's connection count -- anything
+  # whose alerting value is zero. These cannot use `== 0` in the query with an
+  # above-zero threshold: the survivor keeps the value 0, which no `gt 0` will
+  # ever match, and the rule silently never fires.
+  # Used by: svc-down, exporter-down, pihole-disabled, tunnel-down.
+  below_1_over_5m: &below_1_over_5m
+    refId: C
+    relativeTimeRange:
+      from: 300
+      to: 0
+    datasourceUid: __expr__
+    model:
+      type: threshold
+      expression: A
+      conditions:
+        - evaluator:
+            type: lt
+            params: [1]
+          operator:
+            type: and
+          query:
+            params: ["A"]
+          reducer:
+            type: last
+          type: query
+      refId: C
+
+  # Certificate expiry, where refId A yields days remaining and the bound is
+  # therefore in days. Below-form on purpose: an expired certificate is negative
+  # days, which stays inside this threshold but would fall outside a `< 14` kept
+  # in the query paired with `gt 0`.
+  # Used by: cert-expiry, internal-cert-expiry.
+  below_14_over_5m: &below_14_over_5m
+    refId: C
+    relativeTimeRange:
+      from: 300
+      to: 0
+    datasourceUid: __expr__
+    model:
+      type: threshold
+      expression: A
+      conditions:
+        - evaluator:
+            type: lt
+            params: [14]
+          operator:
+            type: and
+          query:
+            params: ["A"]
+          reducer:
+            type: last
+          type: query
+      refId: C
+
+  # above_0 over a longer lookback, for the rules whose queries already span 15
+  # minutes: the cron heartbeat's and the container logs' absence windows, and
+  # the disk busy-time rate.
+  # Used by: cron-canary, container-logs-absent, disk-busy.
+  above_0_over_15m: &above_0_over_15m
+    refId: C
+    relativeTimeRange:
+      from: 900
+      to: 0
+    datasourceUid: __expr__
+    model:
+      type: threshold
+      expression: A
+      conditions:
+        - evaluator:
+            type: gt
+            params: [0]
+          operator:
+            type: and
+          query:
+            params: ["A"]
+          reducer:
+            type: last
+          type: query
+      refId: C
+
+  # above_0 over an hour, matching the crash-loop rule's `changes(...[1h])`.
+  # Used by: container-crashloop.
+  above_0_over_1h: &above_0_over_1h
+    refId: C
+    relativeTimeRange:
+      from: 3600
+      to: 0
+    datasourceUid: __expr__
+    model:
+      type: threshold
+      expression: A
+      conditions:
+        - evaluator:
+            type: gt
+            params: [0]
+          operator:
+            type: and
+          query:
+            params: ["A"]
+          reducer:
+            type: last
+          type: query
+      refId: C
+
+  # above_0 over six hours, matching the `offset 6h` in the container-vanished
+  # query: the same span the rule compares today's containers against.
+  # Used by: container-vanished.
+  above_0_over_6h: &above_0_over_6h
+    refId: C
+    relativeTimeRange:
+      from: 21600
+      to: 0
+    datasourceUid: __expr__
+    model:
+      type: threshold
+      expression: A
+      conditions:
+        - evaluator:
+            type: gt
+            params: [0]
+          operator:
+            type: and
+          query:
+            params: ["A"]
+          reducer:
+            type: last
+          type: query
+      refId: C
+
+  # above_0 over 26 hours, matching the daily-job staleness queries: a full day
+  # plus slack, so a late-finishing job does not page before the next one runs.
+  # Used by: backup-stale, container-update-stale, host-update-stale.
+  above_0_over_26h: &above_0_over_26h
+    refId: C
+    relativeTimeRange:
+      from: 93600
+      to: 0
+    datasourceUid: __expr__
+    model:
+      type: threshold
+      expression: A
+      conditions:
+        - evaluator:
+            type: gt
+            params: [0]
+          operator:
+            type: and
+          query:
+            params: ["A"]
+          reducer:
+            type: last
+          type: query
+      refId: C
+
+
+# ==============================================================================
+# REMOVED RULES
+# ==============================================================================
+# Provisioning never deletes a rule just because it left this file, so a removed
+# rule's uid stays listed here until the Pi has started once without it.
+deleteRules:
+  - orgId: 1
+    # Replaced by jelly-stack-disk-busy: load average counts tdarr-node's
+    # throttled ffmpeg threads, so it read as overload on a responsive host.
+    uid: jelly-stack-load-high
+
+
+# ==============================================================================
+# ALERT RULES
+# ==============================================================================
+# Evaluated as one group every `interval`. Each rule is introduced by a banner
+# carrying its title and severity, then what it watches and why that matters.
+# Comments further inside a rule cover the specific field they sit above.
+groups:
+  - orgId: 1
+    name: jelly-stack-alerts
+    folder: Jelly Stack
+    interval: 1m
+    rules:
+      # ------------------------------------------------------------------
+      # Monitored service is down                               [critical]
+      # ------------------------------------------------------------------
+      # A monitored URL stopped answering its HTTP probe -- any internal
+      # service page or either public domain. Held 2m so a container
+      # restart does not page.
+      - uid: jelly-stack-svc-down
+        title: Monitored service is down
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus
+            model:
+              # Unfiltered, so both blackbox jobs are covered by one rule.
+              expr: probe_success
+              instant: true
+              refId: A
+          - *below_1_over_5m
+        noDataState: OK
+        execErrState: Alerting
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "[{{ $labels.job }}] {{ $labels.instance }} failed its blackbox probe (probe_success=0)"
+        notification_settings:
+          receiver: discord
+          mute_time_intervals:
+            - nightly-maintenance
+
+      # ------------------------------------------------------------------
+      # Exporter or agent is down                                [warning]
+      # ------------------------------------------------------------------
+      # Prometheus cannot scrape a target, so the metrics feeding the other
+      # rules here are going stale. This is the rule that catches the
+      # monitoring going blind rather than a service failing.
+      - uid: jelly-stack-exporter-down
+        title: Exporter or agent is down
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus
+            model:
+              # Blackbox jobs excluded: for them `up` only says the exporter
+              # answered, and the probe result is jelly-stack-svc-down's to report.
+              expr: up{job!~"blackbox-internal|blackbox-external"}
+              instant: true
+              refId: A
+          - *below_1_over_5m
+        noDataState: OK
+        execErrState: Alerting
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Prometheus job \"{{ $labels.job }}\" (instance {{ $labels.instance }}) hasn't been scraped successfully in at least 5 minutes"
+        notification_settings:
+          receiver: discord
+          mute_time_intervals:
+            - nightly-maintenance
+
+      # ------------------------------------------------------------------
+      # Cron or update script reported an error                  [warning]
+      # ------------------------------------------------------------------
+      # Anything shipping under job="jelly-stack-cron" logged an [ERROR] --
+      # the nightly backup and update scripts, the cron heartbeat, and
+      # update-firewall, which is a boot-time systemd unit rather than cron.
+      # Fires at once, since these run unattended.
+      - uid: jelly-stack-cron-error
+        title: Cron or update script reported an error
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: loki
+            model:
+              # The regexp lifts the message text into a label, which is what
+              # lets the summary below quote it.
+              expr: 'count_over_time({job="jelly-stack-cron"} |= "[ERROR]" | regexp `\[ERROR\]\s+\[[^\]]+\]\s+(?P<message>.*)` [5m])'
+              queryType: instant
+              refId: A
+          - *above_0_over_5m
+        noDataState: OK
+        execErrState: Alerting
+        for: 0m
+        labels:
+          severity: warning
+        annotations:
+          summary: "[{{ $labels.script }}] {{ $labels.message }}"
+        notification_settings:
+          receiver: discord
+
+      # ------------------------------------------------------------------
+      # Container logged an error                                [warning]
+      # ------------------------------------------------------------------
+      # A container has been logging at error level without let-up for five
+      # minutes. Deliberately blind to bursts: a restart or a brief upstream
+      # failure is normal here and should not page.
+      - uid: jelly-stack-container-error
+        title: Container logged an error
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: loki
+            model:
+              # Three benign strings are filtered out; each is continuous or
+              # recurring enough to hold the window open on its own.
+              # detected_level comes from Promtail's per-container level parsing,
+              # not from Loki guessing at the message body. Summed per container,
+              # since per-message instances of varying lines never last the `for`.
+              expr: 'sum by (container) (count_over_time({job="docker-containers"} != "BAZARR Error (Path does not exist)" != "gce.go:45] Error while reading product_name" != "caller=scheduler_processor.go" | detected_level="error" [2m]))'
+              queryType: instant
+              refId: A
+          - *above_0_over_5m
+        noDataState: OK
+        execErrState: Alerting
+        # The query's [2m] window must stay shorter than this `for`, or a
+        # single burst keeps the count above zero long enough to fire anyway.
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "[{{ $labels.container }}] has logged errors without let-up for 5+ minutes -- see the Jelly Stack logs dashboard"
+        notification_settings:
+          receiver: discord
+          mute_time_intervals:
+            - nightly-maintenance
+
+      # ------------------------------------------------------------------
+      # Fatal or critical log line                              [critical]
+      # ------------------------------------------------------------------
+      # A container or app log file wrote a line at its most severe level.
+      # The error rule above waits five sustained minutes and matches only
+      # "error", so a one-off fatal crash would never page through it.
+      - uid: jelly-stack-container-critical
+        title: Fatal or critical log line
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: loki
+            model:
+              # Covers the containers with a Promtail level block, which maps each
+              # format's top level (Fatal, FTL, CRITICAL, F, (C)) to "critical".
+              # Loki's own guess for the rest says "fatal" and is left out: Pi-hole
+              # logs a harmless git "fatal:" daily. Servarr logs a failed UI API
+              # call at Fatal, which the UI already shows, so those are filtered.
+              expr: 'sum by (job, container, app) (count_over_time({job=~"docker-containers|app-logs"} != "ErrorPipeline: Request Failed" | detected_level="critical" [5m]))'
+              queryType: instant
+              refId: A
+          - *above_0_over_5m
+        noDataState: OK
+        execErrState: Alerting
+        for: 0m
+        labels:
+          severity: critical
+        annotations:
+          summary: "[{{ or $labels.container $labels.app }}] logged a fatal or critical line -- see the Jelly Stack logs dashboard"
+        notification_settings:
+          receiver: discord
+          mute_time_intervals:
+            - nightly-maintenance
+
+      # ------------------------------------------------------------------
+      # Indexer failing                                          [warning]
+      # ------------------------------------------------------------------
+      # The *arr apps report indexer trouble at warn, so the error rule above
+      # is blind to it and a dead indexer means no downloads while nothing
+      # pages. Jackett is left out on purpose: it logs the same failures at
+      # error level, so container-error already covers it.
+      - uid: jelly-stack-indexer-failing
+        title: Indexer failing
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: loki
+            model:
+              # A long window carrying its own bound, unlike container-error's
+              # short one: these lines appear once per RSS sync, so a count over
+              # a couple of minutes sits at zero between syncs and would never
+              # hold `for` open. Four in an hour is a repeat failure, not a blip.
+              expr: 'sum by (container) (count_over_time({container=~"prowlarr|sonarr|radarr|bazarr"} |~ "No available indexers|Unable to connect to indexer|has been disabled" [1h])) > 3'
+              queryType: instant
+              refId: A
+          - *above_0_over_5m
+        noDataState: OK
+        execErrState: Alerting
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "[{{ $labels.container }}] repeated indexer failures in the last hour -- searches may be returning nothing"
+        notification_settings:
+          receiver: discord
+          mute_time_intervals:
+            - nightly-maintenance
+
+      # ------------------------------------------------------------------
+      # Container is crash-looping                              [critical]
+      # ------------------------------------------------------------------
+      # A container restarted more than twice in an hour, which means it is
+      # failing and being restarted rather than running. Distinct from the
+      # error rule: a crash-looping container may log nothing at all.
+      - uid: jelly-stack-container-crashloop
+        title: Container is crash-looping
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 3600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              # The CPU counter starts over on every start, which resets() counts;
+              # container_start_time_seconds marks creation and never moves on an
+              # in-place restart, the kind restart: unless-stopped does. name!=""
+              # drops cAdvisor's non-container cgroups.
+              expr: max by (name) (resets(container_cpu_usage_seconds_total{name!=""}[1h])) > 2
+              instant: true
+              refId: A
+          - *above_0_over_1h
+        noDataState: OK
+        execErrState: Alerting
+        for: 0m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Container \"{{ $labels.name }}\" has restarted more than twice in the last hour"
+        notification_settings:
+          receiver: discord
+          mute_time_intervals:
+            - nightly-maintenance
+
+      # ------------------------------------------------------------------
+      # Container has vanished                                   [warning]
+      # ------------------------------------------------------------------
+      # A container that was running six hours ago is gone now. The two rules
+      # either side of this one cannot see that: crash-looping needs restarts
+      # to count, and healthcheck-failing needs a container_health_state of 0,
+      # which a container that no longer exists does not report at all.
+      # Self-clears once the disappearance is older than the offset, so an
+      # intentional removal stops alerting on its own rather than needing a
+      # silence.
+      - uid: jelly-stack-container-vanished
+        title: Container has vanished
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 21600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              # Keyed on `name`, not container id, so recreating a container
+              # during an update reads as the same one and not a disappearance.
+              # container_last_seen rather than container_health_state: every
+              # container has one, healthcheck or not.
+              expr: count by (name) (container_last_seen{name!=""} offset 6h) unless count by (name) (container_last_seen{name!=""})
+              instant: true
+              refId: A
+          - *above_0_over_6h
+        noDataState: OK
+        execErrState: Alerting
+        # Long enough to ride out an ordinary restart, which takes seconds.
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Container \"{{ $labels.name }}\" was running six hours ago and is gone now"
+        notification_settings:
+          receiver: discord
+          mute_time_intervals:
+            - nightly-maintenance
+
+      # ------------------------------------------------------------------
+      # Container healthcheck failing                            [warning]
+      # ------------------------------------------------------------------
+      # A container's own healthcheck has been failing for five minutes.
+      # Nothing acts on health otherwise -- restart: unless-stopped ignores
+      # it -- so a check that has been broken since it was written stays
+      # broken silently. Warning, not critical: a failing check often means
+      # the check is wrong rather than the service.
+      - uid: jelly-stack-container-unhealthy
+        title: Container healthcheck failing
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus
+            model:
+              # container_health_state is 1 healthy, 0 unhealthy, and -1 for a
+              # container declaring no healthcheck, which is still most of them.
+              # count() turns the match into a value above zero while keeping
+              # `name` for the summary. Only a container that reports 0 matches:
+              # one that has disappeared has no series here at all.
+              expr: count by (name) (container_health_state{name!=""} == 0)
+              instant: true
+              refId: A
+          - *above_0_over_5m
+        noDataState: OK
+        execErrState: Alerting
+        # Long enough for a recreated container's stale series to age out, which
+        # would otherwise report the old and new container at once.
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Container \"{{ $labels.name }}\" is reporting unhealthy"
+        notification_settings:
+          receiver: discord
+          mute_time_intervals:
+            - nightly-maintenance
+
+      # ------------------------------------------------------------------
+      # Disk space critically low                               [critical]
+      # ------------------------------------------------------------------
+      # A real filesystem passed 90% full. Downloads and transcodes fill the
+      # media volume fastest, and every *arr app keeps its state in SQLite,
+      # which starts failing writes the moment the disk is full.
+      - uid: jelly-stack-disk-space
+        title: Disk space critically low
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus
+            model:
+              # The fstype filter drops RAM-backed and container-layer mounts.
+              # Partitioned loop devices (loopNpM) are image-backup's shrunk image,
+              # mounted 100% full by design; the downloads and Jellyfin-config
+              # images are plain loopN and stay in. /etc/* are node-exporter's own
+              # bind mounts of the root filesystem, which would page it four times.
+              expr: (1 - (node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs", device!~"/dev/loop[0-9]+p[0-9]+", mountpoint!~"/etc/.+"} / node_filesystem_size_bytes{fstype!~"tmpfs|overlay|squashfs", device!~"/dev/loop[0-9]+p[0-9]+", mountpoint!~"/etc/.+"})) * 100 > 90
+              instant: true
+              refId: A
+          - *above_0_over_5m
+        noDataState: OK
+        execErrState: Alerting
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Filesystem {{ $labels.mountpoint }} on {{ $labels.instance }} is over 90% full"
+        notification_settings:
+          receiver: discord
+
+      # ------------------------------------------------------------------
+      # Data mount missing                                      [critical]
+      # ------------------------------------------------------------------
+      # The USB media disk or one of the two loop images is not mounted. The
+      # mounts are nofail, so the host boots without them and the containers
+      # then write into the empty mountpoint on the root filesystem.
+      - uid: jelly-stack-mount-missing
+        title: Data mount missing
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus
+            model:
+              # absent() keeps the mountpoint from its matcher, so each missing
+              # mount is its own instance. Silent while node-exporter itself is
+              # down, which is jelly-stack-exporter-down's to report.
+              expr: >-
+                (absent(node_filesystem_size_bytes{mountpoint="/mnt/media"})
+                or absent(node_filesystem_size_bytes{mountpoint="/mnt/downloads"})
+                or absent(node_filesystem_size_bytes{mountpoint="/mnt/jellyfin-config"}))
+                and on() up{job="node"} == 1
+              instant: true
+              refId: A
+          - *above_0_over_5m
+        noDataState: OK
+        execErrState: Alerting
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.mountpoint }} is not mounted or not readable -- check the disk; containers may be writing into the empty mountpoint on the root filesystem"
+        notification_settings:
+          receiver: discord
+
+      # ------------------------------------------------------------------
+      # Disk forecast to fill within 12 hours                    [warning]
+      # ------------------------------------------------------------------
+      # At the last six hours' rate, a filesystem runs out of space within
+      # twelve. The 90% rule above fires too late for the downloads image,
+      # which goes from 90% to full within hours when several torrents start.
+      - uid: jelly-stack-disk-forecast
+        title: Disk forecast to fill within 12 hours
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus
+            model:
+              # The 6h trend says where the disk is heading; the 1h one must agree,
+              # or a single large batch that already finished keeps the 6h
+              # regression negative for hours. count() keeps the mountpoint and
+              # turns the match into a value above zero.
+              expr: >-
+                count by (mountpoint) (
+                  (predict_linear(node_filesystem_avail_bytes{mountpoint=~"/|/mnt/media|/mnt/downloads|/mnt/jellyfin-config"}[6h], 12 * 3600) < 0)
+                  and (predict_linear(node_filesystem_avail_bytes{mountpoint=~"/|/mnt/media|/mnt/downloads|/mnt/jellyfin-config"}[1h], 12 * 3600) < 0)
+                )
+              instant: true
+              refId: A
+          - *above_0_over_5m
+        noDataState: OK
+        execErrState: Alerting
+        # A 30m hold rides out a burst that slows before it matters.
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.mountpoint }} is on course to run out of space within 12 hours"
+        notification_settings:
+          receiver: discord
+
+      # ------------------------------------------------------------------
+      # SSL certificate expiring soon                            [warning]
+      # ------------------------------------------------------------------
+      # The certificate Cloudflare presents at its edge for the public domain has
+      # under 14 days left. Cloudflare renews this, so firing means their
+      # automation has stalled -- it is a prompt to go and look, not
+      # something renewable from here. Contrast the internal-cert rule.
+      - uid: jelly-stack-cert-expiry
+        title: SSL certificate expiring soon
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus
+            model:
+              # Value is days remaining, so the bound lives in the threshold:
+              # `< 14` in the query would exclude negative days, i.e. an already
+              # expired cert. The probe_success join drops unreachable targets.
+              expr: ((probe_ssl_earliest_cert_expiry{job="blackbox-external"} - time()) / 86400) and (probe_success{job="blackbox-external"} == 1)
+              instant: true
+              refId: A
+          - *below_14_over_5m
+        noDataState: OK
+        execErrState: Alerting
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The SSL certificate for {{ $labels.instance }} expires in less than 14 days"
+        notification_settings:
+          receiver: discord
+
+      # ------------------------------------------------------------------
+      # Host CPU usage critical                                  [warning]
+      # ------------------------------------------------------------------
+      # The host is above 90% CPU for ten minutes with tdarr-node's share
+      # discounted, so a transcode running flat out -- which is its normal
+      # state -- cannot trigger it on its own.
+      - uid: jelly-stack-cpu-critical
+        title: Host CPU usage critical
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus
+            model:
+              # cAdvisor's rate() counts cores in use while node-exporter's term
+              # is a 0-100 percentage, hence the division by core count.
+              # `or vector(0)` stops a halted tdarr-node emptying the whole expr.
+              expr: >-
+                (100 - (avg(rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100))
+                -
+                ((sum(rate(container_cpu_usage_seconds_total{name="tdarr-node"}[5m]))
+                / count(node_cpu_seconds_total{mode="idle"}) * 100) or vector(0))
+                > 90
+              instant: true
+              refId: A
+          - *above_0_over_5m
+        noDataState: OK
+        execErrState: Alerting
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Host CPU usage excluding tdarr-node has been above 90% for 10+ minutes. Transcoding is subtracted out, so this means something other than Tdarr is saturating the CPU."
+        notification_settings:
+          receiver: discord
+          mute_time_intervals:
+            - nightly-maintenance
+
+      # ------------------------------------------------------------------
+      # Host memory usage critical                               [warning]
+      # ------------------------------------------------------------------
+      # MemAvailable is under 10% for ten minutes. That is not yet the OOM
+      # killer -- which fires nearer zero, after reclaim fails -- but it is
+      # the margin disappearing on a host with no swap headroom.
+      - uid: jelly-stack-memory-critical
+        title: Host memory usage critical
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus
+            model:
+              # MemAvailable rather than MemFree, so page cache and reclaimable
+              # slab are not counted as used -- on this host they are most of it.
+              expr: ((1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)) * 100) > 90
+              instant: true
+              refId: A
+          - *above_0_over_5m
+        noDataState: OK
+        execErrState: Alerting
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Host memory usage has been above 90% for 10+ minutes"
+        notification_settings:
+          receiver: discord
+
+      # ------------------------------------------------------------------
+      # Pi-hole is disabled                                      [warning]
+      # ------------------------------------------------------------------
+      # DNS blocking has been switched off. The UI offers a timed disable
+      # but defaults to indefinite, so this is what catches one left on.
+      # Affects the LAN and the containers pinned to it as resolver --
+      # qbittorrent, squid and blackbox-exporter.
+      - uid: jelly-stack-pihole-disabled
+        title: Pi-hole is disabled
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus
+            model:
+              # 1 while Pi-hole is blocking, 0 once it is switched off.
+              expr: pihole_status
+              instant: true
+              refId: A
+          - *below_1_over_5m
+        noDataState: OK
+        execErrState: Alerting
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Pi-hole ad-blocking is disabled"
+        notification_settings:
+          receiver: discord
+
+      # ------------------------------------------------------------------
+      # App internal log reported an error                       [warning]
+      # ------------------------------------------------------------------
+      # The container rule's blind spot: apps whose real logging goes to a
+      # file rather than stdout -- the Jellyfin Enhanced plugin, ffsubsync
+      # and qBittorrent, whose stdout carries almost nothing.
+      - uid: jelly-stack-app-log-error
+        title: App internal log reported an error
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: loki
+            model:
+              # Same query shape as jelly-stack-container-error, over job="app-logs".
+              # qBittorrent's file-error lines are left to the disk rules: they
+              # recur every few minutes while a disk is full, so this would flap.
+              expr: 'sum by (app) (count_over_time({job="app-logs"} != "File error alert" | detected_level="error" [2m]))'
+              queryType: instant
+              refId: A
+          - *above_0_over_5m
+        noDataState: OK
+        execErrState: Alerting
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "[{{ $labels.app }}] has logged errors without let-up for 5+ minutes -- see the Jelly Stack logs dashboard"
+        notification_settings:
+          receiver: discord
+          mute_time_intervals:
+            - nightly-maintenance
+
+      # ------------------------------------------------------------------
+      # Nightly backup hasn't succeeded recently                [critical]
+      # ------------------------------------------------------------------
+      # The 03:00 image backup has not logged a success line in 26 hours.
+      # Catches the silent failure the cron-error rule cannot: a job that
+      # never ran logs nothing at all, so only its absence is evidence.
+      - uid: jelly-stack-backup-stale
+        title: Nightly backup hasn't succeeded recently
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 93600
+              to: 0
+            datasourceUid: loki
+            model:
+              # absent_over_time returns 1 when the stream is silent. 26h is a
+              # full day plus slack for a long-running backup.
+              expr: 'absent_over_time({job="jelly-stack-cron", script="image-backup"} |= "Backup finished successfully" [26h])'
+              queryType: instant
+              refId: A
+          - *above_0_over_26h
+        noDataState: OK
+        execErrState: Alerting
+        for: 0m
+        labels:
+          severity: critical
+        annotations:
+          summary: "image-backup hasn't logged a successful completion in over 26 hours -- it should run nightly at 03:00"
+        notification_settings:
+          receiver: discord
+
+      # ------------------------------------------------------------------
+      # Daily container update hasn't succeeded recently         [warning]
+      # ------------------------------------------------------------------
+      # The 05:07 image pull has not logged a success line in 26 hours, so
+      # containers are drifting behind on security updates.
+      - uid: jelly-stack-container-update-stale
+        title: Daily container update hasn't succeeded recently
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 93600
+              to: 0
+            datasourceUid: loki
+            model:
+              # See jelly-stack-backup-stale for the absent_over_time shape.
+              expr: 'absent_over_time({job="jelly-stack-cron", script="update-containers"} |= "Jelly Stack update complete" [26h])'
+              queryType: instant
+              refId: A
+          - *above_0_over_26h
+        noDataState: OK
+        execErrState: Alerting
+        for: 0m
+        labels:
+          severity: warning
+        annotations:
+          summary: "update-containers.sh hasn't logged a successful completion in over 26 hours -- it should run nightly at 05:07"
+        notification_settings:
+          receiver: discord
+
+      # ------------------------------------------------------------------
+      # Daily host update hasn't succeeded recently              [warning]
+      # ------------------------------------------------------------------
+      # The 06:00 apt upgrade has not logged a success line in 26 hours, so
+      # the host OS is drifting behind on security updates.
+      - uid: jelly-stack-host-update-stale
+        title: Daily host update hasn't succeeded recently
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 93600
+              to: 0
+            datasourceUid: loki
+            model:
+              # See jelly-stack-backup-stale for the absent_over_time shape.
+              expr: 'absent_over_time({job="jelly-stack-cron", script="update-host"} |= "Host update complete" [26h])'
+              queryType: instant
+              refId: A
+          - *above_0_over_26h
+        noDataState: OK
+        execErrState: Alerting
+        for: 0m
+        labels:
+          severity: warning
+        annotations:
+          summary: "update-host.sh hasn't logged a successful completion in over 26 hours -- it should run nightly at 06:00"
+        notification_settings:
+          receiver: discord
+
+      # ------------------------------------------------------------------
+      # Cron scheduler may be down                              [critical]
+      # ------------------------------------------------------------------
+      # The 5-minute heartbeat crontab writes has gone quiet. This is the
+      # watchdog over the three *-stale rules above: if cron itself is dead
+      # they only notice a day later, and this notices in fifteen minutes.
+      - uid: jelly-stack-cron-canary
+        title: Cron scheduler may be down
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 900
+              to: 0
+            datasourceUid: loki
+            model:
+              # See jelly-stack-backup-stale for the absent_over_time shape.
+              expr: 'absent_over_time({job="jelly-stack-cron", script="cron-canary"} [15m])'
+              queryType: instant
+              refId: A
+          - *above_0_over_15m
+        noDataState: OK
+        execErrState: Alerting
+        for: 0m
+        labels:
+          severity: critical
+        annotations:
+          summary: "The cron heartbeat (written every 5 minutes from crontab) hasn't logged anything in 15 minutes -- cron itself, or the whole host, may be down"
+        notification_settings:
+          receiver: discord
+
+      # ------------------------------------------------------------------
+      # Internal SSL certificate expiring soon                   [warning]
+      # ------------------------------------------------------------------
+      # One of the three TLS probes has under 14 days left: nginx's cert for
+      # the two LAN TLS vhosts, or Jellyfin's own on :8920. Nothing renews
+      # either automatically. The tunnel is unaffected: its dashboard-managed
+      # ingress dials Jellyfin with noTLSVerify, and cloudflared/config.yml is
+      # not in force.
+      - uid: jelly-stack-internal-cert-expiry
+        title: Internal SSL certificate expiring soon
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus
+            model:
+              # Bound lives in the threshold -- see jelly-stack-cert-expiry.
+              expr: ((probe_ssl_earliest_cert_expiry{job="blackbox-internal"} - time()) / 86400) and (probe_success{job="blackbox-internal"} == 1)
+              instant: true
+              refId: A
+          - *below_14_over_5m
+        noDataState: OK
+        execErrState: Alerting
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The internal SSL certificate for {{ $labels.instance }} (likely the self-signed Jellyfin cert) expires in less than 14 days"
+        notification_settings:
+          receiver: discord
+
+      # ------------------------------------------------------------------
+      # Promtail is dropping log lines                           [warning]
+      # ------------------------------------------------------------------
+      # Promtail is losing log lines before they reach Loki. Sustained, it
+      # blinds every log-based rule here in the worst way -- absence of
+      # errors looks identical to a healthy stack.
+      - uid: jelly-stack-promtail-dropped
+        title: Promtail is dropping log lines
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus
+            model:
+              # Any drop at all in five minutes, not a rate: losing log lines
+              # is never normal here.
+              expr: increase(promtail_dropped_entries_total[5m]) > 0
+              instant: true
+              refId: A
+          - *above_0_over_5m
+        noDataState: OK
+        execErrState: Alerting
+        for: 0m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Promtail has dropped log entries in the last 5 minutes -- the logging pipeline may be degraded (check Loki disk space/ingestion limits)"
+        notification_settings:
+          receiver: discord
+
+      # ------------------------------------------------------------------
+      # Container logs stopped arriving                          [warning]
+      # ------------------------------------------------------------------
+      # No container has shipped a single line for 15 minutes. Docker
+      # discovery in Promtail has stalled or lost the socket, and every
+      # log-based rule here now reads silence as health.
+      - uid: jelly-stack-container-logs-absent
+        title: Container logs stopped arriving
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 900
+              to: 0
+            datasourceUid: loki
+            model:
+              # The stack writes over a thousand lines in any 15 minutes, so a
+              # gap this long is a broken pipeline, not a quiet stack.
+              expr: 'absent_over_time({job="docker-containers"} [15m])'
+              queryType: instant
+              refId: A
+          - *above_0_over_15m
+        noDataState: OK
+        execErrState: Alerting
+        for: 0m
+        labels:
+          severity: warning
+        annotations:
+          summary: "No container log line has reached Loki in 15 minutes -- log-based alerts are blind until Promtail ships again"
+        notification_settings:
+          receiver: discord
+          mute_time_intervals:
+            - nightly-maintenance
+
+      # ------------------------------------------------------------------
+      # Cloudflare Tunnel has no active connections             [critical]
+      # ------------------------------------------------------------------
+      # cloudflared holds no connection to the Cloudflare edge, so
+      # everything on the public domain is unreachable from outside the LAN even
+      # though every service behind it is running normally.
+      - uid: jelly-stack-tunnel-down
+        title: Cloudflare Tunnel has no active connections
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus
+            model:
+              # Counts live edge connections; cloudflared normally holds four.
+              # Not ha_connections, which can sit at 1 while every dial fails.
+              # A cloudflared that never connects exports no series at all, so
+              # the zero is synthesised -- but only while the scrape works, as
+              # an unscrapeable cloudflared is jelly-stack-exporter-down's.
+              expr: count(cloudflared_tunnel_server_locations == 1) or (vector(0) and on() up{job="cloudflared"} == 1)
+              instant: true
+              refId: A
+          - *below_1_over_5m
+        noDataState: OK
+        execErrState: Alerting
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "cloudflared has zero active connections to the Cloudflare edge -- the public Jellyfin and Seerr hostnames are likely unreachable from outside"
+        notification_settings:
+          receiver: discord
+          mute_time_intervals:
+            - nightly-maintenance
+
+      # ------------------------------------------------------------------
+      # Tunnel configuration changed                             [warning]
+      # ------------------------------------------------------------------
+      # The public ingress changed. The tunnel is managed in the Cloudflare
+      # dashboard, not in this repo, so this is the only record that anyone
+      # changed what the public domain exposes.
+      - uid: jelly-stack-tunnel-config-changed
+        title: Tunnel configuration changed
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus
+            model:
+              # The version cloudflared received is newer than any in the day
+              # before. A cloudflared restart briefly reports 0 and then the same
+              # version again, which this does not count.
+              expr: max_over_time(cloudflared_orchestration_config_version[10m]) > max_over_time(cloudflared_orchestration_config_version[1d] offset 10m)
+              instant: true
+              refId: A
+          - *above_0_over_5m
+        noDataState: OK
+        execErrState: Alerting
+        for: 0m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'The Cloudflare tunnel received configuration version {{ printf "%.0f" $values.A.Value }} -- check what the public Jellyfin and Seerr hostnames now expose'
+        notification_settings:
+          receiver: discord
+
+      # ------------------------------------------------------------------
+      # Disk I/O saturated                                       [warning]
+      # ------------------------------------------------------------------
+      # The root NVMe or a USB disk averaged over 90% busy across fifteen
+      # minutes, held for fifteen more, so every container waiting on it
+      # stalls. The CPU rule cannot see this, and load average cannot be used
+      # here: it counts tdarr-node's throttled ffmpeg threads as overload.
+      - uid: jelly-stack-disk-busy
+        title: Disk I/O saturated
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 900
+              to: 0
+            datasourceUid: prometheus
+            model:
+              # io_time counts seconds the device had requests in flight, so its
+              # rate is the fraction of time busy. sd* letters follow USB
+              # discovery order, so every one is matched rather than sda alone.
+              expr: rate(node_disk_io_time_seconds_total{device=~"nvme0n1|sd[a-z]+"}[15m]) > 0.9
+              instant: true
+              refId: A
+          - *above_0_over_15m
+        noDataState: OK
+        execErrState: Alerting
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Disk {{ $labels.device }} has been more than 90% busy for 30+ minutes -- containers waiting on it are stalling"
+        notification_settings:
+          receiver: discord
+          mute_time_intervals:
+            - nightly-maintenance

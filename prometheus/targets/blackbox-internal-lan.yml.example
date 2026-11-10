@@ -1,0 +1,25 @@
+# Blackbox probe targets by nginx hostname, read by the blackbox-internal job in
+# prometheus/prometheus.yml through file_sd_configs. Copy this file to
+# blackbox-internal-lan.yml on the host and replace home.arpa with the LAN
+# domain Pi-hole answers for. The copy is gitignored, so the repository carries
+# no domain. Each URL here pairs with a container:port target in prometheus.yml.
+
+- targets:
+    - https://jellyfin.home.arpa/web/
+    - https://seerr.home.arpa/login
+    - http://prowlarr.home.arpa/login?returnUrl=%2F
+    - http://sonarr.home.arpa/login?returnUrl=%2F
+    - http://radarr.home.arpa/login?returnUrl=%2F
+    - http://bazarr.home.arpa
+    - http://tdarr.home.arpa
+    - http://qbittorrent.home.arpa
+    - http://dns.home.arpa/admin/login
+    - http://grafana.home.arpa/login
+    - http://ytdl.home.arpa
+
+# Jackett redirects its root, so it keeps the no-redirect module, as its
+# container target does in prometheus.yml.
+- targets:
+    - http://jackett.home.arpa
+  labels:
+    __param_module: http_internal_no_redirect

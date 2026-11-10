@@ -1,0 +1,7 @@
+# Hostnames blackbox-exporter may CONNECT to through Squid, one per line, read
+# by the blackbox_targets ACL in squid/squid.conf. Copy this file to
+# blackbox_targets.txt on the host and list the public Jellyfin and Seerr
+# hostnames from prometheus/targets/blackbox-external.yml. The copy is
+# gitignored. Squid does not start while the file is missing.
+jellyfin.example.com
+requests.example.com

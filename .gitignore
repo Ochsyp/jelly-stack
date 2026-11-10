@@ -1,0 +1,69 @@
+# Secrets. Live values stay on the host; .env.example documents every variable.
+.env*
+!.env.example
+*.key
+*.pem
+*.p12
+*.pfx
+/cloudflared/*.json
+/jellyfin/jellyfin-cert/
+/nginx/certs/
+
+# Host-only lists, each with a committed .example: the probe targets and the
+# hosts the probes may reach name the stack's domains, and the two Squid domain
+# lists name the subtitle, indexer and tracker sites.
+/prometheus/targets/*.yml
+/squid/blackbox_targets.txt
+/squid/subtitle_domains.txt
+/squid/torrent_domains.txt
+
+# Standalone repos that live beside this one on the host: youtube-manager is
+# cloned into ./youtube-manager, and the pre-split image-backup copy may remain.
+/youtube-manager/
+/image-backup
+
+# Runtime state the containers write under ${DOCKERCONFDIR}, which is this
+# directory on the host. Only grafana/provisioning/ is configuration; the
+# jackett, jellyfin, tdarr and downloads trees are ignored whole.
+*.img
+*.db
+*.db-*
+*.sqlite*
+/grafana/*
+!/grafana/provisioning/
+/jackett/
+/jellyfin/
+/tdarr/
+/downloads/
+/seerr/
+/qbittorrent/
+/radarr/
+/sonarr/
+/bazarr/
+/prowlarr/
+/pihole/
+/squid/log/
+/prometheus/data/
+/loki/data/
+/promtail/positions/
+
+# Grafana's community dashboards. The repository carries no third-party files:
+# scripts/fetch-community-dashboards.sh downloads them on the host.
+/grafana/provisioning/dashboards/community/*.json
+
+# Logs, app-written backups and caches.
+*.log
+*.bak
+*.tmp
+__pycache__/
+*.py[cod]
+
+# Editor and OS files.
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+Thumbs.db
+desktop.ini
+.DS_Store

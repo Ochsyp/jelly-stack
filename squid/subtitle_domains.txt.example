@@ -1,0 +1,8 @@
+# Hostnames Bazarr's subtitle providers serve from, one per line, read by the
+# subtitle_domains ACL in squid/squid.conf. Copy this file to
+# subtitle_domains.txt on the host and list the hosts of the providers Bazarr
+# uses. A leading dot also matches every subdomain, for a provider that serves
+# its API and its downloads from different hosts or redirects its apex to www.
+# The copy is gitignored. Squid does not start while the file is missing.
+subtitles.invalid
+.subtitle-provider.invalid

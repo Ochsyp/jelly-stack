@@ -1,0 +1,303 @@
+{
+  "id": null,
+  "uid": "jelly-stack-logs",
+  "title": "Jelly Stack - Logs",
+  "tags": [
+    "jelly-stack",
+    "logs"
+  ],
+  "timezone": "browser",
+  "editable": true,
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "",
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "annotations": {
+    "list": []
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "script",
+        "label": "Script",
+        "description": "Options load once, on dashboard load. Refreshing them on time range change re-runs them on every auto-refresh, which cancels the in-flight log panel queries and makes Grafana and Loki log an error per panel. All substitutes .+, so a new value still shows in the logs before it shows here.",
+        "type": "query",
+        "datasource": {
+          "type": "loki",
+          "uid": "loki"
+        },
+        "query": "label_values({job=\"jelly-stack-cron\"}, script)",
+        "refresh": 1,
+        "includeAll": true,
+        "allValue": ".+",
+        "multi": true,
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        }
+      },
+      {
+        "name": "container",
+        "label": "Container",
+        "description": "Options load once, on dashboard load -- see the Script variable for why.",
+        "type": "query",
+        "datasource": {
+          "type": "loki",
+          "uid": "loki"
+        },
+        "query": "label_values({job=\"docker-containers\"}, container)",
+        "refresh": 1,
+        "includeAll": true,
+        "allValue": ".+",
+        "multi": true,
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        }
+      },
+      {
+        "name": "app",
+        "label": "App",
+        "description": "Options load once, on dashboard load -- see the Script variable for why.",
+        "type": "query",
+        "datasource": {
+          "type": "loki",
+          "uid": "loki"
+        },
+        "query": "label_values({job=\"app-logs\"}, app)",
+        "refresh": 1,
+        "includeAll": true,
+        "allValue": ".+",
+        "multi": true,
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        }
+      },
+      {
+        "name": "level",
+        "label": "Level",
+        "type": "custom",
+        "query": "error,warn,info,debug,unknown",
+        "includeAll": true,
+        "allValue": ".+",
+        "multi": true,
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        }
+      },
+      {
+        "name": "search",
+        "label": "Search (regex)",
+        "description": "RE2 regex that a line must match. Case-insensitive; use (?-i:PATTERN) for case-sensitive. Empty means no filtering. Loki uses Go RE2, which has no lookahead/lookbehind or backreferences -- to exclude text use the Exclude box rather than (?!...). Applies to the log panels, not the counters above.",
+        "type": "textbox",
+        "query": "",
+        "current": {
+          "selected": false,
+          "text": "",
+          "value": ""
+        },
+        "options": [],
+        "hide": 0,
+        "skipUrlSync": false
+      },
+      {
+        "name": "exclude",
+        "label": "Exclude (regex)",
+        "description": "RE2 regex; any line matching it is dropped. Type a regex to exclude, or leave it on (none). This is the RE2 stand-in for a negative lookahead, which Go's regexp engine does not support. A custom variable rather than a textbox so the displayed text and the substituted value can differ: (none) shows as text but substitutes [^\\s\\S], a deliberately impossible pattern. That indirection is required -- an exclusion is a !~ filter, and Loki simplifies an empty regex to TrueFilter, so an empty !~ matches every line and would hide all logs rather than none. A textbox cannot express this because Grafana rebuilds a textbox's current value from its query field, collapsing text and value into one string.",
+        "type": "custom",
+        "query": "(none) : [^\\s\\S]",
+        "allowCustomValue": true,
+        "includeAll": false,
+        "multi": false,
+        "options": [
+          {
+            "selected": true,
+            "text": "(none)",
+            "value": "[^\\s\\S]"
+          }
+        ],
+        "current": {
+          "selected": true,
+          "text": "(none)",
+          "value": "[^\\s\\S]"
+        },
+        "hide": 0,
+        "skipUrlSync": false
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Cron / Script Errors (24h)",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 12,
+        "x": 0,
+        "y": 0
+      },
+      "targets": [
+        {
+          "expr": "sum(count_over_time({job=\"jelly-stack-cron\"} |= \"[ERROR]\" [24h]))",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Container Log Errors (1h)",
+      "description": "Lines Promtail tagged at error level -- the same signal the container-error alert counts. A substring match on \"error\" would count nginx access-log URLs that carry var-level=error, so this panel would inflate itself while open.",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 12,
+        "x": 12,
+        "y": 0
+      },
+      "targets": [
+        {
+          "expr": "sum(count_over_time({job=\"docker-containers\"} | detected_level=\"error\" [1h]))",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              },
+              {
+                "color": "red",
+                "value": 10
+              }
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 3,
+      "type": "logs",
+      "title": "Cron / Update Script Logs",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 24,
+        "x": 0,
+        "y": 4
+      },
+      "options": {
+        "showTime": true,
+        "showLabels": true,
+        "wrapLogMessage": true,
+        "sortOrder": "Descending",
+        "enableLogDetails": true
+      },
+      "targets": [
+        {
+          "expr": "{job=\"jelly-stack-cron\", script=~\"$script\"} |~ `(?i)${search:raw}` !~ `(?i)${exclude:raw}` | detected_level=~\"$level\"",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "logs",
+      "title": "Container Logs",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 24,
+        "x": 0,
+        "y": 14
+      },
+      "options": {
+        "showTime": true,
+        "showLabels": true,
+        "wrapLogMessage": true,
+        "sortOrder": "Descending",
+        "enableLogDetails": true
+      },
+      "targets": [
+        {
+          "expr": "{job=\"docker-containers\", container=~\"$container\"} |~ `(?i)${search:raw}` !~ `(?i)${exclude:raw}` | detected_level=~\"$level\"",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "logs",
+      "title": "App Internal Logs",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 24,
+        "x": 0,
+        "y": 24
+      },
+      "options": {
+        "showTime": true,
+        "showLabels": true,
+        "wrapLogMessage": true,
+        "sortOrder": "Descending",
+        "enableLogDetails": true
+      },
+      "targets": [
+        {
+          "expr": "{job=\"app-logs\", app=~\"$app\"} |~ `(?i)${search:raw}` !~ `(?i)${exclude:raw}` | detected_level=~\"$level\"",
+          "refId": "A"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+apiVersion: 1
+
+# Covers the 03:00 image backup, whose load can stall an exporter, and the nightly
+# update crons (containers at 05:07, host at 06:00), whose restarts fail probes and
+# leave exporters briefly unscrapeable. Suppresses only notification -- rules keep
+# evaluating, so anything still broken when a window closes pages. The backup's own
+# rules carry no mute, so a failed backup still pages.
+muteTimes:
+  - orgId: 1
+    name: nightly-maintenance
+    time_intervals:
+      - times:
+          - start_time: '02:55'
+            end_time: '03:45'
+          - start_time: '04:55'
+            end_time: '07:00'
+        location: 'CET'

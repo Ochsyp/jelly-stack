@@ -1,0 +1,747 @@
+# -------------------------------------------------------
+# Jelly Stack
+#
+# Media, download, proxy and monitoring services for the Raspberry Pi. Three networks separate
+# them: jelly_internal and monitoring are `internal: true`, so the only ways off the host are
+# Squid's deny-all forward proxy and the Cloudflare tunnel. Every path and secret comes from .env.
+# -------------------------------------------------------
+
+# =======================================================
+#                    SHARED DEFAULTS
+# =======================================================
+# Merged into every service with `<<: *defaults`. These four settings were identical in all 26
+# services, so they are defined once here instead; a service needing something different just
+# sets that key on itself, which overrides the merge.
+x-defaults: &defaults
+  # Comes back after a crash or a host reboot, but stays down after an explicit `compose stop`.
+  restart: unless-stopped
+
+  # The host has no IPv6 route, so without this every outbound connection tries AAAA first and
+  # waits for it to fail.
+  sysctls:
+    - net.ipv6.conf.all.disable_ipv6=1
+
+  # Scratch space in RAM rather than on the SD card, which wears out on write volume.
+  tmpfs:
+    - /tmp
+
+  # Stops a process in the container gaining privileges through a setuid binary.
+  security_opt:
+    - no-new-privileges:true
+
+  # Caps what the json-file driver keeps. Docker's default is unbounded, and only five services
+  # set this before -- the other 21 could grow their logs until the SD card filled.
+  logging:
+    driver: json-file
+    options:
+      max-size: ${DOCKERLOGGING_MAXSIZE}
+      max-file: ${DOCKERLOGGING_MAXFILE}
+
+
+services:
+
+  # =======================================================
+  #                     MEDIA SERVER
+  # =======================================================
+
+  jellyfin:
+    container_name: jellyfin
+    image: jellyfin/jellyfin:latest
+    networks:
+      - jelly_internal
+    environment:
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - TZ=${TZ}
+      - HTTP_PROXY=${HTTP_PROXY}
+      - HTTPS_PROXY=${HTTPS_PROXY}
+      - NO_PROXY=${NO_PROXY}
+    volumes:
+      - ${DOCKERSTORAGEDIR}/jellyfin-config:/config
+      - ${DOCKERCONFDIR}/jellyfin/jellyfin-cert:/certs:ro
+      - ${DOCKERSTORAGEDIR}/media:/media
+    # service_healthy, not a bare dependency: jelly_internal has no route out except Squid, so
+    # starting before it answers means the first metadata fetches fail against a dead proxy.
+    depends_on:
+      squid:
+        condition: service_healthy
+    <<: *defaults
+
+  seerr:
+    container_name: seerr
+    image: ghcr.io/seerr-team/seerr:latest
+    init: true
+    networks:
+      - jelly_internal
+    environment:
+      - JELLYFIN_URL=${JELLYFIN_URL}
+      - JELLYFIN_TOKEN=${JELLYFIN_TOKEN}
+      - TZ=${TZ}
+      # Jellyfin is reached over its own self-signed certificate, which Node refuses by default.
+      # Scoped to this container, and the connection never leaves jelly_internal.
+      - NODE_TLS_REJECT_UNAUTHORIZED=0
+      # Defaults to debug, which emits a "Download Sync" pair every minute
+      # carrying no useful signal.
+      - LOG_LEVEL=info
+    volumes:
+      - ${DOCKERCONFDIR}/seerr/data:/app/data
+      - ${DOCKERCONFDIR}/seerr/config:/app/config
+    depends_on:
+      - jellyfin
+    <<: *defaults
+
+  # =======================================================
+  #                    YOUTUBE MANAGER
+  # =======================================================
+  # Web app and worker share one image and one SQLite file, differing only in `command`. SQLite
+  # allows a single writer, which is why they are two processes and not two replicas.
+
+  youtube-manager:
+    container_name: youtube-manager
+    build: ${DOCKERCONFDIR}/youtube-manager
+    # Named explicitly, and identically to youtube-worker below: both build the same context, so
+    # without a shared tag Compose produces two images from one Dockerfile and builds it twice.
+    # The tag exists only on this host, so pull_policy keeps anything from looking for it in a
+    # registry -- update-containers.sh additionally passes --ignore-buildable to `compose pull`.
+    image: jelly-stack/youtube-manager:latest
+    pull_policy: build
+    networks:
+      - proxy_lan
+      - jelly_internal
+    environment:
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - TZ=${TZ}
+      - HTTP_PROXY=${HTTP_PROXY}
+      - HTTPS_PROXY=${HTTPS_PROXY}
+      - NO_PROXY=${NO_PROXY}
+    volumes:
+      - ${DOCKERCONFDIR}/youtube-manager/data:/app/data
+      - ${DOCKERSTORAGEDIR}/media/Videos:/media
+      - ${DOCKERSTORAGEDIR}/downloads/youtube:/downloads
+      - ${DOCKERCONFDIR}/youtube-manager:/app:delegated
+    ports:
+      - 8085:8080
+    # --noproxy so the check never depends on NO_PROXY still listing localhost; /health answers
+    # without touching SQLite, so a locked database cannot make the container look dead.
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "--noproxy", "*", "-o", "/dev/null", "http://127.0.0.1:8080/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    <<: *defaults
+
+  youtube-worker:
+    container_name: youtube-worker
+    build: ${DOCKERCONFDIR}/youtube-manager
+    # Same image and pull policy as youtube-manager on purpose -- see the note there.
+    image: jelly-stack/youtube-manager:latest
+    pull_policy: build
+    networks:
+      - proxy_lan
+      - jelly_internal
+    environment:
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - TZ=${TZ}
+      - HTTP_PROXY=${HTTP_PROXY}
+      - HTTPS_PROXY=${HTTPS_PROXY}
+      - NO_PROXY=${NO_PROXY}
+      - MEDIA_PATH=/media
+      - DOWNLOAD_PATH=/downloads
+      - JELLYFIN_URL=${JELLYFIN_URL}
+      - JELLYFIN_TOKEN=${JELLYFIN_TOKEN}
+      - POT_PROVIDER_URL=http://bgutil-provider:4416
+    volumes:
+      - ${DOCKERCONFDIR}/youtube-manager/data:/app/data
+      - ${DOCKERSTORAGEDIR}/media/Videos:/media
+      - ${DOCKERSTORAGEDIR}/downloads/youtube:/downloads
+      - ${DOCKERCONFDIR}/youtube-manager:/app:delegated
+    command:
+      - python
+      - worker.py
+    depends_on:
+      - bgutil-provider
+    # The worker serves no HTTP, so it touches /tmp/worker-heartbeat from each long-running loop
+    # and this checks the file's age. 600s clears the longest gap between touches -- one yt-dlp
+    # call, capped at COMMAND_TIMEOUT_SECONDS -- while still catching a genuinely wedged process.
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os,sys,time; p='/tmp/worker-heartbeat'; sys.exit(0 if os.path.exists(p) and time.time() - os.path.getmtime(p) < 600 else 1)"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 120s
+    <<: *defaults
+
+  # Mints the PO tokens YouTube requires before it will offer its full DASH
+  # format list; without one yt-dlp silently falls back to low-bitrate HLS and
+  # downloads come out well below the requested quality. Runs entirely locally.
+  bgutil-provider:
+    container_name: bgutil-provider
+    image: brainicism/bgutil-ytdlp-pot-provider:latest
+    networks:
+      - proxy_lan
+      - jelly_internal
+    environment:
+      - TZ=${TZ}
+      - HTTP_PROXY=${HTTP_PROXY}
+      - HTTPS_PROXY=${HTTPS_PROXY}
+      - NO_PROXY=${NO_PROXY}
+    <<: *defaults
+
+  # =======================================================
+  #              DOWNLOADS, INDEXERS AND *ARR
+  # =======================================================
+
+  # The one service on proxy_lan that talks to peers directly rather than through Squid, so it is
+  # pinned to a fixed address that update-firewall.sh names in its rules.
+  qbittorrent:
+    container_name: qbittorrent
+    image: lscr.io/linuxserver/qbittorrent:latest
+    networks:
+      proxy_lan:
+        ipv4_address: 172.18.0.200
+      jelly_internal:
+    # Pi-hole first so tracker lookups are filtered, then Docker's own resolver at 127.0.0.11,
+    # which is what still resolves the other container names.
+    dns:
+      - 172.18.0.201
+      - 127.0.0.11
+    environment:
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - TZ=${TZ}
+      - WEBUI_PORT=${QBITTORRENT_PORT}
+    volumes:
+      - ${DOCKERCONFDIR}/qbittorrent:/config
+      - ${DOCKERSTORAGEDIR}/downloads/torrents:/data/torrents
+    <<: *defaults
+
+  jackett:
+    container_name: jackett
+    image: lscr.io/linuxserver/jackett:latest
+    networks:
+      - jelly_internal
+    environment:
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - TZ=${TZ}
+      - HTTP_PROXY=${HTTP_PROXY}
+      - HTTPS_PROXY=${HTTPS_PROXY}
+      - NO_PROXY=${NO_PROXY}
+    volumes:
+      - ${DOCKERCONFDIR}/jackett/config:/config
+      - ${DOCKERCONFDIR}/jackett/downloads:/downloads
+    <<: *defaults
+
+  radarr:
+    container_name: radarr
+    image: ghcr.io/hotio/radarr:latest
+    networks:
+      - jelly_internal
+    environment:
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - TZ=${TZ}
+      - UMASK=002
+      - HTTP_PROXY=${HTTP_PROXY}
+      - HTTPS_PROXY=${HTTPS_PROXY}
+      - NO_PROXY=${NO_PROXY}
+    volumes:
+      - /etc/localtime:/etc/localtime:ro
+      - ${DOCKERCONFDIR}/radarr:/config
+      - ${DOCKERSTORAGEDIR}/media:/data/media
+      - ${DOCKERSTORAGEDIR}/downloads:/data
+    <<: *defaults
+
+  sonarr:
+    container_name: sonarr
+    image: ghcr.io/hotio/sonarr:release
+    networks:
+      - jelly_internal
+    environment:
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - TZ=${TZ}
+      - UMASK=002
+      - HTTP_PROXY=${HTTP_PROXY}
+      - HTTPS_PROXY=${HTTPS_PROXY}
+      - NO_PROXY=${NO_PROXY}
+    volumes:
+      - /etc/localtime:/etc/localtime:ro
+      - ${DOCKERCONFDIR}/sonarr:/config
+      - ${DOCKERSTORAGEDIR}/media:/data/media
+      - ${DOCKERSTORAGEDIR}/downloads:/data
+    <<: *defaults
+
+  bazarr:
+    container_name: bazarr
+    image: ghcr.io/hotio/bazarr:release
+    networks:
+      - jelly_internal
+    environment:
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - TZ=${TZ}
+      - UMASK=002
+      - HTTP_PROXY=${HTTP_PROXY}
+      - HTTPS_PROXY=${HTTPS_PROXY}
+      - NO_PROXY=${NO_PROXY}
+    volumes:
+      - /etc/localtime:/etc/localtime:ro
+      - ${DOCKERCONFDIR}/bazarr:/config
+      - ${DOCKERSTORAGEDIR}/media:/data/media
+    <<: *defaults
+
+  prowlarr:
+    container_name: prowlarr
+    image: ghcr.io/hotio/prowlarr:latest
+    networks:
+      - jelly_internal
+    environment:
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - TZ=${TZ}
+      - UMASK=002
+      - ARGS=
+      - HTTP_PROXY=${HTTP_PROXY}
+      - HTTPS_PROXY=${HTTPS_PROXY}
+      - NO_PROXY=${NO_PROXY}
+    volumes:
+      - ${DOCKERCONFDIR}/prowlarr:/config:rw
+    <<: *defaults
+
+  # =======================================================
+  #                     TRANSCODING
+  # =======================================================
+  # Server and node are split so the node can be moved to another machine; both mount the same
+  # media and server directories, and the node is the one that actually runs ffmpeg.
+
+  tdarr:
+    image: ghcr.io/haveagitgat/tdarr:latest
+    container_name: tdarr
+    networks:
+      - jelly_internal
+    environment:
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - TZ=${TZ}
+      - HTTP_PROXY=${HTTP_PROXY}
+      - HTTPS_PROXY=${HTTPS_PROXY}
+      - NO_PROXY=${NO_PROXY}
+    volumes:
+      - ${DOCKERSTORAGEDIR}/media:/media
+      - ${DOCKERCONFDIR}/tdarr/server:/app/server
+      - ${DOCKERCONFDIR}/tdarr/configs:/app/configs
+      - ${DOCKERCONFDIR}/tdarr/logs:/app/logs
+      # On the media disk rather than under DOCKERCONFDIR: a single UHD job writes
+      # tens of GB of intermediates, and the root filesystem also carries Squid's
+      # access log, which Squid treats a failed write to as fatal. Keep this path
+      # outside every configured library or the scanner queues its own temp files.
+      - ${DOCKERSTORAGEDIR}/media/tdarr-cache:/app/cache
+    <<: *defaults
+
+  tdarr-node:
+    image: ghcr.io/haveagitgat/tdarr_node:latest
+    container_name: tdarr-node
+    networks:
+      - jelly_internal
+    environment:
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - TZ=${TZ}
+      - HTTP_PROXY=${HTTP_PROXY}
+      - HTTPS_PROXY=${HTTPS_PROXY}
+      - NO_PROXY=${NO_PROXY}
+    volumes:
+      - ${DOCKERSTORAGEDIR}/media:/media
+      - ${DOCKERCONFDIR}/tdarr/server:/app/server
+      - ${DOCKERCONFDIR}/tdarr/configs:/app/configs
+      - ${DOCKERCONFDIR}/tdarr/logs:/app/logs
+      # The node is the process that runs ffmpeg, so without this mount its
+      # intermediates land in the container's writable layer -- unbounded, invisible
+      # to df's per-mount view, and on the root filesystem. Same path as the server.
+      - ${DOCKERSTORAGEDIR}/media/tdarr-cache:/app/cache
+    # Leaves one of the Pi's four cores for DNS, Squid and playback while ffmpeg
+    # runs, so a long transcode cannot starve the rest of the stack.
+    cpus: "3"
+    <<: *defaults
+
+  flaresolverr:
+    image: flaresolverr/flaresolverr:latest
+    container_name: flaresolverr
+    networks:
+      - jelly_internal
+    environment:
+      - LOG_LEVEL=info
+      - TZ=${TZ}
+      - HTTP_PROXY=${HTTP_PROXY}
+      - HTTPS_PROXY=${HTTPS_PROXY}
+      - NO_PROXY=${NO_PROXY}
+    <<: *defaults
+
+  # =======================================================
+  #                  NETWORK AND ACCESS
+  # =======================================================
+  # Everything that carries traffic in or out: the tunnel for external access, Squid as the only
+  # egress path for the internal networks, nginx terminating TLS on the LAN, and Pi-hole as DNS.
+
+  cloudflared:
+    container_name: cloudflared
+    image: cloudflare/cloudflared:latest
+    networks:
+      - jelly_internal
+      - proxy_lan
+      - monitoring
+    environment:
+      - TUNNEL_TOKEN=${TUNNEL_TOKEN}
+    command: tunnel --no-autoupdate run
+    volumes:
+      - ${DOCKERCONFDIR}/cloudflared/config.yml:/etc/cloudflared/config.yml:ro
+      - ${DOCKERCONFDIR}/cloudflared/CREDENTIALS.json:/etc/cloudflared/CREDENTIALS.json:ro
+    # The tunnel needs no writable filesystem at all; its config and credentials are read-only
+    # mounts and /tmp is the tmpfs from the defaults above.
+    read_only: true
+    # No healthcheck: the image ships no shell and no curl, so the usual probe
+    # can only ever fail. Prometheus already scrapes that same metrics endpoint
+    # from outside, jelly-stack-tunnel-down alerts on the edge connection count,
+    # and the external blackbox probes prove the tunnel end to end.
+    <<: *defaults
+
+  squid:
+    container_name: squid
+    image: ubuntu/squid:latest
+    networks:
+      - jelly_internal
+      - proxy_lan
+      - monitoring
+    dns:
+      - 172.18.0.201
+      - 1.1.1.1
+    volumes:
+      # No cache mount: squid.conf configures no cache_dir. The log mount stays
+      # -- Squid cannot write to the container's stdout once it drops privileges.
+      - ${DOCKERCONFDIR}/squid/squid.conf:/etc/squid/squid.conf:ro
+      - ${DOCKERCONFDIR}/squid/log:/var/log/squid
+      # The public hostnames blackbox-exporter may reach, host-only for the same
+      # reason as Prometheus's probe targets: copy squid/blackbox_targets.txt.example.
+      # Squid refuses to start without it, so create it before the next `up`.
+      - type: bind
+        source: ${DOCKERCONFDIR}/squid/blackbox_targets.txt
+        target: /etc/squid/blackbox_targets.txt
+        read_only: true
+        bind:
+          create_host_path: false
+      # Bazarr's subtitle providers and the indexer and tracker sites, host-only so
+      # the repository names none of them: copy squid/subtitle_domains.txt.example
+      # and squid/torrent_domains.txt.example. Squid refuses to start without them.
+      - type: bind
+        source: ${DOCKERCONFDIR}/squid/subtitle_domains.txt
+        target: /etc/squid/subtitle_domains.txt
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${DOCKERCONFDIR}/squid/torrent_domains.txt
+        target: /etc/squid/torrent_domains.txt
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      # Bash builtins only: the image has no squidclient, curl, wget or nc, and
+      # the previous squidclient check failed with "not found" on every run.
+      # Asking the manager endpoint and matching its body proves Squid parsed
+      # its config and is evaluating ACLs, not merely that the port is open.
+      #
+      # $$l, not $l -- compose interpolates $VAR itself and would substitute a
+      # blank, leaving the test comparing an empty string and never passing.
+      test:
+        - CMD
+        - bash
+        - -c
+        - "exec 3<>/dev/tcp/127.0.0.1/3128; printf 'GET /squid-internal-mgr/info HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' >&3; while read -r l <&3; do [[ $$l == *'Squid Object Cache'* ]] && exit 0; done; exit 1"
+      interval: 30s
+      retries: 3
+      start_period: 5s
+      timeout: 5s
+    <<: *defaults
+
+  nginx:
+    image: nginx:alpine
+    container_name: nginx
+    networks:
+      - jelly_internal
+      - proxy_lan
+      - monitoring
+    ports:
+      - 80:80
+      - 443:443
+      - 8266:8266
+    volumes:
+      - ${DOCKERCONFDIR}/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ${DOCKERCONFDIR}/nginx/conf.d:/etc/nginx/conf.d:ro
+      - ${DOCKERCONFDIR}/nginx/certs:/etc/nginx/certs:ro
+    <<: *defaults
+
+  # DNS for the LAN and for the containers that name it explicitly, so its address is fixed and
+  # referenced by the `dns:` lists above rather than resolved.
+  pihole:
+    container_name: pihole
+    image: pihole/pihole:latest
+    networks:
+      proxy_lan:
+        ipv4_address: 172.18.0.201
+      monitoring:
+    ports:
+      - 53:53/tcp
+      - 53:53/udp
+    expose:
+      - 80
+    environment:
+      - TZ=${TZ}
+      - HTTP_PROXY=${HTTP_PROXY}
+      - HTTPS_PROXY=${HTTPS_PROXY}
+      - NO_PROXY=${NO_PROXY}
+      - FTLCONF_webserver_api_password=${PIHOLE_PASSWORD}
+      - FTLCONF_dns_listeningMode=all
+      # Load average counts ffmpeg threads queued under tdarr-node's CPU cap, so it
+      # reads as overload while the stack stays responsive. jelly-stack-cpu-critical
+      # and jelly-stack-disk-busy alert on real saturation instead.
+      - FTLCONF_misc_check_load=false
+    volumes:
+      - ${DOCKERCONFDIR}/pihole/etc-pihole:/etc/pihole
+      - ${DOCKERCONFDIR}/pihole/etc-dnsmasq.d:/etc/dnsmasq.d
+    # Binding port 53 as non-root needs NET_BIND_SERVICE; FTL raises its own scheduling priority
+    # and adjusts the clock for DNSSEC validation, which needs the other two.
+    cap_add:
+      - NET_BIND_SERVICE
+      - CAP_SYS_NICE
+      - CAP_SYS_TIME
+    # Resolves through its own FTL, so Pi-hole's outbound lookups are filtered like everyone
+    # else's rather than bypassing the blocklists.
+    dns:
+      - 127.0.0.1
+    <<: *defaults
+
+  # =======================================================
+  #                      MONITORING
+  # =======================================================
+  # Prometheus scrapes, Loki stores logs Promtail ships, Grafana reads both. The exporters below
+  # are what produce the metrics the alert rules in grafana/provisioning/alerting query.
+
+  prometheus:
+    container_name: prometheus
+    image: prom/prometheus:latest
+    networks:
+      - monitoring
+    ports:
+      - 9090:9090
+    environment:
+      - TZ=${TZ}
+    volumes:
+      - ${DOCKERCONFDIR}/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ${DOCKERCONFDIR}/prometheus/data:/prometheus/data
+      # The probe targets that name the stack's LAN and public hostnames live in
+      # host-only files, so the repository carries no domain: copy each
+      # prometheus/targets/*.yml.example and fill in the real names. With
+      # create_host_path off, a missing file stops `up` instead of Docker
+      # creating an empty directory there and the probes silently vanishing.
+      # Prometheus re-reads the files every 5 minutes; an editor that replaces
+      # the file instead of rewriting it needs a container restart.
+      - type: bind
+        source: ${DOCKERCONFDIR}/prometheus/targets/blackbox-internal-lan.yml
+        target: /etc/prometheus/targets/blackbox-internal-lan.yml
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${DOCKERCONFDIR}/prometheus/targets/blackbox-external.yml
+        target: /etc/prometheus/targets/blackbox-external.yml
+        read_only: true
+        bind:
+          create_host_path: false
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus/data"
+      # Match Loki's retention_period (720h) so a log entry and the metrics
+      # around it always age out together. Without this Prometheus defaults to
+      # 15d, leaving logs with no metrics to correlate against beyond that.
+      - "--storage.tsdb.retention.time=30d"
+      # The TSDB shares the root filesystem with every other service's state, so
+      # it is capped: 30 days currently take about 2 GB, and the cap only bites
+      # when cardinality runs away.
+      - "--storage.tsdb.retention.size=10GB"
+    <<: *defaults
+
+  grafana:
+    container_name: grafana
+    image: grafana/grafana:latest
+    networks:
+      - monitoring
+    ports:
+      - 3000:3000
+    environment:
+      - TZ=${TZ}
+      - HTTP_PROXY=${HTTP_PROXY}
+      - HTTPS_PROXY=${HTTPS_PROXY}
+      - NO_PROXY=${NO_PROXY}
+      - GF_SERVER_DOMAIN=${GRAFANA_HOST:?GRAFANA_HOST is missing from .env}
+      - GF_SERVER_ROOT_URL=http://${GRAFANA_HOST}/
+      - DISCORD_WEBHOOK_URL=${DISCORD_WEBHOOK_URL}
+      # Per-logger levels. "context" logs a line for every HTTP request (each
+      # blackbox probe included) and "tsdb.loki" two lines for every alert-rule
+      # query, all shipped to Loki. "middleware.gzip" warns whenever a cached
+      # static file answers 304, which carries no body to compress. Everything
+      # else keeps logging at INFO.
+      - GF_LOG_FILTERS=context:warn,tsdb.loki:warn,middleware.gzip:error
+      # The default "annotations" state-history backend batches inserts past
+      # SQLite's bound-variable limit and drops them. Loki is in NO_PROXY, so
+      # this pushes direct rather than through Squid.
+      - GF_UNIFIED_ALERTING_STATE_HISTORY_ENABLED=true
+      - GF_UNIFIED_ALERTING_STATE_HISTORY_BACKEND=loki
+      - GF_UNIFIED_ALERTING_STATE_HISTORY_LOKI_REMOTE_URL=http://loki:3100
+      - GF_DATABASE_WAL=true
+      # Squid denies stats.grafana.org, so the usage report only ever logs a failure.
+      - GF_ANALYTICS_REPORTING_ENABLED=false
+    volumes:
+      - ${DOCKERCONFDIR}/grafana:/var/lib/grafana
+      - ${DOCKERCONFDIR}/grafana/provisioning:/etc/grafana/provisioning:ro
+    <<: *defaults
+
+  loki:
+    container_name: loki
+    image: grafana/loki:latest
+    networks:
+      - monitoring
+    # Runs as the host user that owns loki/data: the image defaults to uid 10001, which cannot
+    # write to a bind mount created by anything else, and Loki exits rather than degrading.
+    user: "${PUID}:${PGID}"
+    command:
+      - "-config.file=/etc/loki/loki-config.yml"
+    volumes:
+      - ${DOCKERCONFDIR}/loki/loki-config.yml:/etc/loki/loki-config.yml:ro
+      - ${DOCKERCONFDIR}/loki/data:/loki
+    <<: *defaults
+
+  promtail:
+    container_name: promtail
+    image: grafana/promtail:latest
+    networks:
+      - monitoring
+    command:
+      - "-config.file=/etc/promtail/promtail-config.yml"
+    volumes:
+      - ${DOCKERCONFDIR}/promtail/promtail-config.yml:/etc/promtail/promtail-config.yml:ro
+      - ${DOCKERCONFDIR}/promtail/positions:/positions
+      - /var/log:/host-logs:ro
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      # App config dirs holding log files that are NOT already on container
+      # stdout. Apps that log identically to both are deliberately absent --
+      # scraping the file as well stores every line twice.
+      - ${DOCKERSTORAGEDIR}/jellyfin-config:/app-logs/jellyfin:ro
+      - ${DOCKERCONFDIR}/bazarr:/app-logs/bazarr:ro
+      - ${DOCKERCONFDIR}/qbittorrent:/app-logs/qbittorrent:ro
+    depends_on:
+      - loki
+    <<: *defaults
+
+  cadvisor:
+    container_name: cadvisor
+    image: gcr.io/cadvisor/cadvisor:latest
+    networks:
+      - monitoring
+    privileged: true
+    command:
+      # Replaces cAdvisor's default disable list rather than adding to it, so
+      # every group to keep off has to be named. referenced_memory and
+      # cpu_topology are the noisy ones; nothing here queries container_fs_* or
+      # container_blkio_*. Keep oom_event OFF this list -- it is what tells an
+      # OOM kill apart from a crash.
+      - "--disable_metrics=advtcp,cpu_topology,cpuset,disk,diskIO,hugetlb,memory_numa,process,referenced_memory,resctrl,sched,tcp,udp"
+      # Drops non-Docker cgroups, which arrive with an empty `name` label that
+      # every query in this stack already filters out.
+      - "--docker_only=true"
+      # Kept below the 15s scrape so every scrape lands on a fresh sample:
+      # rate() over a counter that has not moved between scrapes flattens.
+      - "--housekeeping_interval=10s"
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker:/var/lib/docker:ro
+      - /dev/disk:/dev/disk:ro
+      # Without this cAdvisor logs "Failed to get system UUID" on every start.
+      - /etc/machine-id:/etc/machine-id:ro
+    <<: *defaults
+
+  node-exporter:
+    container_name: node-exporter
+    image: prom/node-exporter:latest
+    networks:
+      - monitoring
+    command:
+      - "--path.rootfs=/host"
+    volumes:
+      - "/:/host:ro,rslave"
+      # The diskstats collector enriches disk metrics with udev device
+      # properties (model, serial, rotational vs SSD), and reads the literal
+      # /run/udev/data rather than a path under --path.rootfs.
+      - /run/udev:/run/udev:ro
+    <<: *defaults
+
+  blackbox-exporter:
+    container_name: blackbox-exporter
+    image: prom/blackbox-exporter:latest
+    networks:
+      - monitoring
+      - jelly_internal
+      - proxy_lan
+    dns:
+      - 172.18.0.201
+    command:
+      - '--config.file=/etc/blackbox-exporter/config.yml'
+    volumes:
+      - ${DOCKERCONFDIR}/prometheus/blackbox_exporter.yml:/etc/blackbox-exporter/config.yml:ro
+    <<: *defaults
+
+  pihole-exporter:
+    container_name: pihole-exporter
+    image: ekofr/pihole-exporter:latest
+    networks:
+      - monitoring
+    environment:
+      - PIHOLE_HOSTNAME=pihole
+      - PIHOLE_PASSWORD=${PIHOLE_PASSWORD}
+    <<: *defaults
+
+# =======================================================
+#                       NETWORKS
+# =======================================================
+# jelly_internal and monitoring are `internal: true`: Docker gives them no gateway at all, so a
+# container on one of them reaches the internet only by asking Squid. proxy_lan is the single
+# bridge with an external route, which is why only the proxy, the tunnel, DNS and qbittorrent
+# sit on it. The subnets are fixed in .env rather than left to Docker so the ranges stay stable
+# across a recreate -- squid.conf hardcodes 172.20.0.0/16 as `localnet`, and moving a network
+# would silently deny every client it lists.
+
+networks:
+  jelly_internal:
+    internal: true
+    driver: bridge
+    ipam:
+      driver: default
+      config:
+        - subnet: ${SUBNET_SERVICES}
+
+  proxy_lan:
+    driver: bridge
+    ipam:
+      driver: default
+      config:
+        - subnet: ${SUBNET_LAN}
+
+  monitoring:
+    internal: true
+    driver: bridge

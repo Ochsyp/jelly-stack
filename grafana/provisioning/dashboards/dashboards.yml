@@ -1,0 +1,35 @@
+apiVersion: 1
+
+# Two providers on disjoint directories. A provider walks its path recursively,
+# so neither may sit above the other -- pointing one at this directory and
+# another at a subdirectory of it makes both claim the same files and Grafana
+# logs a conflict per dashboard.
+#
+# `folder: Jelly Stack` must stay spelled exactly as alerting/rules.yaml spells
+# it. Both provisioners resolve a folder by title and reuse an existing one, so
+# a matching title puts the dashboards in the same folder as the alert rules --
+# which is the point: that folder cannot be deleted while it holds provisioned
+# rules, so it may as well not look empty. A typo silently creates a second
+# folder of the same name instead.
+providers:
+  - name: Jelly Stack
+    orgId: 1
+    folder: Jelly Stack
+    type: file
+    disableDeletion: false
+    updateIntervalSeconds: 30
+    options:
+      path: /etc/grafana/provisioning/dashboards/jelly-stack
+      foldersFromFilesStructure: false
+
+  # Community dashboards, left at the root. None is in the repository:
+  # scripts/fetch-community-dashboards.sh downloads them.
+  - name: Community
+    orgId: 1
+    folder: ""
+    type: file
+    disableDeletion: false
+    updateIntervalSeconds: 30
+    options:
+      path: /etc/grafana/provisioning/dashboards/community
+      foldersFromFilesStructure: false

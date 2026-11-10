@@ -1,0 +1,19 @@
+apiVersion: 1
+
+# Delete any pre-existing "Loki" data source first (e.g. one added manually
+# through the UI before this file existed). Without this, provisioning a
+# fixed uid over a differently-uid'd manual entry of the same name fails
+# with "Datasource provisioning error: data source not found" and takes
+# down the whole provisioning module (alerting included) on startup.
+deleteDatasources:
+  - name: Loki
+    orgId: 1
+
+datasources:
+  - name: Loki
+    uid: loki
+    type: loki
+    access: proxy
+    url: http://loki:3100
+    isDefault: false
+    editable: true

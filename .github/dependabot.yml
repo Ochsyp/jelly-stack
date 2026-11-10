@@ -1,0 +1,13 @@
+# Weekly update pull requests, grouped so each ecosystem opens at most one at a time.
+# Container images track :latest and are refreshed nightly by update-containers.sh.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: ci
+    groups:
+      github-actions:
+        patterns: ["*"]

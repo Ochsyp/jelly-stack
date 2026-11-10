@@ -1,0 +1,9 @@
+# Blackbox probe targets through the Cloudflare tunnel, read by the
+# blackbox-external job in prometheus/prometheus.yml through file_sd_configs.
+# Copy this file to blackbox-external.yml on the host and replace the example
+# hostnames with the public Jellyfin and Seerr ones. The copy is gitignored.
+# Squid must allow the same hostnames: see squid/blackbox_targets.txt.example.
+
+- targets:
+    - https://jellyfin.example.com/web/
+    - https://requests.example.com/login

@@ -1,0 +1,136 @@
+# Checks every config the Pi loads with the tool that consumes it, at image tags that
+# matched the Pi when last bumped by hand; the Pi re-pulls :latest nightly, so bump
+# these with it. Compose and systemd-analyze are the runner's own. Actions are
+# pinned to commit SHAs, which Dependabot updates.
+name: validate
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    # Fails instead of skipping when either tool is missing from PATH.
+    env:
+      REQUIRE_TOOLS: shellcheck yamllint
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # A venv because the runner's Python is externally managed. shellcheck-py pins
+      # the same ShellCheck as the workstation instead of the runner's older apt one;
+      # yamllint also brings the PyYAML that scripts/ci/extract-queries.py needs.
+      - name: Install yamllint and ShellCheck
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet yamllint==1.38.0 shellcheck-py==0.11.0.1
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+      - name: Shell syntax, ShellCheck, yamllint, JSON and consistency
+        run: bash scripts/check-local.sh
+      - name: actionlint
+        run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12 -color
+
+  configs:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install PyYAML
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet pyyaml
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+      # .env.example stands in for the host's .env.
+      - name: docker compose config
+        run: docker compose --env-file .env.example config -q
+      # The probe target files are host-only; their .example copies stand in, so
+      # promtool also checks the file_sd format they share with the host's.
+      - name: promtool check config and the PromQL inside Grafana's rules
+        run: |
+          python3 scripts/ci/extract-queries.py grafana/provisioning/alerting/rules.yaml prometheus > "$RUNNER_TEMP/promql-rules.yml"
+          cp -r prometheus "$RUNNER_TEMP/prom"
+          for f in "$RUNNER_TEMP"/prom/targets/*.yml.example; do cp "$f" "${f%.example}"; done
+          docker run --rm -v "$RUNNER_TEMP/prom:/p:ro" --entrypoint promtool prom/prometheus:v3.15.1 check config /p/prometheus.yml
+          docker run --rm -v "$RUNNER_TEMP:/r:ro" --entrypoint promtool prom/prometheus:v3.15.1 check rules /r/promql-rules.yml
+      # Loki's format_query endpoint rejects invalid LogQL, so each query in the rules
+      # is sent to a throwaway Loki running its image's default config.
+      - name: LogQL inside Grafana's rules
+        run: |
+          python3 scripts/ci/extract-queries.py grafana/provisioning/alerting/rules.yaml loki > "$RUNNER_TEMP/logql.txt"
+          docker run -d --name loki-ci -p 127.0.0.1:3100:3100 grafana/loki:3.7.9 >/dev/null
+          for _ in $(seq 60); do curl -fsS http://127.0.0.1:3100/ready >/dev/null 2>&1 && break; sleep 2; done
+          status=0
+          while IFS= read -r query; do
+            curl -fsS --get --data-urlencode "query=$query" http://127.0.0.1:3100/loki/api/v1/format_query >/dev/null \
+              || { echo "invalid LogQL: $query"; status=1; }
+          done < "$RUNNER_TEMP/logql.txt"
+          docker rm -f loki-ci >/dev/null
+          exit "$status"
+      - name: blackbox config check
+        run: docker run --rm -v "$PWD/prometheus:/p:ro" prom/blackbox-exporter:v0.29.1 --config.file=/p/blackbox_exporter.yml --config.check
+      - name: loki -verify-config
+        run: docker run --rm -v "$PWD/loki:/etc/loki:ro" grafana/loki:3.7.9 -config.file=/etc/loki/loki-config.yml -verify-config
+      # -check-syntax only unmarshals the YAML; -dry-run also compiles every pipeline
+      # stage and then keeps running, so a container still up after 15s passed.
+      - name: promtail pipelines compile (-dry-run)
+        run: |
+          docker run -d --name promtail-ci --tmpfs /positions -v "$PWD/promtail:/etc/promtail:ro" \
+            grafana/promtail:3.6.8 -config.file=/etc/promtail/promtail-config.yml -dry-run >/dev/null
+          sleep 15
+          running="$(docker inspect -f '{{.State.Running}}' promtail-ci)"
+          docker logs promtail-ci 2>&1 | tail -n 20
+          docker rm -f promtail-ci >/dev/null
+          [ "$running" = true ]
+      # Throwaway certificates stand in for the host's, which never leave it. The
+      # stream upstream resolves `tdarr` when the config loads, so it gets a stub.
+      - name: nginx -t
+        run: |
+          mkdir -p nginx/certs
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=ci \
+            -keyout nginx/certs/jellyfin.key -out nginx/certs/jellyfin.crt 2>/dev/null
+          docker run --rm --add-host tdarr:127.0.0.1 \
+            -v "$PWD/nginx/nginx.conf:/etc/nginx/nginx.conf:ro" \
+            -v "$PWD/nginx/conf.d:/etc/nginx/conf.d:ro" \
+            -v "$PWD/nginx/certs:/etc/nginx/certs:ro" \
+            nginx:1.31.8-alpine nginx -t
+      # Squid resolves `src <container>` ACLs while parsing, so every such name gets
+      # a stub address, and each host-only ACL file is stood in by its .example.
+      # The tag carried the digest of ubuntu/squid:latest when bumped.
+      - name: squid -k parse
+        run: |
+          mapfile -t HOSTS < <(awk '$1 == "acl" && $3 == "src" && $4 !~ /^[0-9]/ { print "--add-host=" $4 ":127.0.0.1" }' squid/squid.conf)
+          docker run --rm "${HOSTS[@]}" -v "$PWD/squid/squid.conf:/etc/squid/squid.conf:ro" \
+            -v "$PWD/squid/blackbox_targets.txt.example:/etc/squid/blackbox_targets.txt:ro" \
+            -v "$PWD/squid/subtitle_domains.txt.example:/etc/squid/subtitle_domains.txt:ro" \
+            -v "$PWD/squid/torrent_domains.txt.example:/etc/squid/torrent_domains.txt:ro" \
+            --entrypoint squid ubuntu/squid:6.6-24.04_beta -k parse -f /etc/squid/squid.conf
+      # verify checks that ExecStart exists, so the script goes where the unit expects
+      # it. --recursive-errors=one fails on warnings in this unit, not the runner's.
+      - name: systemd-analyze verify
+        run: |
+          sudo install -D -m 0755 host/update-firewall.sh /srv/jelly-stack/host/update-firewall.sh
+          systemd-analyze verify --recursive-errors=one ./host/update-firewall.service
+
+  grafana:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install PyYAML
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet pyyaml
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+      # The community dashboards are downloaded, not committed: fetch the pinned
+      # versions so the smoke test provisions them too.
+      - name: Fetch community dashboards
+        run: bash scripts/fetch-community-dashboards.sh
+      - name: Grafana provisioning smoke test
+        run: bash scripts/ci/grafana-smoke.sh

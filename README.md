@@ -1,0 +1,140 @@
+# jelly-stack
+
+My self-hosted media, download and monitoring stack on a Raspberry Pi: 26 Docker
+Compose services behind a deny-all egress proxy and a Cloudflare tunnel, with host-side
+firewalling, automation and alerting. This repository holds the deployed configuration
+and documents how the pieces fit together. Image versions are not pinned: most services
+track `:latest` and are re-pulled nightly.
+
+> **Status:** configuration imported. Every push is checked by `.github/workflows/validate.yml`,
+> and `bash scripts/check-local.sh` runs the same checks that need no container. Architecture
+> documentation and diagrams follow.
+
+## Services
+
+| Area | Services |
+|---|---|
+| Media | Jellyfin, Seerr |
+| Downloads and indexers | qBittorrent, Jackett, Prowlarr, Radarr, Sonarr, Bazarr, FlareSolverr |
+| YouTube | youtube-manager and youtube-worker (built from [youtube-manager](https://github.com/Ochsyp/youtube-manager)), plus the bgutil-provider PO-token sidecar |
+| Transcoding | Tdarr server and node |
+| Network and access | Cloudflare tunnel, Squid egress proxy, nginx reverse proxy, Pi-hole DNS |
+| Monitoring | Prometheus, blackbox, node and Pi-hole exporters, cAdvisor, Loki, Promtail, Grafana |
+
+## Architecture at a glance
+
+- **Three networks.** `jelly_internal` (the apps) and `monitoring` are `internal: true`;
+  `proxy_lan` is the only bridge with a route out.
+- **Deny-by-default egress.** Containers reach the internet only through Squid's
+  allowlist (`squid/squid.conf`), with three direct exceptions: qBittorrent to trackers
+  and peers (any host, any port), cloudflared to the Cloudflare edge on 7844, and
+  Pi-hole's upstream DNS on 53. `update-firewall.sh` backs this up in the IPv4
+  `DOCKER-USER` chain. Each run flushes and rebuilds the chain, so egress is unfiltered
+  until the run completes.
+- **Public access only through the tunnel.** Jellyfin and Seerr are published through
+  Cloudflare. The LAN-facing ports bind every host interface and are not filtered by
+  `update-firewall.sh`, so this relies on the router not forwarding them.
+- **LAN access through nginx** for the `<service>.<LAN domain>` hosts. Only Jellyfin and Seerr use
+  TLS; the other UIs are plain HTTP. youtube-manager and Tdarr have no authentication,
+  so the LAN must be a trusted network.
+- **Observability.** Prometheus scrapes the exporters and blackbox probes. Promtail ships
+  every container and host-script log to Loki, normalising the level for the host scripts
+  and most containers; the rest fall back to Loki's own level detection. Grafana
+  provisions the dashboards and alert rules, which notify Discord. The availability,
+  error-log and load rules are muted during the nightly maintenance windows; the backup,
+  update, cron, disk, memory and certificate rules still page.
+
+## Host layout
+
+The repository root is deployed to `/srv/jelly-stack`, which is also `${DOCKERCONFDIR}`:
+each container's configuration is bind-mounted from a subfolder here, except Jellyfin's,
+which lives in the loop-mounted image `jellyfin/jellyfin-config.img` at
+`/mnt/jellyfin-config`. The runtime state the apps write into those folders (databases,
+API keys, certificates, logs) is excluded by `.gitignore` and never leaves the host.
+
+| Path | Purpose |
+|---|---|
+| `docker-compose.yml` | All services, networks and shared defaults |
+| `.env.example` | Every variable Compose and the scripts read; copy it to `.env` |
+| `squid/`, `nginx/`, `cloudflared/` | Egress allowlist, reverse proxy, tunnel ingress |
+| `prometheus/`, `loki/`, `promtail/`, `grafana/provisioning/` | Monitoring, provisioned dashboards and alert rules |
+| `examples/` | Sanitised seed configs for apps that rewrite their own files (Jackett, Tdarr) |
+| `host/` | Host automation: the update scripts, the watchdogs, the boot firewall unit, and reference copies of root's crontab and `/etc/fstab` |
+
+## Host automation
+
+The files in `host/` belong to the host, not to a container: no service mounts them as
+configuration. Root's crontab runs the scripts from `/srv/jelly-stack/host/`, and
+`host/update-firewall.service` is installed as a systemd unit. `host/crontab` and
+`host/fstab.example` are reference copies: compare them with `crontab -l` and
+`/etc/fstab` before changing either.
+
+All cron jobs that touch Docker share `/var/lock/jelly-stack-docker.lock`. Every rewrite
+of the firewall, including the boot unit's, also serialises on
+`/run/jelly-stack-firewall.lock`.
+
+| When | Job |
+|---|---|
+| 03:00 | image-backup: live, bootable image of the SD card (root and boot, without `downloads.img`) to `/mnt/media/pi.img` on the USB disk |
+| 05:07 | `update-containers.sh`: pull and rebuild images, recreate containers, refresh the firewall |
+| 06:00 | `update-host.sh`: apt upgrade |
+| Every 3 minutes | `squid-watchdog.sh` |
+| Every 5 minutes | `pihole-exporter-watchdog.sh` and the cron heartbeat |
+| Boot and Docker restart | `update-firewall.service` rebuilds the `DOCKER-USER` rules |
+
+## Secrets
+
+Kept out of git and created on the host:
+
+- `.env`: tunnel token, Jellyfin API key, Pi-hole password and Discord webhook (see
+  `.env.example`)
+- `cloudflared/CREDENTIALS.json`: tunnel credentials
+- `nginx/certs/` and `jellyfin/jellyfin-cert/`: TLS certificates and keys
+- Each app's own configuration and database (Jackett, Tdarr, Seerr, qBittorrent, the
+  *arr apps, Pi-hole, Grafana)
+- The stack's domain names, so the repository names none: `GRAFANA_HOST` in `.env`,
+  `prometheus/targets/blackbox-internal-lan.yml` and `blackbox-external.yml` (the probe
+  targets), and `squid/blackbox_targets.txt` (the hostnames the external probes may
+  reach). Copy each `.example` and fill in the real names before `docker compose up`:
+  Compose refuses to start Grafana, Prometheus and Squid while one is missing. nginx
+  matches each vhost as `<service>.*`, so it needs no domain.
+- The subtitle, indexer and tracker sites Squid lets the apps reach, so the repository
+  names none: `squid/subtitle_domains.txt` and `squid/torrent_domains.txt`. Copy each
+  `.example` and list the real hosts; Squid does not start while one is missing.
+
+## Related repositories
+
+| Repository | Role here |
+|---|---|
+| [youtube-manager](https://github.com/Ochsyp/youtube-manager) | Cloned to `/srv/jelly-stack/youtube-manager`; built and run by this Compose file |
+| image-backup (a private repository for now) | Installed as `/usr/local/sbin/image-backup`; its nightly run is monitored by Grafana |
+
+## Documentation roadmap
+
+Planned under `docs/`, with diagrams:
+
+- Architecture and network topology
+- Egress model: the Squid allowlist and the `DOCKER-USER` firewall
+- Monitoring and alerting
+- Deployment and host setup
+- Operations runbook and disaster recovery
+
+## Third-party content
+
+The repository carries no third-party files. Grafana's five community dashboards (Node
+Exporter Full, cAdvisor, Blackbox Exporter, Pi-hole Exporter and dotdc's Prometheus
+dashboard) stay with their authors: `scripts/fetch-community-dashboards.sh` downloads them
+on the host into `grafana/provisioning/dashboards/community/`, each pinned to a version and
+checked against a SHA-256 sum. It points the data source input of the cAdvisor, Blackbox and
+Pi-hole dashboards at the provisioned Prometheus; the other two pick it through their own data
+source variable. They remain under their authors' terms.
+
+## Contributing
+
+Changes reach `main` only through reviewed pull requests, one per phase or change. See
+[CONTRIBUTING.md](CONTRIBUTING.md); [CHANGELOG.md](CHANGELOG.md) lists every change.
+
+## License
+
+MIT License, see [LICENSE](LICENSE). It covers everything in the repository; the community
+dashboards the fetch script downloads keep their authors' terms.

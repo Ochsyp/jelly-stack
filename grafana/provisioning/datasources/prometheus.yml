@@ -1,0 +1,18 @@
+apiVersion: 1
+
+# Delete any pre-existing "Prometheus" data source first (it was presumably
+# added manually through the UI before this file existed, with a different
+# auto-generated uid) -- see loki.yml for why this avoids a fatal
+# "Datasource provisioning error: data source not found" on startup.
+deleteDatasources:
+  - name: Prometheus
+    orgId: 1
+
+datasources:
+  - name: Prometheus
+    uid: prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    editable: true

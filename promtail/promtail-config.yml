@@ -1,0 +1,529 @@
+# ==============================================================================
+# HOW THIS FILE WORKS
+# ==============================================================================
+# Promtail tails logs, labels them, and pushes them to Loki. Four top-level
+# blocks: server (its own metrics), positions (how far it has read), clients
+# (where to push), and scrape_configs (what to read).
+#
+# Each scrape_config finds lines, then runs them through pipeline_stages in
+# order. Stages share one map of extracted values, so later stages build on
+# earlier ones:
+#
+#   regex                pulls named captures into that map
+#   template             computes a value from them -- here always `level`
+#   structured_metadata  promotes it onto the entry Loki stores
+#
+# That trio repeats once per container below and does a single job: pin down the
+# log level. Left alone, Loki guesses one by keyword-matching the message body,
+# which is wrong both ways -- an INFO line mentioning "error" is flagged, an
+# E-prefixed line that mentions nothing is not. Every `match` block replaces
+# that guess with the container's own format, so `detected_level` is reliable
+# enough for the alert rules to filter on.
+#
+# multiline joins continuation lines onto the entry above; `firstline` is the
+# pattern that begins a NEW entry, and anything not matching it is appended.
+# Without it a stack trace arrives as one entry per frame, none carrying the
+# error context.
+#
+# Order matters. ANSI stripping and credential redaction run before any level
+# extraction, because both rewrite the text the level regexes must match.
+# ==============================================================================
+
+server:
+  # Promtail's own metrics, scraped by Prometheus and probed by blackbox.
+  # gRPC is off: nothing here talks to Promtail that way.
+  http_listen_port: 9080
+  grpc_listen_port: 0
+
+# Read offsets, so a restart resumes instead of re-shipping every file from the
+# start. On a mounted volume for exactly that reason.
+positions:
+  filename: /positions/positions.yaml
+
+clients:
+  - url: http://loki:3100/loki/api/v1/push
+
+scrape_configs:
+  # ---------------------------------------------------------------------------
+  # jelly-stack-cron -- the host's maintenance scripts
+  # ---------------------------------------------------------------------------
+  # Each writes its own file under the host's /var/log, mounted read-only at
+  # /host-logs. `script` is the label the *-stale and cron-canary alert rules
+  # select on, so it must match the name each rule expects.
+  - job_name: jelly-stack-cron
+    static_configs:
+      - targets:
+          - localhost
+        labels:
+          job: jelly-stack-cron
+          script: update-containers
+          __path__: /host-logs/update-containers.log
+      - targets:
+          - localhost
+        labels:
+          job: jelly-stack-cron
+          script: update-host
+          __path__: /host-logs/update-host.log
+      - targets:
+          - localhost
+        labels:
+          job: jelly-stack-cron
+          script: image-backup
+          __path__: /host-logs/image-backup.log
+      - targets:
+          - localhost
+        labels:
+          job: jelly-stack-cron
+          script: update-firewall
+          __path__: /host-logs/update-firewall.log
+      # Silent while Squid is healthy, so this file stays empty on a good day and
+      # every line in it is a restart or a failed one.
+      - targets:
+          - localhost
+        labels:
+          job: jelly-stack-cron
+          script: squid-watchdog
+          __path__: /host-logs/squid-watchdog.log
+      # Silent while the exporter serves /metrics, on the same terms as the Squid
+      # watchdog above.
+      - targets:
+          - localhost
+        labels:
+          job: jelly-stack-cron
+          script: pihole-exporter-watchdog
+          __path__: /host-logs/pihole-exporter-watchdog.log
+      # Not a script -- a 5-minute heartbeat written straight from crontab, and
+      # the only entry frequent enough to feed jelly-stack-cron-canary.
+      - targets:
+          - localhost
+        labels:
+          job: jelly-stack-cron
+          script: cron-canary
+          __path__: /host-logs/cron-canary.log
+    pipeline_stages:
+      # Every script logs through log(), which pads the level into a leading tag:
+      # "[INFO]  [YYYY-MM-DD HH:MM:SS] message". Extracted here rather than left
+      # to Loki, which weighs the message body too. Safe only because the scripts
+      # route subprocess output through info(), so command tags like [RSYNC] sit
+      # after the timestamp and never land in the level field.
+      - regex:
+          expression: '^\[(?P<cron_level>[A-Z]+)\]'
+      - template:
+          source: level
+          template: '{{ if eq .cron_level "ERROR" }}error{{ else if eq .cron_level "WARN" }}warn{{ else if eq .cron_level "INFO" }}info{{ else }}unknown{{ end }}'
+      - structured_metadata:
+          level:
+
+  # ---------------------------------------------------------------------------
+  # docker-containers -- every container's stdout and stderr
+  # ---------------------------------------------------------------------------
+  # Discovered from the Docker daemon rather than listed, so a new container is
+  # picked up without editing this file. Everything below the shared stages is
+  # one `match` block per container, each teaching Promtail that container's
+  # log format; a container with no block still ships, just with Loki's guess
+  # at the level.
+  - job_name: docker-containers
+    docker_sd_configs:
+      - host: unix:///var/run/docker.sock
+        # How often to re-ask Docker what is running, so a recreated container
+        # is followed again within this long.
+        refresh_interval: 15s
+    relabel_configs:
+      # Unlike Prometheus scrape configs, Promtail does not auto-populate a
+      # `job` label from job_name for service-discovery-based targets -- it
+      # has to be set explicitly, otherwise nothing matches job="docker-containers".
+      - target_label: job
+        replacement: docker-containers
+      - source_labels: [__meta_docker_container_name]
+        regex: '/(.*)'
+        target_label: container
+    pipeline_stages:
+      # Unwraps Docker's JSON log envelope ({"log":..,"stream":..,"time":..}) so
+      # later stages see the application's own line. Must come first.
+      - docker: {}
+      # Strip ANSI colour codes: several apps colourise their level field even
+      # when stdout is not a TTY, so seerr's "[\x1b[32minfo\x1b[39m]" defeats
+      # every level regex below. Must run before any level extraction.
+      - replace:
+          expression: '(\x1b\[[0-9;]*m)'
+          replace: ''
+      # Credentials that apps log inline: quoted JSON secrets whole, then key=value
+      # and key: value forms (Jellyfin's api_key and MediaBrowser Token, Servarr's
+      # X-Api-Key and SignalR access_token), Bearer/Basic headers, URL passwords
+      # and Discord webhook paths. Only the captured value is replaced. An API key
+      # matches anywhere (jellyfinApiKey=). Token, passkey and password match after
+      # a non-letter or as a camelCase suffix (accessToken=), never inside a word,
+      # so a log field like tokens_used=5 survives. .NET's public PublicKeyToken=
+      # constant is redacted too; that hides nothing worth keeping.
+      - replace:
+          expression: '(?i)(?:password|passkey|token|api[_-]?key)"\s*:\s*"((?:[^"\\]|\\.)*)"'
+          replace: 'REDACTED'
+      - replace:
+          expression: '(?i)(?:api[_-]?key|(?:^|[^a-z])(?:token|passkey|password)|[a-z](?-i:Token|Passkey|Password))["'']?\s*(?:=|:\s*)["'']?([^&\s"'',]+)'
+          replace: 'REDACTED'
+      - replace:
+          expression: '(?i)authorization["'']?\s*[:=]\s*["'']?(?:bearer|basic)\s+([^\s"'',]+)'
+          replace: 'REDACTED'
+      - replace:
+          expression: '://[^/\s:@]+:([^/\s@]+)@'
+          replace: 'REDACTED'
+      - replace:
+          expression: 'discord(?:app)?\.com/api/(?:v\d+/)?webhooks/\d+/([\w-]+)'
+          replace: 'REDACTED'
+      # Blank/whitespace-only lines carry nothing but are stored and indexed
+      # like any other entry. Container startup banners (LinuxServer.io images
+      # especially) emit a lot of them.
+      - drop:
+          expression: '^\s*$'
+      # klog format: the level is a single leading letter, as in I0801, W0801,
+      # E0801, F0801.
+      - match:
+          selector: '{container="cadvisor"}'
+          stages:
+            # Repeated for each of a Pi's empty NUMA nodes on every housekeeping
+            # pass -- most of cadvisor's volume, and never actionable.
+            - drop:
+                expression: 'sysinfo\.go:\d+\] Found node without any CPU'
+            - regex:
+                expression: '^(?P<klog_level>[IWEF])\d{4}\s'
+            - template:
+                source: level
+                template: '{{ if eq .klog_level "E" }}error{{ else if eq .klog_level "W" }}warn{{ else if eq .klog_level "I" }}info{{ else if eq .klog_level "F" }}critical{{ else }}unknown{{ end }}'
+            - structured_metadata:
+                level:
+      # zerolog console format: three-letter levels, INF/ERR/WRN/DBG/FTL/TRC.
+      # Guessing goes especially wrong here because zerolog appends an `error=`
+      # key to many WRN lines.
+      - match:
+          selector: '{container="cloudflared"}'
+          stages:
+            - regex:
+                expression: '^\S+ (?P<cf_level>[A-Z]{3}) '
+            - template:
+                source: level
+                template: '{{ if eq .cf_level "ERR" }}error{{ else if eq .cf_level "WRN" }}warn{{ else if eq .cf_level "INF" }}info{{ else if eq .cf_level "DBG" }}debug{{ else if eq .cf_level "FTL" }}critical{{ else if eq .cf_level "TRC" }}trace{{ else }}unknown{{ end }}'
+            # cloudflared logs a cleanly closed stream -- HTTP/2 code 0 is
+            # NO_ERROR -- at ERR, and Jellyfin direct play closes one on every
+            # seek or pause. A viewer disconnecting mid-request is logged the same
+            # way. Scoped to those two; a non-zero code is a real fault.
+            - regex:
+                expression: '(?P<cf_cancel>canceled by remote with error code 0|Incoming request ended abruptly: context canceled)'
+            # The daily update check also fails at ERR: the firewall blocks that
+            # host on purpose, and update-containers.sh pulls new images instead.
+            - regex:
+                expression: '(?P<cf_update>ERR update check failed)'
+            - template:
+                source: level
+                template: '{{ if or .cf_cancel .cf_update }}info{{ else }}{{ .Value }}{{ end }}'
+            - structured_metadata:
+                level:
+      # Loki runs monolithically, so its querier, frontend and scheduler are one
+      # process talking to itself and log each internal teardown at error, as they
+      # do the iterator of every query a client cancels or times out. The level=
+      # parse comes first so the template only rewrites teardown lines.
+      - match:
+          selector: '{container="loki"}'
+          stages:
+            - regex:
+                expression: '(?:^|\s)level=(?P<loki_level>\w+)'
+            - regex:
+                expression: '(?P<loki_teardown>caller=scheduler_processor\.go.*(?:context canceled|err=EOF)|message="closing iterator".*context canceled)'
+            # A zero-width query (start == end) overlaps no schema period; Loki
+            # warns, then answers it normally.
+            - regex:
+                expression: '(?P<loki_overlap>msg="could not determine query overlaps)'
+            - template:
+                source: level
+                template: '{{ if or .loki_teardown .loki_overlap }}info{{ else if .loki_level }}{{ .loki_level }}{{ else }}unknown{{ end }}'
+            - structured_metadata:
+                level:
+      # Blackbox (slog logfmt, uppercase level=) logs every failed probe at ERROR,
+      # which only repeats the probe_success that jelly-stack-svc-down alerts on.
+      # Those per-probe lines drop to warn; any other line keeps its own level.
+      - match:
+          selector: '{container="blackbox-exporter"}'
+          stages:
+            - regex:
+                expression: '(?:^|\s)level=(?P<bb_level>[A-Z]+)'
+            - regex:
+                expression: '(?P<bb_probe>msg="(?:Probe failed|Invalid HTTP response status code|Error for HTTP request))'
+            - template:
+                source: level
+                template: '{{ if .bb_probe }}warn{{ else if eq .bb_level "ERROR" }}error{{ else if eq .bb_level "WARN" }}warn{{ else if eq .bb_level "INFO" }}info{{ else if eq .bb_level "DEBUG" }}debug{{ else }}unknown{{ end }}'
+            - structured_metadata:
+                level:
+      # Jellyfin (Serilog) logs as: [HH:MM:SS] [INF] [8] Logger: message
+      # Accepts both abbreviated (ERR) and spelled-out (ERROR) levels, since
+      # plugins don't all use Serilog's short form. Multiline folds .NET frames.
+      - match:
+          selector: '{container="jellyfin"}'
+          stages:
+            - multiline:
+                firstline: '^\[[0-9]'
+                max_wait_time: 3s
+                max_lines: 256
+            - regex:
+                expression: '^\[[^\]]+\] \[(?P<jf_level>[A-Z]{3,8})\]'
+            - template:
+                source: level
+                template: '{{ if or (eq .jf_level "ERR") (eq .jf_level "ERROR") }}error{{ else if or (eq .jf_level "WRN") (eq .jf_level "WARN") (eq .jf_level "WARNING") }}warn{{ else if or (eq .jf_level "INF") (eq .jf_level "INFO") }}info{{ else if or (eq .jf_level "DBG") (eq .jf_level "DEBUG") }}debug{{ else if or (eq .jf_level "FTL") (eq .jf_level "FATAL") (eq .jf_level "CRITICAL") }}critical{{ else if or (eq .jf_level "VRB") (eq .jf_level "VERBOSE") (eq .jf_level "TRACE") }}trace{{ else }}unknown{{ end }}'
+            # Routine WRN lines: a client dropping its WebSocket without a close
+            # frame, the empty default playlists folder, the startup health check,
+            # and Jellyfin Enhanced's restart notice on every start.
+            - regex:
+                expression: '(?P<jf_routine>closed the WebSocket connection without completing the close handshake|Library folder /config/data/playlists is inaccessible or empty|Health check StartupCheck with status Degraded|Could not update Plugin Pages live)'
+            - template:
+                source: level
+                template: '{{ if .jf_routine }}info{{ else }}{{ .Value }}{{ end }}'
+            - structured_metadata:
+                level:
+      # Pipe-delimited: YYYY-MM-DD HH:MM:SS|INFO    |root    |message|
+      # Multiline folds Python tracebacks in.
+      - match:
+          selector: '{container="bazarr"}'
+          stages:
+            - multiline:
+                firstline: '^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}'
+                max_wait_time: 3s
+                max_lines: 256
+            - regex:
+                expression: '^[^|]*\|\s*(?P<bazarr_level>[A-Z]+)\s*\|'
+            - template:
+                source: level
+                template: '{{ if eq .bazarr_level "ERROR" }}error{{ else if eq .bazarr_level "WARNING" }}warn{{ else if eq .bazarr_level "CRITICAL" }}critical{{ else if eq .bazarr_level "DEBUG" }}debug{{ else }}info{{ end }}'
+            - structured_metadata:
+                level:
+      # NLog format: MM-DD HH:MM:SS <Level> <message>. A .NET exception adds
+      # dozens of indented "   at ..." frames after the header line.
+      - match:
+          selector: '{container="jackett"}'
+          stages:
+            - multiline:
+                firstline: '^\d{2}-\d{2} \d{2}:\d{2}:\d{2} '
+                max_wait_time: 3s
+                max_lines: 256
+            - regex:
+                expression: '^\d{2}-\d{2} \d{2}:\d{2}:\d{2} (?P<jackett_level>\w+) '
+            - template:
+                source: level
+                template: '{{ if eq .jackett_level "Error" }}error{{ else if eq .jackett_level "Warn" }}warn{{ else if eq .jackett_level "Info" }}info{{ else if eq .jackett_level "Debug" }}debug{{ else if eq .jackett_level "Fatal" }}critical{{ else if eq .jackett_level "Trace" }}trace{{ else }}unknown{{ end }}'
+            - structured_metadata:
+                level:
+      # nginx writes two formats to one stream: the access log (combined, with
+      # no level field) and the error log (YYYY/MM/DD HH:MM:SS [warn] ...). The
+      # regex matches only the latter; access lines fall through to info.
+      - match:
+          selector: '{container="nginx"}'
+          stages:
+            - regex:
+                expression: '^\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2} \[(?P<nginx_level>\w+)\]'
+            - template:
+                source: level
+                template: '{{ if or (eq .nginx_level "error") (eq .nginx_level "crit") (eq .nginx_level "alert") (eq .nginx_level "emerg") }}error{{ else if eq .nginx_level "warn" }}warn{{ else if eq .nginx_level "debug" }}debug{{ else }}info{{ end }}'
+            - structured_metadata:
+                level:
+      # Radarr, Sonarr and Prowlarr share the Servarr codebase and log as
+      # "[Info] Logger: message" -- no timestamp, Docker adds one. firstline
+      # matches only a real level header, so an exception's version banner,
+      # frames and JSON body fold in as continuations rather than new entries.
+      - match:
+          selector: '{container=~"radarr|sonarr|prowlarr"}'
+          stages:
+            - multiline:
+                firstline: '^\[(Info|Warn|Error|Debug|Trace|Fatal)\]'
+                max_wait_time: 3s
+                max_lines: 256
+            - regex:
+                expression: '^\[(?P<arr_level>Info|Warn|Error|Debug|Trace|Fatal)\]'
+            - template:
+                source: level
+                template: '{{ if eq .arr_level "Error" }}error{{ else if eq .arr_level "Warn" }}warn{{ else if eq .arr_level "Info" }}info{{ else if eq .arr_level "Debug" }}debug{{ else if eq .arr_level "Fatal" }}critical{{ else if eq .arr_level "Trace" }}trace{{ else }}unknown{{ end }}'
+            - structured_metadata:
+                level:
+      # Seerr logs as: YYYY-MM-DDTHH:MM:SS.mmmZ [debug][Download Tracker]: msg
+      # Lowercase level in brackets; multiline folds Node.js stack traces in.
+      - match:
+          selector: '{container="seerr"}'
+          stages:
+            - multiline:
+                firstline: '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}'
+                max_wait_time: 3s
+                max_lines: 256
+            - regex:
+                expression: '^\S+ \[(?P<seerr_level>\w+)\]'
+            - template:
+                source: level
+                template: '{{ if eq .seerr_level "error" }}error{{ else if eq .seerr_level "warn" }}warn{{ else if eq .seerr_level "info" }}info{{ else if eq .seerr_level "debug" }}debug{{ else }}unknown{{ end }}'
+            - structured_metadata:
+                level:
+      # Squid has no level field, so derive one from the status in its access
+      # log: 4xx (notably TCP_DENIED/403, blocked by an ACL) becomes warn rather
+      # than looking identical to a successful tunnel. Anything else is info.
+      # A destination that resolved to 0.0.0.0 is Pi-hole blocking it on purpose,
+      # so its 5xx is info too.
+      - match:
+          selector: '{container="squid"}'
+          stages:
+            - regex:
+                expression: '^\d+\.\d+\s+\d+\s+\S+\s+[A-Z_]+/(?P<squid_status1>\d)\d\d\s'
+            - regex:
+                expression: '(?P<squid_sinkholed>\sHIER_DIRECT/0\.0\.0\.0\s)'
+            # brunhild.challenges.cloudflare.com is IPv6-only and the stack has no
+            # IPv6 route, so flaresolverr's dial fails on every challenge, solved
+            # ones included.
+            - regex:
+                expression: '(?P<squid_v6only>/503 \d+ CONNECT brunhild\.challenges\.cloudflare\.com:)'
+            - template:
+                source: level
+                template: '{{ if or .squid_sinkholed .squid_v6only }}info{{ else if eq .squid_status1 "5" }}error{{ else if eq .squid_status1 "4" }}warn{{ else }}info{{ end }}'
+            - structured_metadata:
+                level:
+      # Tdarr mixes its own "[ts] [INFO] Tdarr_Node - message" lines with raw
+      # plugin stdout carrying no timestamp or level, so firstline keys on
+      # structure: a line not starting with whitespace, "}" or "]" begins a new
+      # entry, which keeps plugin messages separate but folds in JSON dumps.
+      - match:
+          selector: '{container=~"tdarr|tdarr-node"}'
+          stages:
+            - multiline:
+                firstline: '^[^\s\}\]]'
+                max_wait_time: 3s
+                max_lines: 512
+            - regex:
+                expression: '^\[[^\]]+\] \[(?P<tdarr_level>[A-Z]+)\]'
+            # Plugin output has no level of its own and is informational, so it
+            # falls through to info. Deliberately no keyword-based error
+            # detection here: the mediaInfo dump contains fields like
+            # "ErrorDetectionType", which would flag every dump as an error.
+            - template:
+                source: level
+                template: '{{ if eq .tdarr_level "ERROR" }}error{{ else if eq .tdarr_level "WARN" }}warn{{ else if eq .tdarr_level "DEBUG" }}debug{{ else }}info{{ end }}'
+            # Report-history pruning and an auto-update notice the Docker image
+            # can never act on, both logged at WARN.
+            - regex:
+                expression: '(?P<tdarr_routine>Job report history size limit exceeded|Tdarr_Server - Deleting report:|\[AutoUpdate\])'
+            - template:
+                source: level
+                template: '{{ if .tdarr_routine }}info{{ else }}{{ .Value }}{{ end }}'
+            - structured_metadata:
+                level:
+      # bgutil logs through Node's console with no timestamp or level. Stack
+      # frames are its only indented output, so an unindented line starts a new
+      # entry; the level comes from a leading "Error:", not from keywords.
+      - match:
+          selector: '{container="bgutil-provider"}'
+          stages:
+            - multiline:
+                firstline: '^\S'
+                max_wait_time: 3s
+                max_lines: 256
+            - regex:
+                expression: '^(?P<bgutil_level>Error|Warning):'
+            - template:
+                source: level
+                template: '{{ if eq .bgutil_level "Error" }}error{{ else if eq .bgutil_level "Warning" }}warn{{ else }}info{{ end }}'
+            - structured_metadata:
+                level:
+      # youtube-manager and youtube-worker log through applog.py, in the same
+      # shape as the jelly-stack shell scripts: "[INFO]  [YYYY-MM-DD HH:MM:SS]
+      # message". applog indents tracebacks, so multiline folds them in.
+      - match:
+          selector: '{container=~"youtube-manager|youtube-worker"}'
+          stages:
+            - multiline:
+                firstline: '^\[[A-Z]+\]\s+\[\d{4}-\d{2}-\d{2} '
+                max_wait_time: 3s
+                max_lines: 256
+            - regex:
+                expression: '^\[(?P<yt_level>[A-Z]+)\]'
+            - template:
+                source: level
+                template: '{{ if eq .yt_level "ERROR" }}error{{ else if eq .yt_level "WARN" }}warn{{ else if eq .yt_level "CRIT" }}critical{{ else if eq .yt_level "DEBUG" }}debug{{ else }}info{{ end }}'
+            - structured_metadata:
+                level:
+
+  # ---------------------------------------------------------------------------
+  # app-logs -- log files that never reach container stdout
+  # ---------------------------------------------------------------------------
+  # Only apps whose real logging goes to a file. Anything writing the same lines
+  # to both is deliberately absent: scraping the file as well doubles every
+  # entry and makes one error fire both the container and app-log alert rules.
+  - job_name: app-logs
+    static_configs:
+      # Plugin, writes only to its own file -- never appears on stdout.
+      - targets: [localhost]
+        labels:
+          job: app-logs
+          app: jellyfin-enhanced
+          __path__: /app-logs/jellyfin/log/JellyfinEnhanced_*.log
+      # Bundled with Bazarr but logs separately, file-only.
+      - targets: [localhost]
+        labels:
+          job: app-logs
+          app: ffsubsync
+          __path__: /app-logs/bazarr/log/ffsubsync.log
+      # qBittorrent's stdout carries almost nothing; the real log is the file.
+      - targets: [localhost]
+        labels:
+          job: app-logs
+          app: qbittorrent
+          __path__: /app-logs/qbittorrent/**/*.log
+    pipeline_stages:
+      # Same ANSI strip as the container pipeline -- see the comment there.
+      - replace:
+          expression: '(\x1b\[[0-9;]*m)'
+          replace: ''
+      # Same redaction as the container pipeline: jellyfin-enhanced logs only to
+      # its file, so that pipeline never sees these lines.
+      - replace:
+          expression: '(?i)(?:password|passkey|token|api[_-]?key)"\s*:\s*"((?:[^"\\]|\\.)*)"'
+          replace: 'REDACTED'
+      - replace:
+          expression: '(?i)(?:api[_-]?key|(?:^|[^a-z])(?:token|passkey|password)|[a-z](?-i:Token|Passkey|Password))["'']?\s*(?:=|:\s*)["'']?([^&\s"'',]+)'
+          replace: 'REDACTED'
+      - replace:
+          expression: '(?i)authorization["'']?\s*[:=]\s*["'']?(?:bearer|basic)\s+([^\s"'',]+)'
+          replace: 'REDACTED'
+      - replace:
+          expression: '://[^/\s:@]+:([^/\s@]+)@'
+          replace: 'REDACTED'
+      - replace:
+          expression: 'discord(?:app)?\.com/api/(?:v\d+/)?webhooks/\d+/([\w-]+)'
+          replace: 'REDACTED'
+      # Same blank-line drop as the container pipeline.
+      - drop:
+          expression: '^\s*$'
+      # Single letter in parentheses: (N)ormal, (I)nfo, (W)arning, (C)ritical,
+      # as in "(N) <timestamp> - msg".
+      - match:
+          selector: '{app="qbittorrent"}'
+          stages:
+            - regex:
+                expression: '^\((?P<qb_level>[NIWC])\) '
+            - template:
+                source: level
+                template: '{{ if eq .qb_level "C" }}critical{{ else if eq .qb_level "W" }}warn{{ else if or (eq .qb_level "N") (eq .qb_level "I") }}info{{ else }}unknown{{ end }}'
+            # A full or failing disk shows up only as (W) "File error alert" lines
+            # while every torrent stalls. Raised to error so they stand out on the
+            # logs dashboard, never lowered from critical; the disk rules page.
+            - regex:
+                expression: '(?P<qb_file_error>File error alert|No space left on device|Input/output error)'
+            - template:
+                source: level
+                template: '{{ if and .qb_file_error (ne .Value "critical") }}error{{ else }}{{ .Value }}{{ end }}'
+            - structured_metadata:
+                level:
+      # "[YYYY-MM-DD HH:MM:SS] [WARN] message". The restart notice it logs on every
+      # start is the same routine line the jellyfin container block demotes.
+      - match:
+          selector: '{app="jellyfin-enhanced"}'
+          stages:
+            - regex:
+                expression: '^\[[^\]]+\] \[(?P<je_level>[A-Z]+)\]'
+            - regex:
+                expression: '(?P<je_routine>Could not update Plugin Pages live)'
+            - template:
+                source: level
+                template: '{{ if .je_routine }}info{{ else if eq .je_level "ERROR" }}error{{ else if eq .je_level "WARN" }}warn{{ else if eq .je_level "INFO" }}info{{ else if eq .je_level "DEBUG" }}debug{{ else }}unknown{{ end }}'
+            - structured_metadata:
+                level:

@@ -1,0 +1,27 @@
+# -------------------------------------------------------
+# Jelly Stack firewall
+#
+# Applies update-firewall.sh once at boot. The rules live in DOCKER-USER, a chain Docker itself
+# creates, so this has to run after Docker. Addresses that move later, an engine restart
+# included, are squid-watchdog.sh's drift check to repair.
+# -------------------------------------------------------
+
+[Unit]
+Description=Jellystack Firewall
+# Requires, not Wants: with no DOCKER-USER chain the script has nowhere to put its rules.
+After=docker.service
+Requires=docker.service
+# Docker keeps DOCKER-USER across a restart but hands its containers new addresses. PartOf re-runs
+# the unit on `systemctl restart docker`, though not when Docker is stopped and started as two
+# steps; the watchdog's drift check covers both.
+PartOf=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/srv/jelly-stack/host/update-firewall.sh
+# The rules outlive the process that set them, so the unit counts as active once it exits.
+# Without this systemd reports it dead and PartOf would have nothing to restart.
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

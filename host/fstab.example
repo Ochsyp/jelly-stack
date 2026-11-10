@@ -1,0 +1,30 @@
+# -------------------------------------------------------
+# Jelly Stack mounts
+#
+# The SD card holds only the OS; everything the stack stores sits on the USB disk or inside the
+# two fixed-size loop images. Filesystems are named by UUID/PARTUUID rather than /dev paths,
+# which renumber whenever USB devices enumerate in a different order.
+# -------------------------------------------------------
+
+proc            /proc           proc    defaults          0       0
+
+# Written by the Pi imager. PARTUUID rather than UUID because the bootloader looks the partition
+# up in the partition table, before any filesystem is read. The IDs are placeholders: this copy
+# is a reference, and the host's /etc/fstab holds the real ones (`blkid` lists them).
+PARTUUID=<boot-partuuid>  /boot/firmware  vfat    defaults          0       2
+PARTUUID=<root-partuuid>  /               ext4    defaults,noatime  0       1
+
+# The media library, on the external USB disk.
+# UUID, not /dev/sda1: the kernel hands out sd* in discovery order, so attaching another USB disk
+# can point this at the wrong one -- and it would still mount, silently.
+# nofail keeps a headless Pi booting when the disk is missing rather than dropping to an
+# emergency shell that needs a keyboard attached; the containers then start against an empty
+# directory, which the disk-space and container alerts surface instead.
+# noatime already implies nodiratime, so only noatime is set.
+UUID=<media-disk-uuid>  /mnt/media  ext4  defaults,noatime,nofail,x-systemd.device-timeout=30  0  2
+
+# Fixed-size ext4 images, so a runaway download or a corrupted config cannot consume the whole
+# disk. nofail for the same reason as the mount above: a missing image must not block boot.
+# _netdev on the downloads image orders it late in the boot sequence; it is not a network mount.
+/srv/jelly-stack/jellyfin/jellyfin-config.img /mnt/jellyfin-config ext4 loop,nofail 0 0
+/srv/jelly-stack/downloads/downloads.img /mnt/downloads ext4 loop,_netdev,nofail 0 0

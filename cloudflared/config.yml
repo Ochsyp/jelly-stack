@@ -1,0 +1,15 @@
+tunnel: XXXXXXXXXXXXXXXXXXXXXXXXXXXX
+credentials-file: /etc/cloudflared/CREDENTIALS.json
+
+ingress:
+  - hostname: jellyfin.example.com
+    service: https://jellyfin:8920
+    originRequest:
+      connectTimeout: 10s
+      noTLSVerify: false
+  - hostname: requests.example.com
+    service: http://seerr:5055
+  - service: http_status:404
+
+warp-routing:
+  enabled: false

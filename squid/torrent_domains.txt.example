@@ -1,0 +1,11 @@
+# Hostnames of the indexer sites Prowlarr and Jackett search and of the
+# trackers they hand to qBittorrent, one per line, read by the torrent_domains
+# ACL in squid/squid.conf. Copy this file to torrent_domains.txt on the host and
+# list the hosts of the indexers set up in Prowlarr and Jackett and of the
+# trackers they hand to qBittorrent, keeping indexers.prowlarr.com, where
+# Prowlarr fetches its indexer definitions. A leading dot also matches every
+# subdomain, so a redirect from the apex to www. still matches. The copy is
+# gitignored. Squid does not start while the file is missing.
+indexers.prowlarr.com
+indexer.invalid
+.tracker.invalid

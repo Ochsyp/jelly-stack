@@ -1,0 +1,68 @@
+# Single-tenant: the org id is always "fake" and no caller has to send an
+# X-Scope-OrgID header, which is what lets Grafana push alert state history
+# straight in.
+auth_enabled: false
+
+server:
+  http_listen_port: 3100
+  # Loki logs an INFO line for every query it serves, Promtail ships those back
+  # into Loki, and the alert queries reading them generate more. Warnings and
+  # errors are unaffected.
+  log_level: warn
+
+common:
+  path_prefix: /loki
+  storage:
+    filesystem:
+      chunks_directory: /loki/chunks
+      rules_directory: /loki/rules
+  # Single node: one copy of each chunk, and the ring lives in this process
+  # rather than in Consul or etcd.
+  replication_factor: 1
+  ring:
+    kvstore:
+      store: inmemory
+
+# `from` is the date this schema takes effect, not a retention bound. Moving to
+# a newer schema means appending an entry with a future date, never editing this
+# one -- old chunks are read back with the schema they were written under.
+schema_config:
+  configs:
+    - from: 2024-01-01
+      store: tsdb
+      object_store: filesystem
+      schema: v13
+      index:
+        prefix: index_
+        period: 24h
+
+limits_config:
+  # Refuses anything timestamped more than 7 days ago, so a container with a bad
+  # clock or a replayed log file cannot backfill history. Must stay well under
+  # retention_period, or accepted lines would already be eligible for deletion.
+  reject_old_samples: true
+  reject_old_samples_max_age: 168h
+  # 30 days, and inert on its own: nothing here deletes anything unless the
+  # compactor below has retention_enabled.
+  retention_period: 720h
+  # Fallback for lines the promtail pipeline doesn't classify explicitly, and
+  # what makes detected_level a queryable LogQL field rather than just colour
+  # in the UI.
+  discover_log_levels: true
+  # Loki auto-derives a "service_name" label by checking labels like
+  # container/job/app in priority order, which just duplicated our existing
+  # "container" label under a different name. Empty list disables it.
+  discover_service_name: []
+
+# What actually enforces retention. Without retention_enabled the compactor only
+# compacts tables and limits_config.retention_period is ignored, so logs grow
+# forever; delete_request_store is required once it is on.
+compactor:
+  working_directory: /loki/compactor
+  delete_request_store: filesystem
+  retention_enabled: true
+
+# Usage reporting defaults to on. Loki sits on the internal monitoring network,
+# so the report could only ever fail, and nothing about the stack leaves it.
+analytics:
+  reporting_enabled: false

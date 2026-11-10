@@ -1,0 +1,50 @@
+modules:
+
+  # insecure_skip_verify covers the self-signed certs behind the local nginx.
+  http_internal:
+    prober: http
+    timeout: 10s
+    http:
+      preferred_ip_protocol: ip4
+      valid_status_codes: []
+      follow_redirects: true
+      tls_config:
+        insecure_skip_verify: true
+
+  # Same as http_internal but stops at the first response. Jackett answers "/"
+  # with a four-hop login redirect chain and the exporter WARNs on every hop.
+  # 301/302 count as healthy: a redirect proves the service is up and routing.
+  http_internal_no_redirect:
+    prober: http
+    timeout: 10s
+    http:
+      preferred_ip_protocol: ip4
+      valid_status_codes:
+        - 200
+        - 301
+        - 302
+      follow_redirects: false
+      tls_config:
+        insecure_skip_verify: true
+
+  # Egress reaches the internet only through Squid, named here rather than taken
+  # from the container environment.
+  http_external:
+    prober: http
+    timeout: 10s
+    http:
+      # No IPv6 fallback: the containers have it disabled, so a v6 probe cannot
+      # work and would only fail in a more confusing way.
+      preferred_ip_protocol: ip4
+      ip_protocol_fallback: false
+      proxy_url: http://squid:3128
+      proxy_from_environment: false
+      # Leaves the hostname in the CONNECT instead of resolving first and
+      # dialling the address, which is what Squid's dstdomain rule matches on.
+      skip_resolve_phase_with_proxy: true
+      valid_status_codes:
+        - 200
+        - 204
+        - 301
+        - 302
+      follow_redirects: true

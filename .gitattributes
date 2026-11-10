@@ -1,0 +1,6 @@
+# The stack runs on Linux: store and check out every text file with LF, even on Windows.
+* text=auto eol=lf
+
+# Loop images and key bundles are binary; never diff or normalise them.
+*.img binary
+*.p12 binary

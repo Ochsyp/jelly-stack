@@ -1,0 +1,137 @@
+global:
+  # Applies to every job below. cAdvisor's housekeeping_interval is deliberately
+  # set under this in docker-compose.yml so each scrape lands on a fresh sample.
+  scrape_interval: 15s
+
+scrape_configs:
+
+  # Exporters that serve their own /metrics on the default path: where to find
+  # them is the whole configuration. The two blackbox jobs further down are the
+  # exception -- they probe other services rather than exporting anything.
+  - job_name: prometheus
+    static_configs:
+      - targets:
+          - prometheus:9090
+
+  - job_name: node
+    static_configs:
+      - targets:
+          - node-exporter:9100
+
+  - job_name: cadvisor
+    static_configs:
+      - targets:
+          - cadvisor:8080
+
+  - job_name: blackbox
+    static_configs:
+      - targets:
+          - blackbox-exporter:9115
+
+  - job_name: loki
+    static_configs:
+      - targets:
+          - loki:3100
+
+  - job_name: promtail
+    static_configs:
+      - targets:
+          - promtail:9080
+
+  - job_name: cloudflared
+    static_configs:
+      - targets:
+          - cloudflared:20241
+
+  - job_name: pihole
+    static_configs:
+      - targets:
+          - pihole-exporter:9617
+
+  # Availability probes rather than metrics. Each service is listed twice, once
+  # by its nginx hostname and once directly at container:port: both failing
+  # means the service is down, while only the hostname failing isolates the
+  # fault to nginx or DNS. The paths are ones that answer without credentials --
+  # login pages, /ready, /ping -- so a 200 means reachable, not authorised.
+  - job_name: blackbox-internal
+    # Once a minute: jelly-stack-svc-down holds for 2m, so 15s resolution adds
+    # nothing but probe traffic. The timeout leaves room for the 10s module one.
+    scrape_interval: 60s
+    scrape_timeout: 15s
+    metrics_path: /probe
+    params:
+      module:
+        - http_internal
+    static_configs:
+      - targets:
+          - https://jellyfin:8920/web/
+          - http://seerr:5055/login
+          - http://prowlarr:9696/login?returnUrl=%2F
+          - http://sonarr:8989/login?returnUrl=%2F
+          - http://radarr:7878/login?returnUrl=%2F
+          - http://bazarr:6767
+          - http://tdarr:8265
+          - http://qbittorrent:8090
+          - http://pihole:80/admin/login
+          - http://grafana:3000/login
+          - http://prometheus:9090/query
+          - http://youtube-manager:8080
+          - http://bgutil-provider:4416/ping
+          - http://loki:3100/ready
+          - http://promtail:9080/ready
+
+      # A __param_* label overrides the job-level `params` for that target only,
+      # which keeps Jackett in this job: the home dashboard and the stale-scrape
+      # rule both match job="blackbox-internal" exactly.
+      - targets:
+          - http://jackett:9117
+        labels:
+          __param_module: http_internal_no_redirect
+
+    # The nginx-hostname half of each pair, Jackett's with the same label. The
+    # names carry the stack's LAN domain, so they live in a host-only file that
+    # compose mounts; targets/blackbox-internal-lan.yml.example lists them with
+    # a placeholder domain. Instance labels stay the URLs, as with static_configs.
+    file_sd_configs:
+      - files:
+          - targets/blackbox-internal-lan.yml
+    relabel_configs:
+      # Blackbox indirection: the real target moves into the ?target= param and
+      # __address__ is rewritten to the exporter, with `instance` holding the
+      # original so panels and alerts still name the service being probed.
+      - source_labels: [__address__]
+        target_label: __param_target
+
+      - source_labels: [__param_target]
+        target_label: instance
+
+      - target_label: __address__
+        replacement: blackbox-exporter:9115
+
+  # The same stack seen from outside, through the Cloudflare tunnel instead of
+  # the LAN. http_external routes via Squid, so a failure here while the
+  # internal probes pass points at the tunnel or the proxy, not the app.
+  - job_name: blackbox-external
+    # Same pace as the internal probes, and each one loops out through the tunnel.
+    scrape_interval: 60s
+    scrape_timeout: 15s
+    metrics_path: /probe
+    params:
+      module:
+        - http_external
+    # The public Jellyfin and Seerr URLs, host-only like the LAN names above;
+    # see targets/blackbox-external.yml.example.
+    file_sd_configs:
+      - files:
+          - targets/blackbox-external.yml
+
+    relabel_configs:
+      # Same blackbox indirection as the internal job above.
+      - source_labels: [__address__]
+        target_label: __param_target
+
+      - source_labels: [__param_target]
+        target_label: instance
+
+      - target_label: __address__
+        replacement: blackbox-exporter:9115
