@@ -1,0 +1,31 @@
+# cloudflared's local configuration, host-only because it names the tunnel and its
+# public hostnames. To set it up on the host:
+#   1. Copy this file to cloudflared/config.yml in /srv/jelly-stack. The copy is
+#      gitignored. Compose refuses to start cloudflared while it is missing.
+#   2. In the ingress below, list the same public hostnames and services as the
+#      tunnel's routes in the Cloudflare dashboard. Keep the catch-all rule, the
+#      one without a hostname, last.
+#   3. cloudflared reads the file only when it starts: after a change, run
+#      `docker restart cloudflared`.
+#
+# The tunnel is managed in the Cloudflare dashboard. cloudflared runs with
+# TUNNEL_TOKEN from .env, which carries the tunnel's ID and credentials, so it
+# ignores `tunnel` and `credentials-file` below. Once connected, it routes by the
+# dashboard's configuration, which replaces the ingress below. cloudflared still
+# reads this file at every start and exits on a YAML or ingress error, so an
+# invalid file takes the tunnel down.
+tunnel: XXXXXXXXXXXXXXXXXXXXXXXXXXXX
+credentials-file: /etc/cloudflared/CREDENTIALS.json
+
+ingress:
+  - hostname: jellyfin.example.com
+    service: https://jellyfin:8920
+    originRequest:
+      connectTimeout: 10s
+      noTLSVerify: false
+  - hostname: requests.example.com
+    service: http://seerr:5055
+  - service: http_status:404
+
+warp-routing:
+  enabled: false
