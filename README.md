@@ -29,8 +29,9 @@ track `:latest` and are re-pulled nightly.
   allowlist (`squid/squid.conf`), with three direct exceptions: qBittorrent to trackers
   and peers (any host, any port), cloudflared to the Cloudflare edge on 7844, and
   Pi-hole's upstream DNS on 53. `update-firewall.sh` backs this up in the IPv4
-  `DOCKER-USER` chain. Each run flushes and rebuilds the chain, so egress is unfiltered
-  until the run completes.
+  `DOCKER-USER` chain. A rebuild never opens the chain: the catch-all DROPs go in before the
+  previous rules come out, and a run that fails or is stopped restores them. After a boot the
+  chain is open until the first run completes.
 - **Public access only through the tunnel.** Jellyfin and Seerr are published through
   Cloudflare. The LAN-facing ports bind every host interface and are not filtered by
   `update-firewall.sh`, so this relies on the router not forwarding them.

@@ -37,6 +37,12 @@ what `main` holds once it is deployed. Each entry names the steps the host needs
   provisioned Prometheus, and drops the Storage row of dotdc's Prometheus dashboard, whose
   Kubernetes volume panels have no data here. CI runs it before the Grafana smoke test.
 - Phase 22: the secret scan also runs every week over the whole history.
+- Phase 23: `scripts/ci/firewall-test.sh` runs `host/update-firewall.sh` against stub `iptables`,
+  `ipset`, `docker` and `curl` commands, with no root, Docker or network. It checks the rules a
+  full run builds against `scripts/ci/firewall-expected.rules`, that a run which gives up leaves
+  the old rules in force, that a failure or a signal during the rebuild restores them, and that
+  no step takes a catch-all DROP out of the chain. `scripts/check-local.sh`, and with it CI,
+  runs it.
 
 ### Changed
 
@@ -112,6 +118,19 @@ Compared with the files the host runs now:
   webhook tokens. Lines Loki already holds keep their keys until its 30-day retention drops them,
   so rotate the Prowlarr, Radarr and Sonarr API keys.
 - Phase 2: Loki no longer sends usage reports.
+- Phase 23, firewall without an open window: rebuilding `DOCKER-USER` no longer lets container
+  traffic through unfiltered. `update-firewall.sh` fetches Cloudflare's lists, waits for the
+  core containers and for Squid, reads the addresses and checks every rule before it changes the
+  chain. It then puts the conntrack ACCEPT and the three catch-all DROPs on top of the old
+  rules, deletes the old rules and inserts each new one above the DROPs. A connection no rule
+  allows yet is dropped for the few seconds this takes, where the flush let everything through.
+  A failure or an INT, TERM or HUP signal during the rebuild restores the rules that were in
+  force, and a run killed outright leaves the chain closed; once the rules are complete, a later
+  failure, such as the seerr restart's, keeps them. Each wait gives up after five minutes, each
+  Cloudflare fetch after 30 seconds and each docker call after 10, all with the old rules in
+  force, and `update-firewall.service` stops a run after 30 minutes. The script no longer
+  flushes the host's `OUTPUT` chains, which it never refilled. After a boot the chain is still
+  open until the first run completes.
 
 ### Deploy
 
@@ -209,5 +228,17 @@ never copy a tree over it that still does. A new host creates it from
 before the next `docker compose up`. That run recreates cloudflared once, because its mount
 changed, and the tunnel drops for a few seconds. The nightly update at 05:07 does this, inside
 the mute window, and rewrites the firewall afterwards.
+
+Phase 23, after the `host/` folder:
+
+1. Copy `host/update-firewall.sh` and `host/update-firewall.service` to `/srv/jelly-stack/host/`,
+   keeping the script's owner and mode. If `systemctl cat update-firewall | head -n 1` names
+   `/etc/systemd/system/update-firewall.service`, copy `host/update-firewall.service` over that
+   file too. Then run `sudo systemctl daemon-reload`;
+   `systemctl show -p TimeoutStartUSec update-firewall` must print `TimeoutStartUSec=30min`.
+2. Outside 05:00-06:30 and while `docker ps` shows Squid healthy, run
+   `sudo systemctl restart update-firewall`. `/var/log/update-firewall.log` must end with a run
+   that logged `Firewall rules applied successfully.` and no `[ERROR]` line, and
+   `sudo iptables -S DOCKER-USER | tail -n 3` must print the three `-s <subnet> -j DROP` rules.
 
 [Unreleased]: https://github.com/Ochsyp/jelly-stack/commits/main

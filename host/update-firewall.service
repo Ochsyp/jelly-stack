@@ -19,6 +19,10 @@ PartOf=docker.service
 [Service]
 Type=oneshot
 ExecStart=/srv/jelly-stack/host/update-firewall.sh
+# A backstop: systemd sets no start timeout for a oneshot unit, so without this a run that
+# hangs would hold the unit for good. The script's own waits give up well before it, and a
+# run stopped by the timeout restores the rules it found (its INT, TERM and HUP traps).
+TimeoutStartSec=30min
 # The rules outlive the process that set them, so the unit counts as active once it exits.
 # Without this systemd reports it dead and PartOf would have nothing to restart.
 RemainAfterExit=yes

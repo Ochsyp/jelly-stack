@@ -1,0 +1,621 @@
+#!/bin/bash
+
+# -------------------------------------------------------
+# Firewall harness
+#
+# Runs host/update-firewall.sh against stubs of iptables, ip6tables, ipset, docker, curl,
+# flock and sleep, then checks what each run leaves behind: the DOCKER-USER rules a full run
+# builds, the old rules a run keeps when it gives up, the restore after a failure or a
+# signal, and that no step ever takes a catch-all DROP out of a closed chain. Needs no root,
+# no Docker and no network, so check-local.sh runs it too: the script runs from a copy whose
+# fixed paths point into a scratch folder. Exits 1 on a failed check.
+#
+#   bash scripts/ci/firewall-test.sh           every scenario
+#   bash scripts/ci/firewall-test.sh --regen   rewrite firewall-expected.rules from a full run
+# -------------------------------------------------------
+
+set -uo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+SCRIPT="$ROOT/host/update-firewall.sh"
+EXPECTED="$ROOT/scripts/ci/firewall-expected.rules"
+
+SCRATCH="$(mktemp -d)"
+BIN="$SCRATCH/bin"
+COPY="$SCRATCH/update-firewall.sh"
+EXPECTED_RULES="$SCRATCH/expected.rules"
+export FW_STATE="$SCRATCH/state"
+mkdir "$BIN" "$FW_STATE"
+
+# Every file sits directly in one of these folders, so they go without a recursive delete.
+cleanup() {
+  rm -f -- "$BIN"/* "$FW_STATE"/* "$COPY" "$EXPECTED_RULES"
+  rmdir -- "$BIN" "$FW_STATE" "$SCRATCH"
+}
+trap cleanup EXIT
+
+# =======================================================
+#                        STUBS
+# =======================================================
+# Each stub keeps its state in files in $FW_STATE and logs its calls to $FW_STATE/calls. The
+# chain stubs use bash builtins only: a run makes a few hundred calls.
+
+# A chain is a file holding its rules the way `iptables -S` prints them. Inserts and deletes
+# by position behave like iptables's, including its refusal of an index past the end. Every
+# change to the IPv4 DOCKER-USER chain that takes a catch-all DROP out of a chain holding all
+# of them is written to $FW_STATE/violations. Files in $FW_STATE inject faults: fail_insert
+# (fail the Nth insert into DOCKER-USER) and signal_insert ("N SIG": signal the script right
+# after the Nth insert).
+cat > "$BIN/iptables" <<'EOF'
+#!/bin/bash
+st="$FW_STATE"
+fam=4
+[[ "${0##*/}" == ip6tables ]] && fam=6
+args=()
+while (( $# )); do
+  if [[ "$1" == -w ]]; then shift 2; else args+=("$1"); shift; fi
+done
+op="${args[0]}"
+chain="${args[1]}"
+spec=("${args[@]:2}")
+f="$st/v$fam.$chain"
+lines=()
+[[ -e "$f" ]] && mapfile -t lines < "$f"
+printf 'v%s %s %s %s\n' "$fam" "$op" "$chain" "${spec[*]}" >> "$st/calls"
+
+closed() {
+  local s l found subnets
+  mapfile -t subnets < "$st/subnets"
+  for s in "${subnets[@]}"; do
+    found=0
+    for l in "${lines[@]}"; do
+      if [[ "$l" == "-A DOCKER-USER -s $s -j DROP" ]]; then found=1; break; fi
+    done
+    (( found )) || return 1
+  done
+}
+watched=0
+[[ $fam == 4 && $chain == DOCKER-USER ]] && watched=1
+was_closed=0
+if (( watched )) && closed; then was_closed=1; fi
+save() {
+  if (( ${#lines[@]} )); then printf '%s\n' "${lines[@]}" > "$f"; else : > "$f"; fi
+  if (( was_closed )) && ! closed; then
+    printf 'v%s %s %s %s\n' "$fam" "$op" "$chain" "${spec[*]}" >> "$st/violations"
+  fi
+}
+
+case "$op" in
+  -C)
+    rule="-A $chain ${spec[*]}"
+    for l in "${lines[@]}"; do [[ "$l" == "$rule" ]] && exit 0; done
+    exit 1
+    ;;
+  -A)
+    lines+=("-A $chain ${spec[*]}")
+    save
+    ;;
+  -I)
+    n=1
+    if [[ "${spec[0]:-}" =~ ^[0-9]+$ ]]; then n="${spec[0]}"; spec=("${spec[@]:1}"); fi
+    if (( n > ${#lines[@]} + 1 )); then echo 'iptables: Index of insertion too big.' >&2; exit 1; fi
+    count=0
+    if (( watched )); then
+      [[ -e "$st/inserts" ]] && read -r count < "$st/inserts"
+      count=$(( count + 1 ))
+      echo "$count" > "$st/inserts"
+      if [[ -e "$st/fail_insert" ]]; then
+        read -r at < "$st/fail_insert"
+        if [[ "$at" == "$count" ]]; then echo 'iptables: injected failure.' >&2; exit 1; fi
+      fi
+    fi
+    lines=("${lines[@]:0:n-1}" "-A $chain ${spec[*]}" "${lines[@]:n-1}")
+    save
+    if (( watched )) && [[ -e "$st/signal_insert" ]]; then
+      read -r at sig < "$st/signal_insert"
+      if [[ "$at" == "$count" ]]; then read -r pid < "$st/pid"; kill -s "$sig" "$pid"; fi
+    fi
+    ;;
+  -D)
+    if [[ ! "${spec[0]:-}" =~ ^[0-9]+$ ]]; then echo 'stub iptables: -D takes a position here' >&2; exit 2; fi
+    n="${spec[0]}"
+    if (( n < 1 || n > ${#lines[@]} )); then echo 'iptables: Index of deletion too big.' >&2; exit 1; fi
+    lines=("${lines[@]:0:n-1}" "${lines[@]:n}")
+    save
+    ;;
+  -F)
+    lines=()
+    save
+    ;;
+  -S)
+    if [[ $chain == OUTPUT ]]; then echo '-P OUTPUT ACCEPT'; else echo "-N $chain"; fi
+    if (( ${#lines[@]} )); then printf '%s\n' "${lines[@]}"; fi
+    ;;
+  *)
+    echo "stub iptables: $op is not stubbed" >&2
+    exit 2
+    ;;
+esac
+exit 0
+EOF
+cp "$BIN/iptables" "$BIN/ip6tables"
+
+# The IPv4 filter table's two chains this script cares about, in iptables-save format.
+cat > "$BIN/iptables-save" <<'EOF'
+#!/bin/bash
+st="$FW_STATE"
+echo '*filter'
+echo ':OUTPUT ACCEPT [0:0]'
+echo ':DOCKER-USER - [0:0]'
+for c in OUTPUT DOCKER-USER; do
+  [[ -s "$st/v4.$c" ]] && cat "$st/v4.$c"
+done
+echo 'COMMIT'
+EOF
+
+# Replaces both chains with the rules in the input. A file fail_restore makes it fail.
+cat > "$BIN/iptables-restore" <<'EOF'
+#!/bin/bash
+st="$FW_STATE"
+echo 'v4 restore' >> "$st/calls"
+if [[ -e "$st/fail_restore" ]]; then echo 'iptables-restore: injected failure.' >&2; exit 1; fi
+mapfile -t input
+drops() {
+  local s l found subnets
+  mapfile -t subnets < "$st/subnets"
+  for s in "${subnets[@]}"; do
+    found=0
+    for l in "$@"; do
+      if [[ "$l" == "-A DOCKER-USER -s $s -j DROP" ]]; then found=1; break; fi
+    done
+    (( found )) || return 1
+  done
+}
+old=()
+[[ -e "$st/v4.DOCKER-USER" ]] && mapfile -t old < "$st/v4.DOCKER-USER"
+out=()
+dock=()
+for l in "${input[@]}"; do
+  [[ "$l" == "-A OUTPUT "* ]] && out+=("$l")
+  [[ "$l" == "-A DOCKER-USER "* ]] && dock+=("$l")
+done
+if drops "${old[@]}" && ! drops "${dock[@]}"; then echo 'v4 restore' >> "$st/violations"; fi
+if (( ${#out[@]} )); then printf '%s\n' "${out[@]}" > "$st/v4.OUTPUT"; else : > "$st/v4.OUTPUT"; fi
+if (( ${#dock[@]} )); then printf '%s\n' "${dock[@]}" > "$st/v4.DOCKER-USER"; else : > "$st/v4.DOCKER-USER"; fi
+EOF
+
+# A set is a file of its entries.
+cat > "$BIN/ipset" <<'EOF'
+#!/bin/bash
+st="$FW_STATE"
+printf 'ipset %s\n' "$*" >> "$st/calls"
+op="$1"
+shift
+case "$op" in
+  create) [[ -e "$st/set.$1" ]] || : > "$st/set.$1" ;;
+  flush) : > "$st/set.$1" ;;
+  add)
+    entries=()
+    [[ -e "$st/set.$1" ]] && mapfile -t entries < "$st/set.$1"
+    for e in "${entries[@]}"; do [[ "$e" == "$2" ]] && exit 0; done
+    echo "$2" >> "$st/set.$1"
+    ;;
+  swap)
+    mv "$st/set.$1" "$st/set.swap"
+    mv "$st/set.$2" "$st/set.$1"
+    mv "$st/set.swap" "$st/set.$2"
+    ;;
+  destroy) rm -f "$st/set.$1" ;;
+  *) echo "stub ipset: $op is not stubbed" >&2; exit 2 ;;
+esac
+EOF
+
+# Containers, their addresses and Squid's readiness come from files: containers (one name a
+# line), ips ("name network address"), subnet_monitoring and squid_ready. signal_exec ("N SIG")
+# signals the script during the Nth `docker exec`.
+cat > "$BIN/docker" <<'EOF'
+#!/bin/bash
+st="$FW_STATE"
+printf 'docker %s\n' "$*" >> "$st/calls"
+mapfile -t containers < "$st/containers"
+mapfile -t ips < "$st/ips"
+has() {
+  local c
+  for c in "${containers[@]}"; do [[ "$c" == "$1" ]] && return 0; done
+  return 1
+}
+cmd="$1"
+shift
+case "$cmd" in
+  inspect)
+    if [[ "${1:-}" == -f ]]; then
+      fmt="$2"
+      shift 2
+      if [[ "$fmt" == *'.Name'* ]]; then
+        for c in "$@"; do
+          has "$c" || continue
+          line="/$c"
+          for e in "${ips[@]}"; do
+            read -r name net ip <<< "$e"
+            [[ "$name" == "$c" ]] && line+=" $net=$ip"
+          done
+          echo "$line"
+        done
+        exit 0
+      fi
+      want="${fmt#*Networks \"}"
+      want="${want%%\"*}"
+      has "${1:-}" || exit 1
+      for e in "${ips[@]}"; do
+        read -r name net ip <<< "$e"
+        if [[ "$name" == "$1" && "$net" == "$want" ]]; then echo "$ip"; exit 0; fi
+      done
+      exit 1
+    fi
+    for c in "$@"; do
+      has "$c" || { echo "Error: No such object: $c" >&2; exit 1; }
+    done
+    echo '[]'
+    ;;
+  network)
+    read -r s < "$st/subnet_monitoring"
+    echo "$s"
+    ;;
+  ps)
+    declare -A seen
+    for e in "${ips[@]}"; do
+      read -r name _ <<< "$e"
+      [[ -n "${seen[$name]:-}" ]] && continue
+      seen[$name]=1
+      echo "$name"
+    done
+    ;;
+  exec)
+    count=0
+    [[ -e "$st/execs" ]] && read -r count < "$st/execs"
+    count=$(( count + 1 ))
+    echo "$count" > "$st/execs"
+    if [[ -e "$st/signal_exec" ]]; then
+      read -r at sig < "$st/signal_exec"
+      if [[ "$at" == "$count" ]]; then read -r pid < "$st/pid"; kill -s "$sig" "$pid"; fi
+    fi
+    [[ -e "$st/squid_ready" ]]
+    ;;
+  restart)
+    echo "$1"
+    ;;
+  *)
+    echo "stub docker: $cmd is not stubbed" >&2
+    exit 2
+    ;;
+esac
+EOF
+
+# Cloudflare's lists come from cf4 and cf6; a file curl_fail makes every fetch fail.
+cat > "$BIN/curl" <<'EOF'
+#!/bin/bash
+st="$FW_STATE"
+url="${*: -1}"
+if [[ -e "$st/curl_fail" ]]; then echo 'curl: (6) Could not resolve host: www.cloudflare.com' >&2; exit 6; fi
+case "$url" in
+  *ips-v4) cat "$st/cf4" ;;
+  *ips-v6) cat "$st/cf6" ;;
+  *) exit 22 ;;
+esac
+EOF
+
+# A file lock_held stands for another run holding the firewall lock.
+cat > "$BIN/flock" <<'EOF'
+#!/bin/bash
+[[ ! -e "$FW_STATE/lock_held" ]]
+EOF
+
+# Every wait in the script counts the seconds it asked for, so a sleep that returns at once
+# lets a timeout run out in no time.
+cat > "$BIN/sleep" <<'EOF'
+#!/bin/bash
+exit 0
+EOF
+
+chmod +x "$BIN"/*
+
+# =======================================================
+#                       FIXTURE
+# =======================================================
+
+NET_INT=jelly-stack_jelly_internal
+NET_LAN=jelly-stack_proxy_lan
+NET_MON=jelly-stack_monitoring
+SUBNETS=(10.91.0.0/24 10.92.0.0/24 10.93.0.0/24)
+
+# Each service with the last octet of its addresses and the networks it is on: i for
+# jelly_internal (10.91.0.x), l for proxy_lan (10.92.0.x), m for monitoring (10.93.0.x).
+CONTAINERS=(
+  'jellyfin 10 i' 'seerr 11 i' 'youtube-manager 12 il' 'youtube-worker 13 il'
+  'bgutil-provider 14 il' 'qbittorrent 15 il' 'jackett 16 i' 'radarr 17 i' 'sonarr 18 i'
+  'bazarr 19 i' 'prowlarr 20 i' 'tdarr 21 i' 'tdarr-node 22 i' 'flaresolverr 23 i'
+  'cloudflared 24 ilm' 'squid 25 ilm' 'nginx 26 ilm' 'pihole 27 lm' 'prometheus 28 m'
+  'grafana 29 m' 'cadvisor 30 m' 'node-exporter 31 m' 'blackbox-exporter 32 ilm'
+  'pihole-exporter 33 m' 'loki 34 m' 'promtail 35 m'
+)
+
+# A healthy stack after a boot: every container up, Squid listening, both OUTPUT chains
+# holding one rule of some other tool, Docker's RETURN alone in DOCKER-USER, and a
+# cloudflare4 set holding an older list.
+write_fixture() {
+  local entry name host nets
+  : > "$FW_STATE/containers"
+  : > "$FW_STATE/ips"
+  for entry in "${CONTAINERS[@]}"; do
+    read -r name host nets <<< "$entry"
+    echo "$name" >> "$FW_STATE/containers"
+    if [[ $nets == *i* ]]; then echo "$name $NET_INT 10.91.0.$host" >> "$FW_STATE/ips"; fi
+    if [[ $nets == *l* ]]; then echo "$name $NET_LAN 10.92.0.$host" >> "$FW_STATE/ips"; fi
+    if [[ $nets == *m* ]]; then echo "$name $NET_MON 10.93.0.$host" >> "$FW_STATE/ips"; fi
+  done
+  printf '%s\n' "${SUBNETS[@]}" > "$FW_STATE/subnets"
+  echo "${SUBNETS[2]}" > "$FW_STATE/subnet_monitoring"
+  printf 'SUBNET_SERVICES=%s\nSUBNET_LAN=%s\nTUNNEL_TOKEN=not-a-secret\n' "${SUBNETS[0]}" "${SUBNETS[1]}" > "$FW_STATE/env"
+  printf '198.51.100.0/24\n203.0.113.0/24\n' > "$FW_STATE/cf4"
+  printf '2001:db8::/32\n' > "$FW_STATE/cf6"
+  echo '192.0.2.0/24' > "$FW_STATE/set.cloudflare4"
+  : > "$FW_STATE/set.cloudflare6"
+  touch "$FW_STATE/squid_ready"
+  echo 'stale' > "$FW_STATE/applied"
+  echo '-A OUTPUT -o lo -j ACCEPT' > "$FW_STATE/v4.OUTPUT"
+  echo '-A OUTPUT -o lo -j ACCEPT' > "$FW_STATE/v6.OUTPUT"
+  echo '-A DOCKER-USER -j DROP' > "$FW_STATE/v6.DOCKER-USER"
+  echo '-A DOCKER-USER -j RETURN' > "$FW_STATE/v4.DOCKER-USER"
+  : > "$FW_STATE/calls"
+}
+
+# The script with its six fixed paths moved into the scratch folder. Matched as whole lines,
+# so a changed line fails here instead of letting a run touch the real paths.
+make_copy() {
+  awk -v bin="$BIN" -v st="$FW_STATE" '
+    $0 == "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/sbin:$PATH" { print "PATH=" bin ":$PATH"; n++; next }
+    $0 == "LOGFILE=\"/var/log/update-firewall.log\"" { print "LOGFILE=\"" st "/log\""; n++; next }
+    $0 == "APPLIED_FILE=\"/run/jelly-stack-firewall.applied\"" { print "APPLIED_FILE=\"" st "/applied\""; n++; next }
+    $0 == "FIREWALL_LOCK=\"/run/jelly-stack-firewall.lock\"" { print "FIREWALL_LOCK=\"" st "/lock\""; n++; next }
+    $0 == "ENV_FILE=/srv/jelly-stack/.env" { print "ENV_FILE=" st "/env"; n++; next }
+    index($0, "mktemp /tmp/jelly-firewall-XXXXXX.rules") { sub(/\/tmp\/jelly-firewall-/, st "/jelly-firewall-"); n++ }
+    { print }
+    END { if (n != 6) { print "replaced " n + 0 " of the 6 fixed paths" > "/dev/stderr"; exit 1 } }' "$SCRIPT" > "$COPY"
+}
+
+# Run the copy with "$@"; RC gets its exit status. The pid file lets a stub signal the run.
+run_fw() {
+  bash -c 'echo "$$" > "$FW_STATE/pid"; exec bash "$@"' _ "$COPY" "$@" > "$FW_STATE/out" 2>&1
+  RC=$?
+}
+
+# =======================================================
+#                       CHECKS
+# =======================================================
+
+FAILURES=0
+CASE=''
+CASE_OK=1
+
+begin() {
+  CASE="$1"
+  CASE_OK=1
+  rm -f -- "$FW_STATE"/*
+  write_fixture
+}
+fail() {
+  echo "FAIL  $CASE: $*"
+  FAILURES=$(( FAILURES + 1 ))
+  CASE_OK=0
+}
+end() {
+  if (( CASE_OK )); then
+    echo "PASS  $CASE"
+  else
+    sed 's/^/      /' "$FW_STATE/out" | tail -n 15
+  fi
+}
+
+expect_rc() { [[ "$RC" == "$1" ]] || fail "exit status $RC, expected $1"; }
+expect_failed() { [[ "$RC" != 0 ]] || fail 'exit status 0, expected a failure'; }
+expect_chain() {
+  diff "$1" "$FW_STATE/v4.DOCKER-USER" > "$FW_STATE/diff" ||
+    fail "DOCKER-USER differs from $2: $(head -n 6 "$FW_STATE/diff" | tr '\n' ' ')"
+}
+expect_log() { grep -qF -- "$1" "$FW_STATE/log" 2>/dev/null || fail "the log lacks: $1"; }
+expect_no_log() { ! grep -qF -- "$1" "$FW_STATE/log" 2>/dev/null || fail "the log has: $1"; }
+expect_closed() {
+  local s
+  for s in "${SUBNETS[@]}"; do
+    grep -qxF -- "-A DOCKER-USER -s $s -j DROP" "$FW_STATE/v4.DOCKER-USER" || fail "DOCKER-USER lacks the DROP for $s"
+  done
+}
+expect_never_opened() {
+  [[ ! -s "$FW_STATE/violations" ]] || fail "a step took a catch-all DROP out: $(head -n 3 "$FW_STATE/violations" | tr '\n' ' ')"
+}
+expect_untouched() {
+  ! grep -qE '^v4 -(A|I|D|F) DOCKER-USER' "$FW_STATE/calls" || fail 'the run changed DOCKER-USER'
+}
+expect_no_snapshot() {
+  ! compgen -G "$FW_STATE/jelly-firewall-*" > /dev/null || fail 'the snapshot file was left behind'
+}
+
+if ! make_copy; then
+  echo 'FAIL  copy: a fixed path in host/update-firewall.sh changed; update make_copy'
+  exit 1
+fi
+
+# --regen: one full run from a boot, written out as the expected rules.
+if [[ "${1:-}" == --regen ]]; then
+  begin regen
+  run_fw
+  if [[ "$RC" != 0 ]]; then echo "the run failed with $RC:"; tail -n 20 "$FW_STATE/out"; exit 1; fi
+  {
+    echo '# DOCKER-USER after a full run of host/update-firewall.sh against the fixture in'
+    echo '# scripts/ci/firewall-test.sh. Regenerate with: bash scripts/ci/firewall-test.sh --regen'
+    cat "$FW_STATE/v4.DOCKER-USER"
+  } > "$EXPECTED"
+  echo "wrote $EXPECTED: $(grep -c . "$FW_STATE/v4.DOCKER-USER") rules"
+  exit 0
+fi
+
+grep -v '^#' "$EXPECTED" > "$EXPECTED_RULES"
+
+# The previous run's rules with one stale rule among them and Docker's RETURN after them.
+previous_rules() {
+  head -n 1 "$EXPECTED_RULES"
+  echo '-A DOCKER-USER -s 10.91.0.250/32 -j ACCEPT'
+  tail -n +2 "$EXPECTED_RULES"
+  echo '-A DOCKER-USER -j RETURN'
+}
+
+begin 'boot: builds the expected rules'
+run_fw
+expect_rc 0
+expect_chain "$EXPECTED_RULES" 'the expected rules'
+grep -qxF -- '-A OUTPUT -o lo -j ACCEPT' "$FW_STATE/v4.OUTPUT" || fail 'the IPv4 OUTPUT chain lost its rule'
+grep -qxF -- '-A OUTPUT -o lo -j ACCEPT' "$FW_STATE/v6.OUTPUT" || fail 'the IPv6 OUTPUT chain lost its rule'
+[[ ! -s "$FW_STATE/v6.DOCKER-USER" ]] || fail 'the IPv6 DOCKER-USER chain is not empty'
+diff -q "$FW_STATE/cf4" "$FW_STATE/set.cloudflare4" > /dev/null || fail 'cloudflare4 does not hold the fetched list'
+expect_log 'Firewall rules applied successfully.'
+expect_no_log '[ERROR]'
+grep -qx 'docker restart seerr' "$FW_STATE/calls" || fail 'seerr was not restarted'
+expect_no_snapshot
+applied="$(cat "$FW_STATE/applied")"
+run_fw --fingerprint
+[[ "$applied" != stale && "$applied" == "$(cat "$FW_STATE/out")" ]] || fail 'the applied file does not hold the fingerprint'
+end
+
+begin 'rerun: replaces every old rule and never opens the chain'
+previous_rules > "$FW_STATE/v4.DOCKER-USER"
+run_fw
+expect_rc 0
+expect_chain "$EXPECTED_RULES" 'the expected rules'
+expect_never_opened
+end
+
+begin 'Squid never listens: changes nothing'
+cp "$EXPECTED_RULES" "$FW_STATE/v4.DOCKER-USER"
+rm -f "$FW_STATE/squid_ready"
+run_fw
+expect_failed
+expect_chain "$EXPECTED_RULES" 'the rules before the run'
+expect_untouched
+expect_log '[ERROR]'
+[[ "$(cat "$FW_STATE/applied")" == stale ]] || fail 'the applied file changed'
+expect_no_snapshot
+end
+
+begin 'a core container is missing: changes nothing'
+cp "$EXPECTED_RULES" "$FW_STATE/v4.DOCKER-USER"
+sed -i '/^seerr$/d; /^seerr /d' "$FW_STATE/containers" "$FW_STATE/ips"
+run_fw
+expect_failed
+expect_chain "$EXPECTED_RULES" 'the rules before the run'
+expect_untouched
+expect_log '[ERROR]'
+end
+
+begin 'a container has no address: changes nothing'
+cp "$EXPECTED_RULES" "$FW_STATE/v4.DOCKER-USER"
+sed -i '/^loki /d' "$FW_STATE/ips"
+run_fw
+expect_failed
+expect_chain "$EXPECTED_RULES" 'the rules before the run'
+expect_untouched
+expect_log 'No address for loki'
+expect_log '[ERROR]'
+end
+
+begin 'SIGTERM during the rebuild: restores the old rules'
+previous_rules > "$FW_STATE/v4.DOCKER-USER"
+cp "$FW_STATE/v4.DOCKER-USER" "$FW_STATE/before"
+echo '12 TERM' > "$FW_STATE/signal_insert"
+run_fw
+expect_rc 143
+expect_chain "$FW_STATE/before" 'the rules before the run'
+expect_never_opened
+expect_log '(signal TERM)'
+expect_log 'Restored the ruleset'
+expect_no_snapshot
+end
+
+begin 'SIGINT while waiting for Squid: changes nothing'
+cp "$EXPECTED_RULES" "$FW_STATE/v4.DOCKER-USER"
+rm -f "$FW_STATE/squid_ready"
+echo '2 INT' > "$FW_STATE/signal_exec"
+run_fw
+expect_rc 130
+expect_chain "$EXPECTED_RULES" 'the rules before the run'
+expect_untouched
+expect_log '(signal INT)'
+end
+
+begin 'an iptables call fails during the rebuild: restores the old rules'
+previous_rules > "$FW_STATE/v4.DOCKER-USER"
+cp "$FW_STATE/v4.DOCKER-USER" "$FW_STATE/before"
+echo 20 > "$FW_STATE/fail_insert"
+run_fw
+expect_failed
+expect_chain "$FW_STATE/before" 'the rules before the run'
+expect_never_opened
+expect_log 'Restored the ruleset'
+end
+
+begin 'the restore fails as well: the chain stays closed'
+previous_rules > "$FW_STATE/v4.DOCKER-USER"
+echo 20 > "$FW_STATE/fail_insert"
+touch "$FW_STATE/fail_restore"
+run_fw
+expect_failed
+expect_closed
+expect_never_opened
+expect_log 'Could not restore'
+end
+
+begin 'a boot run fails during the rebuild: the chain stays closed'
+echo 20 > "$FW_STATE/fail_insert"
+run_fw
+expect_failed
+expect_closed
+expect_never_opened
+! grep -qx 'v4 restore' "$FW_STATE/calls" || fail 'the run restored the open chain from before it'
+end
+
+begin 'the Cloudflare fetch fails: keeps the old list and builds the rules'
+touch "$FW_STATE/curl_fail"
+run_fw
+expect_rc 0
+expect_chain "$EXPECTED_RULES" 'the expected rules'
+[[ "$(cat "$FW_STATE/set.cloudflare4")" == 192.0.2.0/24 ]] || fail 'cloudflare4 lost its old list'
+expect_log 'Cloudflare IPv4 fetch failed'
+end
+
+begin 'another run holds the lock: changes nothing'
+cp "$EXPECTED_RULES" "$FW_STATE/v4.DOCKER-USER"
+touch "$FW_STATE/lock_held"
+run_fw
+expect_rc 1
+expect_chain "$EXPECTED_RULES" 'the rules before the run'
+expect_untouched
+expect_log 'held the lock'
+end
+
+begin 'read-only modes: print and change nothing'
+run_fw --fingerprint
+expect_rc 0
+[[ "$(grep -c . "$FW_STATE/out")" == "${#CONTAINERS[@]}" ]] || fail '--fingerprint does not print one line per container'
+run_fw --applied
+expect_rc 0
+[[ "$(cat "$FW_STATE/out")" == stale ]] || fail '--applied does not print the applied file'
+[[ ! -e "$FW_STATE/log" ]] || fail 'a read-only mode wrote the log'
+! grep -qE '^(v4|v6|ipset)' "$FW_STATE/calls" || fail 'a read-only mode called iptables or ipset'
+expect_no_snapshot
+end
+
+echo
+if (( FAILURES )); then
+  echo "$FAILURES firewall check(s) failed."
+  exit 1
+fi
+echo 'All firewall checks passed.'

@@ -152,7 +152,7 @@ check_drift() {
 
   # A run in progress -- the boot unit, a PartOf rerun, a manual one -- has not recorded yet.
   flock -n "$FIREWALL_LOCK" true || return 0
-  # update-firewall.sh waits untimed for these, which would hold the update lock indefinitely.
+  # update-firewall.sh would wait five minutes for these, holding the update lock, and then fail.
   # A removed one is the container-vanished alert's business, not a firewall repair.
   for core in squid jellyfin seerr cloudflared; do
     docker inspect "$core" >/dev/null 2>&1 || return 0
