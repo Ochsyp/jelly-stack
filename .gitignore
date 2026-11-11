@@ -9,9 +9,10 @@
 /jellyfin/jellyfin-cert/
 /nginx/certs/
 
-# Host-only lists, each with a committed .example: the probe targets and the
-# hosts the probes may reach name the stack's domains, and the two Squid domain
-# lists name the subtitle and indexer sites.
+# Host-only files, each with a committed .example: the probe targets, the hosts
+# the probes may reach and the tunnel's configuration name the stack's domains,
+# and the two Squid domain lists name the subtitle and indexer sites.
+/cloudflared/config.yml
 /prometheus/targets/*.yml
 /squid/blackbox_targets.txt
 /squid/subtitle_domains.txt

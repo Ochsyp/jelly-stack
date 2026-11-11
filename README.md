@@ -56,7 +56,7 @@ API keys, certificates, logs) is excluded by `.gitignore` and never leaves the h
 |---|---|
 | `docker-compose.yml` | All services, networks and shared defaults |
 | `.env.example` | Every variable Compose and the scripts read; copy it to `.env` |
-| `squid/`, `nginx/`, `cloudflared/` | Egress allowlist, reverse proxy, tunnel ingress |
+| `squid/`, `nginx/`, `cloudflared/` | Egress allowlist, reverse proxy, a sample of the tunnel's local configuration |
 | `prometheus/`, `loki/`, `promtail/`, `grafana/provisioning/` | Monitoring, provisioned dashboards and alert rules |
 | `examples/` | Sanitised seed configs for apps that rewrite their own files (Jackett, Tdarr) |
 | `host/` | Host automation: the update scripts, the watchdogs, the boot firewall unit, and reference copies of root's crontab and `/etc/fstab` |
@@ -94,10 +94,11 @@ Kept out of git and created on the host:
   *arr apps, Pi-hole, Grafana)
 - The stack's domain names, so the repository names none: `GRAFANA_HOST` in `.env`,
   `prometheus/targets/blackbox-internal-lan.yml` and `blackbox-external.yml` (the probe
-  targets), and `squid/blackbox_targets.txt` (the hostnames the external probes may
-  reach). Copy each `.example` and fill in the real names before `docker compose up`:
-  Compose refuses to start Grafana, Prometheus and Squid while one is missing. nginx
-  matches each vhost as `<service>.*`, so it needs no domain.
+  targets), `squid/blackbox_targets.txt` (the hostnames the external probes may reach)
+  and `cloudflared/config.yml` (the tunnel and its public hostnames). Copy each
+  `.example` and fill in the real names before `docker compose up`: Compose refuses to
+  start Grafana, Prometheus, Squid and cloudflared while one is missing. nginx matches
+  each vhost as `<service>.*`, so it needs no domain.
 - The subtitle and indexer sites Squid lets the apps reach: `squid/subtitle_domains.txt` and
   `squid/torrent_domains.txt`. The repository names none of them beyond the neutral samples
   `indexers.prowlarr.com` and `.opensubtitles.com`. Copy each `.example`, which explains where

@@ -85,6 +85,11 @@ Compared with the files the host runs now:
   name no indexer, tracker or subtitle site beyond `indexers.prowlarr.com` and
   `.opensubtitles.com`. Squid's comments no longer say it proxies the trackers, which
   qBittorrent reaches directly.
+- `cloudflared/config.yml` is host-only, like the other files that name the stack's domains:
+  the repository carries `cloudflared/config.yml.example`, which explains how to fill it, and
+  git ignores the host's copy. Compose refuses to start cloudflared while the file is missing,
+  where it used to create an empty folder in its place. yamllint also checks the
+  `.yml.example` files.
 
 ### Removed
 
@@ -197,5 +202,12 @@ Phase 22, after the `host/` folder:
    'level=(error|crit)'` must print nothing, and all five community dashboards must still open.
 5. Test every enabled subtitle provider in Bazarr and every indexer in Prowlarr and Jackett; each
    must pass as before.
+
+`cloudflared/config.yml`, host-only: keep the host's file, which this tree no longer carries, and
+never copy a tree over it that still does. A new host creates it from
+`cloudflared/config.yml.example`. `test -f /srv/jelly-stack/cloudflared/config.yml` must succeed
+before the next `docker compose up`. That run recreates cloudflared once, because its mount
+changed, and the tunnel drops for a few seconds. The nightly update at 05:07 does this, inside
+the mute window, and rewrites the firewall afterwards.
 
 [Unreleased]: https://github.com/Ochsyp/jelly-stack/commits/main

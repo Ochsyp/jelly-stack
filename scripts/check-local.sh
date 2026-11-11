@@ -71,7 +71,7 @@ git rev-parse --is-inside-work-tree >/dev/null 2>&1 || { echo "FAIL  git cannot 
 RUNTIME=(':(exclude)downloads/' ':(exclude)jellyfin/' ':(exclude)tdarr/' ':(exclude)jackett/')
 mapfile -t SCRIPTS < <(git ls-files --cached --others --exclude-standard -- '*.sh' "${RUNTIME[@]}")
 mapfile -t JSONS < <(git ls-files --cached --others --exclude-standard -- '*.json' "${RUNTIME[@]}")
-mapfile -t YAMLS < <(git ls-files --cached --others --exclude-standard -- '*.yml' '*.yaml' '.yamllint' "${RUNTIME[@]}")
+mapfile -t YAMLS < <(git ls-files --cached --others --exclude-standard -- '*.yml' '*.yaml' '*.yml.example' '.yamllint' "${RUNTIME[@]}")
 if (( ${#SCRIPTS[@]} == 0 || ${#JSONS[@]} == 0 || ${#YAMLS[@]} == 0 )); then
   echo "FAIL  git ls-files found no scripts, JSON or YAML"
   exit 1

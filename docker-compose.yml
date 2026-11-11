@@ -398,7 +398,16 @@ services:
       - TUNNEL_TOKEN=${TUNNEL_TOKEN}
     command: tunnel --no-autoupdate run
     volumes:
-      - ${DOCKERCONFDIR}/cloudflared/config.yml:/etc/cloudflared/config.yml:ro
+      # Host-only because it names the tunnel and its public hostnames: copy
+      # cloudflared/config.yml.example, which explains how to fill it. Compose refuses
+      # to start cloudflared without it, rather than create a folder in its place on
+      # which cloudflared would exit.
+      - type: bind
+        source: ${DOCKERCONFDIR}/cloudflared/config.yml
+        target: /etc/cloudflared/config.yml
+        read_only: true
+        bind:
+          create_host_path: false
       - ${DOCKERCONFDIR}/cloudflared/CREDENTIALS.json:/etc/cloudflared/CREDENTIALS.json:ro
     # The tunnel needs no writable filesystem at all; its config and credentials are read-only
     # mounts and /tmp is the tmpfs from the defaults above.
