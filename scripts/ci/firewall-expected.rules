@@ -1,0 +1,164 @@
+# DOCKER-USER after a full run of host/update-firewall.sh against the fixture in
+# scripts/ci/firewall-test.sh. Regenerate with: bash scripts/ci/firewall-test.sh --regen
+-A DOCKER-USER -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A DOCKER-USER -s 10.91.0.10 -d 127.0.0.11 -p udp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.91.0.10 -d 127.0.0.11 -p tcp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.91.0.11 -d 127.0.0.11 -p udp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.91.0.11 -d 127.0.0.11 -p tcp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.91.0.12 -d 127.0.0.11 -p udp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.91.0.12 -d 127.0.0.11 -p tcp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.92.0.12 -d 127.0.0.11 -p udp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.92.0.12 -d 127.0.0.11 -p tcp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.91.0.13 -d 127.0.0.11 -p udp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.91.0.13 -d 127.0.0.11 -p tcp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.92.0.13 -d 127.0.0.11 -p udp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.92.0.13 -d 127.0.0.11 -p tcp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.91.0.14 -d 127.0.0.11 -p udp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.91.0.14 -d 127.0.0.11 -p tcp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.92.0.14 -d 127.0.0.11 -p udp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.92.0.14 -d 127.0.0.11 -p tcp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.91.0.15 -d 127.0.0.11 -p udp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.91.0.15 -d 127.0.0.11 -p tcp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.92.0.15 -d 127.0.0.11 -p udp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.92.0.15 -d 127.0.0.11 -p tcp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.91.0.16 -d 127.0.0.11 -p udp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.91.0.16 -d 127.0.0.11 -p tcp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.91.0.17 -d 127.0.0.11 -p udp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.91.0.17 -d 127.0.0.11 -p tcp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.91.0.18 -d 127.0.0.11 -p udp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.91.0.18 -d 127.0.0.11 -p tcp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.91.0.19 -d 127.0.0.11 -p udp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.91.0.19 -d 127.0.0.11 -p tcp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.91.0.20 -d 127.0.0.11 -p udp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.91.0.20 -d 127.0.0.11 -p tcp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.91.0.21 -d 127.0.0.11 -p udp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.91.0.21 -d 127.0.0.11 -p tcp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.91.0.22 -d 127.0.0.11 -p udp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.91.0.22 -d 127.0.0.11 -p tcp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.91.0.23 -d 127.0.0.11 -p udp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.91.0.23 -d 127.0.0.11 -p tcp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.91.0.24 -d 127.0.0.11 -p udp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.91.0.24 -d 127.0.0.11 -p tcp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.92.0.24 -d 127.0.0.11 -p udp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.92.0.24 -d 127.0.0.11 -p tcp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.93.0.24 -d 127.0.0.11 -p udp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.93.0.24 -d 127.0.0.11 -p tcp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.91.0.25 -d 127.0.0.11 -p udp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.91.0.25 -d 127.0.0.11 -p tcp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.92.0.25 -d 127.0.0.11 -p udp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.92.0.25 -d 127.0.0.11 -p tcp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.93.0.25 -d 127.0.0.11 -p udp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.93.0.25 -d 127.0.0.11 -p tcp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.91.0.26 -d 127.0.0.11 -p udp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.91.0.26 -d 127.0.0.11 -p tcp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.92.0.26 -d 127.0.0.11 -p udp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.92.0.26 -d 127.0.0.11 -p tcp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.93.0.26 -d 127.0.0.11 -p udp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.93.0.26 -d 127.0.0.11 -p tcp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.92.0.27 -d 127.0.0.11 -p udp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.92.0.27 -d 127.0.0.11 -p tcp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.93.0.27 -d 127.0.0.11 -p udp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.93.0.27 -d 127.0.0.11 -p tcp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.93.0.28 -d 127.0.0.11 -p udp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.93.0.28 -d 127.0.0.11 -p tcp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.93.0.29 -d 127.0.0.11 -p udp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.93.0.29 -d 127.0.0.11 -p tcp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.93.0.30 -d 127.0.0.11 -p udp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.93.0.30 -d 127.0.0.11 -p tcp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.93.0.31 -d 127.0.0.11 -p udp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.93.0.31 -d 127.0.0.11 -p tcp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.91.0.32 -d 127.0.0.11 -p udp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.91.0.32 -d 127.0.0.11 -p tcp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.92.0.32 -d 127.0.0.11 -p udp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.92.0.32 -d 127.0.0.11 -p tcp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.93.0.32 -d 127.0.0.11 -p udp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.93.0.32 -d 127.0.0.11 -p tcp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.93.0.33 -d 127.0.0.11 -p udp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.93.0.33 -d 127.0.0.11 -p tcp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.93.0.34 -d 127.0.0.11 -p udp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.93.0.34 -d 127.0.0.11 -p tcp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.93.0.35 -d 127.0.0.11 -p udp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.93.0.35 -d 127.0.0.11 -p tcp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.91.0.10 -d 10.91.0.25 -p tcp --dport 3128 -j ACCEPT
+-A DOCKER-USER -s 10.91.0.11 -d 10.91.0.25 -p tcp --dport 3128 -j ACCEPT
+-A DOCKER-USER -s 10.91.0.23 -d 10.91.0.25 -p tcp --dport 3128 -j ACCEPT
+-A DOCKER-USER -s 10.91.0.20 -d 10.91.0.25 -p tcp --dport 3128 -j ACCEPT
+-A DOCKER-USER -s 10.91.0.18 -d 10.91.0.25 -p tcp --dport 3128 -j ACCEPT
+-A DOCKER-USER -s 10.91.0.17 -d 10.91.0.25 -p tcp --dport 3128 -j ACCEPT
+-A DOCKER-USER -s 10.91.0.19 -d 10.91.0.25 -p tcp --dport 3128 -j ACCEPT
+-A DOCKER-USER -s 10.91.0.21 -d 10.91.0.25 -p tcp --dport 3128 -j ACCEPT
+-A DOCKER-USER -s 10.91.0.22 -d 10.91.0.25 -p tcp --dport 3128 -j ACCEPT
+-A DOCKER-USER -s 10.91.0.15 -d 10.91.0.25 -p tcp --dport 3128 -j ACCEPT
+-A DOCKER-USER -s 10.91.0.16 -d 10.91.0.25 -p tcp --dport 3128 -j ACCEPT
+-A DOCKER-USER -s 10.92.0.27 -d 10.91.0.25 -p tcp --dport 3128 -j ACCEPT
+-A DOCKER-USER -s 10.93.0.29 -d 10.91.0.25 -p tcp --dport 3128 -j ACCEPT
+-A DOCKER-USER -s 10.91.0.32 -d 10.91.0.25 -p tcp --dport 3128 -j ACCEPT
+-A DOCKER-USER -s 10.92.0.32 -d 10.91.0.25 -p tcp --dport 3128 -j ACCEPT
+-A DOCKER-USER -s 10.93.0.32 -d 10.91.0.25 -p tcp --dport 3128 -j ACCEPT
+-A DOCKER-USER -s 10.91.0.12 -d 10.91.0.25 -p tcp --dport 3128 -j ACCEPT
+-A DOCKER-USER -s 10.92.0.12 -d 10.91.0.25 -p tcp --dport 3128 -j ACCEPT
+-A DOCKER-USER -s 10.91.0.13 -d 10.91.0.25 -p tcp --dport 3128 -j ACCEPT
+-A DOCKER-USER -s 10.92.0.13 -d 10.91.0.25 -p tcp --dport 3128 -j ACCEPT
+-A DOCKER-USER -s 10.91.0.14 -d 10.91.0.25 -p tcp --dport 3128 -j ACCEPT
+-A DOCKER-USER -s 10.92.0.14 -d 10.91.0.25 -p tcp --dport 3128 -j ACCEPT
+-A DOCKER-USER -d 10.91.0.10 -s 10.91.0.25 -j ACCEPT
+-A DOCKER-USER -d 10.91.0.11 -s 10.91.0.25 -j ACCEPT
+-A DOCKER-USER -d 10.91.0.23 -s 10.91.0.25 -j ACCEPT
+-A DOCKER-USER -d 10.91.0.20 -s 10.91.0.25 -j ACCEPT
+-A DOCKER-USER -d 10.91.0.18 -s 10.91.0.25 -j ACCEPT
+-A DOCKER-USER -d 10.91.0.17 -s 10.91.0.25 -j ACCEPT
+-A DOCKER-USER -d 10.91.0.19 -s 10.91.0.25 -j ACCEPT
+-A DOCKER-USER -d 10.91.0.21 -s 10.91.0.25 -j ACCEPT
+-A DOCKER-USER -d 10.91.0.22 -s 10.91.0.25 -j ACCEPT
+-A DOCKER-USER -d 10.91.0.15 -s 10.91.0.25 -j ACCEPT
+-A DOCKER-USER -d 10.91.0.16 -s 10.91.0.25 -j ACCEPT
+-A DOCKER-USER -d 10.92.0.27 -s 10.91.0.25 -j ACCEPT
+-A DOCKER-USER -d 10.93.0.29 -s 10.91.0.25 -j ACCEPT
+-A DOCKER-USER -d 10.91.0.32 -s 10.91.0.25 -j ACCEPT
+-A DOCKER-USER -d 10.92.0.32 -s 10.91.0.25 -j ACCEPT
+-A DOCKER-USER -d 10.93.0.32 -s 10.91.0.25 -j ACCEPT
+-A DOCKER-USER -d 10.91.0.12 -s 10.91.0.25 -j ACCEPT
+-A DOCKER-USER -d 10.92.0.12 -s 10.91.0.25 -j ACCEPT
+-A DOCKER-USER -d 10.91.0.13 -s 10.91.0.25 -j ACCEPT
+-A DOCKER-USER -d 10.92.0.13 -s 10.91.0.25 -j ACCEPT
+-A DOCKER-USER -d 10.91.0.14 -s 10.91.0.25 -j ACCEPT
+-A DOCKER-USER -d 10.92.0.14 -s 10.91.0.25 -j ACCEPT
+-A DOCKER-USER -m set --match-set cloudflare4 src -d 10.91.0.10 -j ACCEPT
+-A DOCKER-USER -s 10.92.0.15 -p udp -j ACCEPT
+-A DOCKER-USER -s 10.92.0.15 -p tcp -j ACCEPT
+-A DOCKER-USER -s 10.92.0.25 -p tcp --dport 80 -j ACCEPT
+-A DOCKER-USER -s 10.92.0.25 -p tcp --dport 443 -j ACCEPT
+-A DOCKER-USER -s 10.92.0.25 -p tcp --dport 5228 -j ACCEPT
+-A DOCKER-USER -s 10.92.0.24 -p udp --dport 7844 -j ACCEPT
+-A DOCKER-USER -s 10.92.0.24 -p tcp --dport 7844 -j ACCEPT
+-A DOCKER-USER -s 10.92.0.27 -p udp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.92.0.27 -p tcp --dport 53 -j ACCEPT
+-A DOCKER-USER -s 10.93.0.26 -d 10.93.0.29 -p tcp --dport 3000 -j ACCEPT
+-A DOCKER-USER -s 10.93.0.32 -d 10.93.0.29 -p tcp --dport 3000 -j ACCEPT
+-A DOCKER-USER -s 10.93.0.35 -d 10.93.0.34 -p tcp --dport 3100 -j ACCEPT
+-A DOCKER-USER -d 10.93.0.35 -s 10.93.0.34 -j ACCEPT
+-A DOCKER-USER -s 10.93.0.28 -d 10.93.0.24 -p tcp --dport 20241 -j ACCEPT
+-A DOCKER-USER -d 10.93.0.28 -s 10.93.0.24 -j ACCEPT
+-A DOCKER-USER -s 10.91.0.13 -d 10.91.0.14 -p tcp --dport 4416 -j ACCEPT
+-A DOCKER-USER -s 10.91.0.14 -d 10.91.0.13 -j ACCEPT
+-A DOCKER-USER -s 10.91.0.13 -d 10.92.0.14 -p tcp --dport 4416 -j ACCEPT
+-A DOCKER-USER -s 10.92.0.14 -d 10.91.0.13 -j ACCEPT
+-A DOCKER-USER -s 10.92.0.13 -d 10.91.0.14 -p tcp --dport 4416 -j ACCEPT
+-A DOCKER-USER -s 10.91.0.14 -d 10.92.0.13 -j ACCEPT
+-A DOCKER-USER -s 10.92.0.13 -d 10.92.0.14 -p tcp --dport 4416 -j ACCEPT
+-A DOCKER-USER -s 10.92.0.14 -d 10.92.0.13 -j ACCEPT
+-A DOCKER-USER -s 10.91.0.12 -d 10.91.0.14 -p tcp --dport 4416 -j ACCEPT
+-A DOCKER-USER -s 10.91.0.14 -d 10.91.0.12 -j ACCEPT
+-A DOCKER-USER -s 10.91.0.12 -d 10.92.0.14 -p tcp --dport 4416 -j ACCEPT
+-A DOCKER-USER -s 10.92.0.14 -d 10.91.0.12 -j ACCEPT
+-A DOCKER-USER -s 10.92.0.12 -d 10.91.0.14 -p tcp --dport 4416 -j ACCEPT
+-A DOCKER-USER -s 10.91.0.14 -d 10.92.0.12 -j ACCEPT
+-A DOCKER-USER -s 10.92.0.12 -d 10.92.0.14 -p tcp --dport 4416 -j ACCEPT
+-A DOCKER-USER -s 10.92.0.14 -d 10.92.0.12 -j ACCEPT
+-A DOCKER-USER -s 10.91.0.32 -d 10.91.0.14 -p tcp --dport 4416 -j ACCEPT
+-A DOCKER-USER -s 10.91.0.14 -d 10.91.0.32 -j ACCEPT
+-A DOCKER-USER -s 10.91.0.32 -d 10.92.0.14 -p tcp --dport 4416 -j ACCEPT
+-A DOCKER-USER -s 10.92.0.14 -d 10.91.0.32 -j ACCEPT
+-A DOCKER-USER -s 10.91.0.0/24 -j DROP
+-A DOCKER-USER -s 10.92.0.0/24 -j DROP
+-A DOCKER-USER -s 10.93.0.0/24 -j DROP
