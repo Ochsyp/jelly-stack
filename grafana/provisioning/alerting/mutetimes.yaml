@@ -5,13 +5,17 @@ apiVersion: 1
 # leave exporters briefly unscrapeable. Suppresses only notification -- rules keep
 # evaluating, so anything still broken when a window closes pages. The backup's own
 # rules carry no mute, so a failed backup still pages.
+#
+# The first window ends at 04:30 for image-backup's weekly copy: once a week the run
+# also copies the whole image on the USB disk, which can keep that disk saturated past
+# 03:45, and jelly-stack-disk-busy, still firing then, would page as the window closed.
 muteTimes:
   - orgId: 1
     name: nightly-maintenance
     time_intervals:
       - times:
           - start_time: '02:55'
-            end_time: '03:45'
+            end_time: '04:30'
           - start_time: '04:55'
             end_time: '07:00'
         location: 'CET'

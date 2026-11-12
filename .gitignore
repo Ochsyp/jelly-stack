@@ -19,7 +19,9 @@
 /squid/torrent_domains.txt
 
 # Standalone repos that live beside this one on the host: youtube-manager is
-# cloned into ./youtube-manager, and the pre-split image-backup copy may remain.
+# cloned into ./youtube-manager, and ./image-backup is a link to image-backup's
+# checkout in /opt/image-backup. No trailing slash on that entry: git sees a
+# link as a file, which a pattern ending in / never matches.
 /youtube-manager/
 /image-backup
 

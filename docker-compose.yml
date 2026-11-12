@@ -21,7 +21,7 @@ x-defaults: &defaults
   sysctls:
     - net.ipv6.conf.all.disable_ipv6=1
 
-  # Scratch space in RAM rather than on the SD card, which wears out on write volume.
+  # Scratch space in RAM rather than on the NVMe system disk, whose flash wears with writes.
   tmpfs:
     - /tmp
 
@@ -30,7 +30,7 @@ x-defaults: &defaults
     - no-new-privileges:true
 
   # Caps what the json-file driver keeps. Docker's default is unbounded, and only five services
-  # set this before -- the other 21 could grow their logs until the SD card filled.
+  # set this before -- the other 21 could grow their logs until the system disk filled.
   logging:
     driver: json-file
     options:
@@ -60,6 +60,15 @@ services:
       - ${DOCKERSTORAGEDIR}/jellyfin-config:/config
       - ${DOCKERCONFDIR}/jellyfin/jellyfin-cert:/certs:ro
       - ${DOCKERSTORAGEDIR}/media:/media
+      # image-backup keeps the nightly image of the system disk, and its weekly copies, in
+      # .image-backup on the media disk, with .env and every host key inside. This empty
+      # read-only tmpfs takes that folder's place in the container. The folder is root-only
+      # on the host, but Jellyfin runs as root, which reads past its mode, so here this mount
+      # is the only protection. Every service that mounts the whole media disk carries the
+      # same mount; CI's scripts/ci/check-image-mask.py fails without it.
+      - type: tmpfs
+        target: /media/.image-backup
+        read_only: true
     # service_healthy, not a bare dependency: jelly_internal has no route out except Squid, so
     # starting before it answers means the first metadata fetches fail against a dead proxy.
     depends_on:
@@ -253,6 +262,11 @@ services:
       - ${DOCKERCONFDIR}/radarr:/config
       - ${DOCKERSTORAGEDIR}/media:/data/media
       - ${DOCKERSTORAGEDIR}/downloads:/data
+      # The same empty read-only mount over image-backup's folder as jellyfin's -- see the
+      # note there.
+      - type: tmpfs
+        target: /data/media/.image-backup
+        read_only: true
     <<: *defaults
 
   sonarr:
@@ -273,6 +287,11 @@ services:
       - ${DOCKERCONFDIR}/sonarr:/config
       - ${DOCKERSTORAGEDIR}/media:/data/media
       - ${DOCKERSTORAGEDIR}/downloads:/data
+      # The same empty read-only mount over image-backup's folder as jellyfin's -- see the
+      # note there.
+      - type: tmpfs
+        target: /data/media/.image-backup
+        read_only: true
     <<: *defaults
 
   bazarr:
@@ -292,6 +311,11 @@ services:
       - /etc/localtime:/etc/localtime:ro
       - ${DOCKERCONFDIR}/bazarr:/config
       - ${DOCKERSTORAGEDIR}/media:/data/media
+      # The same empty read-only mount over image-backup's folder as jellyfin's -- see the
+      # note there.
+      - type: tmpfs
+        target: /data/media/.image-backup
+        read_only: true
     <<: *defaults
 
   prowlarr:
@@ -340,6 +364,11 @@ services:
       # access log, which Squid treats a failed write to as fatal. Keep this path
       # outside every configured library or the scanner queues its own temp files.
       - ${DOCKERSTORAGEDIR}/media/tdarr-cache:/app/cache
+      # The same empty read-only mount over image-backup's folder as jellyfin's -- see the
+      # note there.
+      - type: tmpfs
+        target: /media/.image-backup
+        read_only: true
     <<: *defaults
 
   tdarr-node:
@@ -363,6 +392,11 @@ services:
       # intermediates land in the container's writable layer -- unbounded, invisible
       # to df's per-mount view, and on the root filesystem. Same path as the server.
       - ${DOCKERSTORAGEDIR}/media/tdarr-cache:/app/cache
+      # The same empty read-only mount over image-backup's folder as jellyfin's -- see the
+      # note there.
+      - type: tmpfs
+        target: /media/.image-backup
+        read_only: true
     # Leaves one of the Pi's four cores for DNS, Squid and playback while ffmpeg
     # runs, so a long transcode cannot starve the rest of the stack.
     cpus: "3"

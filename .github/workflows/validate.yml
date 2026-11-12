@@ -51,6 +51,13 @@ jobs:
       # .env.example stands in for the host's .env.
       - name: docker compose config
         run: docker compose --env-file .env.example config -q
+      # image-backup's folder holds the image of the system disk, .env and every host key
+      # included. Checked on the model Compose builds with every profile enabled, so flow style,
+      # anchors, comments, profiles and ${VAR:-default} sources cannot hide a mount from it.
+      - name: image-backup's folder masked in every container that reaches it
+        run: |
+          set -o pipefail
+          docker compose --env-file .env.example --profile '*' config --format json | python3 scripts/ci/check-image-mask.py
       # The probe target files are host-only; their .example copies stand in, so
       # promtool also checks the file_sd format they share with the host's.
       - name: promtool check config and the PromQL inside Grafana's rules

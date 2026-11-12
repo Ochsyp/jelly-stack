@@ -1,9 +1,10 @@
 # -------------------------------------------------------
 # Jelly Stack mounts
 #
-# The SD card holds only the OS; everything the stack stores sits on the USB disk or inside the
-# two fixed-size loop images. Filesystems are named by UUID/PARTUUID rather than /dev paths,
-# which renumber whenever USB devices enumerate in a different order.
+# The NVMe system disk holds the OS, /srv/jelly-stack with every app's configuration and state,
+# and the two fixed-size loop images; the media library sits on the USB disk. Filesystems are
+# named by UUID/PARTUUID rather than /dev paths, which renumber whenever USB devices enumerate
+# in a different order.
 # -------------------------------------------------------
 
 proc            /proc           proc    defaults          0       0

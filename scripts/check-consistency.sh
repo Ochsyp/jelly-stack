@@ -100,6 +100,37 @@ while read -r addr; do
 done < <(awk '/^    dns:/ { f = 1; next } f && /^      - / { print $2; next } { f = 0 }' docker-compose.yml)
 (( DNS_SEEN )) || fail "docker-compose.yml: no dns entry names a stack address; the pattern no longer matches the file"
 
+# Every service that mounts the whole media disk lays an empty read-only tmpfs over
+# image-backup's folder -- see jellyfin in docker-compose.yml. CI's configs job checks that on
+# the model `docker compose config` builds (scripts/ci/check-image-mask.py). Here: host/crontab
+# must write the image into exactly that folder, since anywhere else on the media disk Jellyfin,
+# which runs as root, reads it and its weekly copies past their root-only mode; and that check
+# must look for the same folder, or it passes on nothing. Every uncommented crontab line that
+# names image-backup counts, whatever path or wrapper runs it, so a second one fails too.
+IMAGE_DIR="$(env_value DOCKERSTORAGEDIR)/media/.image-backup"
+IMAGE_PATH="$(awk '!/^[[:space:]]*#/ && /image-backup/ { print $NF }' host/crontab)"
+expect_equal "host/crontab image-backup folder" "${IMAGE_PATH%/*}" "$IMAGE_DIR"
+expect_equal "scripts/ci/check-image-mask.py FOLDER" \
+  "$(sed -n 's/^FOLDER = "\(.*\)"$/\1/p' scripts/ci/check-image-mask.py)" "$IMAGE_DIR"
+
+# jelly-stack-backup-stale counts only image-backup's own success line. Its regex keeps to the
+# syntax RE2 (Loki) and POSIX ERE (bash) share, so it is tried here on that line and on lines
+# that merely contain the words.
+STALE_RE="$(sed -n 's/.*script="image-backup"} |= "Backup finished successfully" |~ `\([^`]*\)` \[26h\].*/\1/p' grafana/provisioning/alerting/rules.yaml)"
+CHECKS=$(( CHECKS + 1 ))
+if [[ -z "$STALE_RE" ]]; then
+  fail "rules.yaml jelly-stack-backup-stale: no anchored success regex; the pattern no longer matches the file"
+else
+  [[ '[INFO]  [2000-01-01 03:00:00] Backup finished successfully' =~ $STALE_RE ]] \
+    || fail "rules.yaml jelly-stack-backup-stale: the regex misses image-backup's success line"
+  for line in '[INFO]  [2000-01-01 03:00:00] [RSYNC] home/Backup finished successfully' \
+              '[INFO]  [2000-01-01 03:00:00] [RSYNC] [INFO]  [2000-01-01 03:00:00] Backup finished successfully' \
+              '[ERROR] [2000-01-01 03:00:00] Backup finished successfully' \
+              '[INFO]  [2000-01-01 03:00:00] Backup finished successfully, or not'; do
+    [[ ! "$line" =~ $STALE_RE ]] || fail "rules.yaml jelly-stack-backup-stale: the regex also matches '$line'"
+  done
+fi
+
 # qBittorrent's WebUI port is hard-coded in the nginx vhost and the blackbox target list.
 QBT_PORT="$(env_value QBITTORRENT_PORT)"
 expect_equal "nginx/conf.d/qbittorrent.conf port" \

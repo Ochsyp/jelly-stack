@@ -1,6 +1,24 @@
-# Daily image backup at 03:00, excluding the downloads image file from the backup.
-# image-backup is its own repo, cloned to /opt/image-backup and linked here.
-0 3 * * * /usr/local/sbin/image-backup -g 12288 -o "--exclude=/srv/jelly-stack/downloads/downloads.img" /mnt/media/pi.img
+# Daily image backup at 03:00: the system disk's root and boot filesystems into one bootable
+# image. image-backup is its own repo, checked out at a verified release tag in
+# /opt/image-backup and run through the link /usr/local/sbin/image-backup;
+# /srv/jelly-stack/image-backup links to the checkout. The image and its weekly copies
+# (pi.YYYY-MM-DD.img, the newest 3 kept) live in /mnt/media/.image-backup, which only root
+# may enter and every container that mounts the whole media disk sees as an empty
+# read-only mount.
+# -g 12288: grow the shrunk image by 12288 MB before the copy, room for what changed on /
+#   since the last run (rsync deletes only after it copies); the shrink afterwards takes
+#   it back out, so pass it on every run.
+# -o: only --exclude=PATTERN or --exclude-from=/FILE, one per -o; anything else exits 64.
+#   downloads.img is a loop image that changes while the copy runs.
+# A new image: run the command once by hand with -i in front of the path; -i refuses a
+#   path that exists.
+# Every failure image-backup handles, exit 64 (usage) and 75 (lock held, tool missing, host or
+# target refused) included, logs an [ERROR] and withholds the success line, so
+# jelly-stack-cron-error pages at once. No [ERROR] need appear when cron cannot start the link
+# (exit 126 or 127), when the run hangs, or when the image-backup process itself is killed
+# outright (SIGKILL, a power cut) or by a signal other than INT, TERM and HUP. Any failure
+# leaves out the success line, so jelly-stack-backup-stale pages once 26 hours pass without one.
+0 3 * * * /usr/local/sbin/image-backup -g 12288 -o "--exclude=/srv/jelly-stack/downloads/downloads.img" /mnt/media/.image-backup/pi.img
 
 # Daily container update at 05:07. The script writes its own update-containers.log.
 # Off the hour because registries rate-limit the burst of crons pulling at :00.

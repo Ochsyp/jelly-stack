@@ -323,7 +323,10 @@ groups:
       # Anything shipping under job="jelly-stack-cron" logged an [ERROR] --
       # the nightly backup and update scripts, the cron heartbeat, and
       # update-firewall, which is a boot-time systemd unit rather than cron.
-      # Fires at once, since these run unattended.
+      # Fires at once, since these run unattended. image-backup writes an
+      # [ERROR] before every non-zero exit it controls, 64 (usage) and 75
+      # (lock held, tool missing, host or target refused) included, so each
+      # pages here.
       - uid: jelly-stack-cron-error
         title: Cron or update script reported an error
         condition: C
@@ -598,11 +601,15 @@ groups:
             datasourceUid: prometheus
             model:
               # The fstype filter drops RAM-backed and container-layer mounts.
-              # Partitioned loop devices (loopNpM) are image-backup's shrunk image,
-              # mounted 100% full by design; the downloads and Jellyfin-config
-              # images are plain loopN and stay in. /etc/* are node-exporter's own
-              # bind mounts of the root filesystem, which would page it four times.
-              expr: (1 - (node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs", device!~"/dev/loop[0-9]+p[0-9]+", mountpoint!~"/etc/.+"} / node_filesystem_size_bytes{fstype!~"tmpfs|overlay|squashfs", device!~"/dev/loop[0-9]+p[0-9]+", mountpoint!~"/etc/.+"})) * 100 > 90
+              # image-backup mounts its image at /run/image-backup/mnt (version
+              # 1.0.0 at /tmp/img-backup-mnt), 100% full by design once shrunk.
+              # Both mount points are dropped, and so are partitioned loop devices
+              # (loopNpM), which only that image uses; node-exporter, which runs as
+              # nobody, cannot even reach the root-only /run/image-backup. The
+              # downloads and Jellyfin-config images are plain loopN and stay in.
+              # /etc/* are node-exporter's own bind mounts of the root filesystem,
+              # which would page it four times.
+              expr: (1 - (node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs", device!~"/dev/loop[0-9]+p[0-9]+", mountpoint!~"/etc/.+|/run/image-backup/.+|/tmp/img-backup-mnt(/.+)?"} / node_filesystem_size_bytes{fstype!~"tmpfs|overlay|squashfs", device!~"/dev/loop[0-9]+p[0-9]+", mountpoint!~"/etc/.+|/run/image-backup/.+|/tmp/img-backup-mnt(/.+)?"})) * 100 > 90
               instant: true
               refId: A
           - *above_0_over_5m
@@ -881,9 +888,14 @@ groups:
               to: 0
             datasourceUid: loki
             model:
-              # absent_over_time returns 1 when the stream is silent. 26h is a
-              # full day plus slack for a long-running backup.
-              expr: 'absent_over_time({job="jelly-stack-cron", script="image-backup"} |= "Backup finished successfully" [26h])'
+              # absent_over_time returns 1 when no line matches. 26h is a full day
+              # plus slack for a long-running backup, such as a weekly-copy night.
+              # The contains filter keeps 26 hours of rsync's per-file lines cheap
+              # to scan; the anchored regex then counts only image-backup's own
+              # success line: its INFO tag and timestamp, then exactly these words.
+              # A copied path that holds them follows an [RSYNC] tag and does not
+              # count. Exit 64 and 75 log an [ERROR] and never write this line.
+              expr: 'absent_over_time({job="jelly-stack-cron", script="image-backup"} |= "Backup finished successfully" |~ `^\[INFO\] +\[[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}\] Backup finished successfully$` [26h])'
               queryType: instant
               refId: A
           - *above_0_over_26h
@@ -1164,6 +1176,8 @@ groups:
       # minutes, held for fifteen more, so every container waiting on it
       # stalls. The CPU rule cannot see this, and load average cannot be used
       # here: it counts tdarr-node's throttled ffmpeg threads as overload.
+      # The nightly window covers image-backup's run, whose e2fsck, resize2fs
+      # and weekly copy can saturate the USB disk; see mutetimes.yaml.
       - uid: jelly-stack-disk-busy
         title: Disk I/O saturated
         condition: C
