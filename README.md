@@ -43,8 +43,9 @@ track `:latest` and are re-pulled nightly.
   every container and host-script log to Loki, normalising the level for the host scripts
   and most containers; the rest fall back to Loki's own level detection. Grafana
   provisions the dashboards and alert rules, which notify Discord. The availability,
-  error-log and load rules are muted during the nightly maintenance windows; the backup,
-  update, cron, disk, memory and certificate rules still page.
+  error-log, load and disk-I/O rules are muted during the nightly maintenance windows,
+  02:55-04:30 for the image backup and 04:55-07:00 for the updates; the backup, update,
+  cron, disk-space, memory and certificate rules still page.
 
 ## Host layout
 
@@ -77,12 +78,22 @@ of the firewall, including the boot unit's, also serialises on
 
 | When | Job |
 |---|---|
-| 03:00 | image-backup: live, bootable image of the SD card (root and boot, without `downloads.img`) to `/mnt/media/pi.img` on the USB disk |
+| 03:00 | image-backup: live, bootable image of the system disk (root and boot, without `downloads.img`) to `/mnt/media/.image-backup/pi.img` on the USB disk, plus a weekly copy beside it (the newest three kept) |
 | 05:07 | `update-containers.sh`: pull and rebuild images, recreate containers, refresh the firewall |
 | 06:00 | `update-host.sh`: apt upgrade |
 | Every 3 minutes | `squid-watchdog.sh` |
 | Every 5 minutes | `pihole-exporter-watchdog.sh` and the cron heartbeat |
 | Boot and Docker restart | `update-firewall.service` rebuilds the `DOCKER-USER` rules |
+
+image-backup is not part of this repository: cron runs it from its own checkout (see Related
+repositories). It writes the image and its weekly copies into `/mnt/media/.image-backup`, which
+root owns with mode `0700`, and refuses to run unless root owns that folder, `/mnt/media`,
+`/mnt` and `/`, and no one else can write to them (a folder above the image's may be writable
+when sticky). No script or container may change the owner or mode of `/mnt/media`. The image
+holds `.env` and every host key, and Jellyfin runs as root, which reads past the folder's
+mode. So every service that mounts the whole media disk lays an empty read-only tmpfs over the
+folder: Jellyfin, Tdarr and its node at `/media`, and Radarr, Sonarr and Bazarr at
+`/data/media`. `scripts/check-consistency.sh` fails when a service mounts the disk without it.
 
 ## Secrets
 
@@ -105,13 +116,16 @@ Kept out of git and created on the host:
   `squid/torrent_domains.txt`. The repository names none of them beyond the neutral samples
   `indexers.prowlarr.com` and `.opensubtitles.com`. Copy each `.example`, which explains where
   each host comes from, and list the real hosts; Squid does not start while one is missing.
+- `/mnt/media/.image-backup/`: image-backup's image of the system disk and its weekly copies,
+  which hold all of the above. Only root can open the folder, and the containers that mount the
+  media disk see an empty read-only mount in its place.
 
 ## Related repositories
 
 | Repository | Role here |
 |---|---|
 | [youtube-manager](https://github.com/Ochsyp/youtube-manager) | Cloned to `/srv/jelly-stack/youtube-manager`; built and run by this Compose file |
-| image-backup (a private repository for now) | Installed as `/usr/local/sbin/image-backup`; its nightly run is monitored by Grafana |
+| image-backup (a private repository for now) | Checked out at a verified release tag in `/opt/image-backup`. Cron runs it through the link `/usr/local/sbin/image-backup`, and the link `/srv/jelly-stack/image-backup` shows the checkout in the stack folder. Its nightly run is monitored by Grafana |
 
 ## Documentation roadmap
 
