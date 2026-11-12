@@ -100,61 +100,18 @@ while read -r addr; do
 done < <(awk '/^    dns:/ { f = 1; next } f && /^      - / { print $2; next } { f = 0 }' docker-compose.yml)
 (( DNS_SEEN )) || fail "docker-compose.yml: no dns entry names a stack address; the pattern no longer matches the file"
 
-# Every service that mounts the whole media disk, or the folder above it, lays an empty
-# read-only tmpfs over image-backup's folder at the same place -- see jellyfin in
-# docker-compose.yml -- and none mounts that folder itself. It holds the nightly image of
-# the system disk, and Jellyfin runs as root. Short and long volume syntax both count;
-# cadvisor's and node-exporter's mounts of the host's / are not checked here.
-MOUNT_LIST="$(awk -v svc_re="$SERVICE_KEY" -v q="'" '
-  function media(src, dst) {
-    sub(/\/$/, "", src); sub(/\/$/, "", dst)
-    if (src ~ /\/media\/\.image-backup(\/|$)/) print "EXPOSED", svc, dst
-    if (src == "${DOCKERSTORAGEDIR}/media" || src == "/mnt/media") print "MEDIA", svc, dst
-    else if (src == "${DOCKERSTORAGEDIR}" || src == "/mnt") print "MEDIA", svc, dst "/media"
-  }
-  function flush() {
-    sub(/\/$/, "", tgt)
-    if (typ == "tmpfs" && ro == "true") print "MASK", svc, tgt
-    if (typ == "bind") media(src, tgt)
-    typ = ""; src = ""; tgt = ""; ro = ""
-  }
-  function field(text,   key, val) {
-    key = text; sub(/:.*/, "", key)
-    val = text; sub(/^[a-z_]+:[ ]*/, "", val); gsub(/"/, "", val); gsub(q, "", val)
-    if (key == "type") typ = val; else if (key == "source") src = val
-    else if (key == "target") tgt = val; else if (key == "read_only") ro = val
-  }
-  { indent = match($0, /[^ ]/) - 1 }
-  indent < 0 || substr($0, indent + 1, 1) == "#" { next }
-  indent <= 4 {
-    flush()
-    if ($0 ~ svc_re) { svc = $1; sub(":", "", svc) }
-    vols = ($0 == "    volumes:")
-    next
-  }
-  !vols { next }
-  indent == 6 && /^      - / {
-    flush()
-    item = substr($0, 9); gsub(/"/, "", item); gsub(q, "", item)
-    if (item ~ /^[a-z_]+: /) field(item)
-    else { split(item, part, ":"); media(part[1], part[2]) }
-    next
-  }
-  indent == 8 { field(substr($0, 9)) }
-  END { flush() }' docker-compose.yml)"
-MEDIA_SEEN=0
-while read -r kind service target; do
-  case "$kind" in
-    MEDIA)
-      MEDIA_SEEN=$(( MEDIA_SEEN + 1 ))
-      CHECKS=$(( CHECKS + 1 ))
-      grep -qxF "MASK $service $target/.image-backup" <<< "$MOUNT_LIST" \
-        || fail "docker-compose.yml $service mounts the media disk at $target without an empty read-only tmpfs at $target/.image-backup" ;;
-    EXPOSED)
-      fail "docker-compose.yml $service mounts image-backup's folder itself, at $target" ;;
-  esac
-done <<< "$MOUNT_LIST"
-(( MEDIA_SEEN )) || fail "docker-compose.yml: no service mounts \${DOCKERSTORAGEDIR}/media; the pattern no longer matches the file"
+# Every service that mounts the whole media disk lays an empty read-only tmpfs over
+# image-backup's folder -- see jellyfin in docker-compose.yml. CI's configs job checks that on
+# the model `docker compose config` builds (scripts/ci/check-image-mask.py). Here: host/crontab
+# must write the image into exactly that folder, since anywhere else on the media disk Jellyfin,
+# which runs as root, reads it and its weekly copies past their root-only mode; and that check
+# must look for the same folder, or it passes on nothing. Every uncommented crontab line that
+# names image-backup counts, whatever path or wrapper runs it, so a second one fails too.
+IMAGE_DIR="$(env_value DOCKERSTORAGEDIR)/media/.image-backup"
+IMAGE_PATH="$(awk '!/^[[:space:]]*#/ && /image-backup/ { print $NF }' host/crontab)"
+expect_equal "host/crontab image-backup folder" "${IMAGE_PATH%/*}" "$IMAGE_DIR"
+expect_equal "scripts/ci/check-image-mask.py FOLDER" \
+  "$(sed -n 's/^FOLDER = "\(.*\)"$/\1/p' scripts/ci/check-image-mask.py)" "$IMAGE_DIR"
 
 # jelly-stack-backup-stale counts only image-backup's own success line. Its regex keeps to the
 # syntax RE2 (Loki) and POSIX ERE (bash) share, so it is tried here on that line and on lines

@@ -93,7 +93,12 @@ when sticky). No script or container may change the owner or mode of `/mnt/media
 holds `.env` and every host key, and Jellyfin runs as root, which reads past the folder's
 mode. So every service that mounts the whole media disk lays an empty read-only tmpfs over the
 folder: Jellyfin, Tdarr and its node at `/media`, and Radarr, Sonarr and Bazarr at
-`/data/media`. `scripts/check-consistency.sh` fails when a service mounts the disk without it.
+`/data/media`. CI fails when a service mounts the disk, `/mnt` or `/` without it
+(`scripts/ci/check-image-mask.py`, on the model `docker compose config` builds), and
+`scripts/check-consistency.sh` fails when `host/crontab` writes the image anywhere else.
+cAdvisor, which runs privileged with the host's `/` mounted, and Promtail, which holds the
+Docker socket, can still reach the image as root, as they can every host file. node-exporter
+mounts `/` too, but runs as `nobody`, which the folder's mode keeps out.
 
 ## Secrets
 
@@ -118,7 +123,8 @@ Kept out of git and created on the host:
   each host comes from, and list the real hosts; Squid does not start while one is missing.
 - `/mnt/media/.image-backup/`: image-backup's image of the system disk and its weekly copies,
   which hold all of the above. Only root can open the folder, and the containers that mount the
-  media disk see an empty read-only mount in its place.
+  media disk see an empty read-only mount in its place. cAdvisor, which is privileged, and
+  Promtail, which holds the Docker socket, can still reach the image as root.
 
 ## Related repositories
 

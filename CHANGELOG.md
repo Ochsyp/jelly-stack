@@ -45,11 +45,16 @@ what `main` holds once it is deployed. Each entry names the steps the host needs
   hung docker and curl calls, a delete that stops early, a subnet that moved and a Squid that
   moves while the run waits for it. `scripts/check-local.sh`, and with it CI, runs it; the lint
   job now stops after 20 minutes.
-- Phase 24: `scripts/check-consistency.sh` fails when a service mounts the whole media disk
-  (`${DOCKERSTORAGEDIR}/media`, or `${DOCKERSTORAGEDIR}` itself) without an empty read-only tmpfs
-  over `.image-backup` at the same place, in either volume syntax, or mounts that folder itself.
-  It also tries the `jelly-stack-backup-stale` regex on image-backup's success line and on lines
-  that only contain its words.
+- Phase 24: CI's configs job runs `scripts/ci/check-image-mask.py` on the model that
+  `docker compose --profile '*' config` builds, whatever YAML form the file uses. It fails when a
+  service binds the media disk, `/mnt` or `/` without an empty read-only tmpfs over
+  `.image-backup` at the same place (cAdvisor's and node-exporter's mounts of `/` excepted),
+  binds that folder itself, or when no service binds the media disk at all.
+  `scripts/check-local.sh` runs it too where `docker-compose` is on PATH.
+  `scripts/check-consistency.sh` fails when `host/crontab` keeps the image outside
+  `${DOCKERSTORAGEDIR}/media/.image-backup` or the CI check looks for another folder. It also
+  tries the `jelly-stack-backup-stale` regex on image-backup's success line and on lines that
+  only contain its words.
 
 ### Changed
 
@@ -120,8 +125,10 @@ Compared with the files the host runs now:
   past 03:45, and `jelly-stack-disk-busy` would then page as the window closed. The backup's own
   rules carry no mute, so a failed backup still pages at once. The README names the disk-I/O
   rule among the muted ones and gives the windows' times.
-- The README, `docker-compose.yml` and `host/fstab.example` name the system disk an NVMe drive,
-  as the disk-busy rule already did, where they said SD card.
+- Phase 24: `docker-compose.yml` and `host/fstab.example` name the system disk an NVMe drive, as
+  the disk-busy rule already did, and the README calls it the system disk, where all three said
+  SD card. The fstab comment also lists what else that disk holds: `/srv/jelly-stack` and the
+  two loop images.
 
 ### Removed
 
@@ -162,20 +169,22 @@ Compared with the files the host runs now:
   the first run completes; the boot unit now retries a failed run every two minutes.
 - Phase 24, image-backup's image hidden from the media containers: Jellyfin, Tdarr and its node
   (at `/media`) and Radarr, Sonarr and Bazarr (at `/data/media`) each get an empty read-only
-  tmpfs over `.image-backup`, so none of them can read the image of the system disk or its weekly
-  copies, which hold `.env` and every host key. The folder is root's alone, but Jellyfin, which
-  the tunnel publishes, runs as root in its container and reads past that; for it the mount is
-  the only protection. Before the image moved into that folder, every container that mounts the
-  disk could read it, since image-backup 1.0.0 never set its mode; deploy step 2 says what that
-  means for the secrets in it. cAdvisor, which is privileged, and Promtail, which holds the
-  Docker socket, can still reach the image as root, as they can every host file; phase 16 takes
-  that up. node-exporter mounts `/` too, but runs as `nobody`, which the folder's mode keeps
-  out.
+  tmpfs over `.image-backup`, so none of them can read or change the image of the system disk or
+  its weekly copies, which hold `.env` and every host key. The folder is root's alone, but
+  Jellyfin, which the tunnel publishes, runs as root in its container and reads and writes past
+  that; for it the mount is the only protection. Before the image moved into that folder, every
+  container that mounts the disk could read it, since image-backup 1.0.0 never set its mode, and
+  a container whose user could write to the image or to `/mnt/media` could change or replace it;
+  Jellyfin could change it until the mount. Deploy step 2 says what that means for the secrets
+  in it and for the image and its copies. cAdvisor, which is privileged, and Promtail, which
+  holds the Docker socket, can still reach the image as root, as they can every host file; phase
+  16 takes that up. node-exporter mounts `/` too, but runs as `nobody`, which the folder's mode
+  keeps out.
 
 ### Deploy
 
 A host that still runs the files from before the import applies every section below from this
-tree, in order. Two steps reach ahead:
+tree, in order. Three things reach ahead:
 
 - Phase 22's step 1 comes before the import's step 3: the `squid.conf` and `docker-compose.yml`
   the import copies already need its two Squid lists, and that copy overwrites the `squid.conf`
@@ -183,6 +192,23 @@ tree, in order. Two steps reach ahead:
 - Whenever a step copies `grafana/provisioning/`, keep the host's dashboards in
   `grafana/provisioning/dashboards/community/`: the repository no longer carries them, and phase
   22's step 4 replaces them with the pinned versions.
+- Phase 24's steps 1 to 6 and 8 may come before the import, so that the media containers stop
+  seeing image-backup's image. Step 5 then copies no file. Keep the host's file with
+  `sudo cp -p /srv/jelly-stack/docker-compose.yml /root/docker-compose.yml.pre-phase24`. Then
+  copy each of the six `type: tmpfs` blocks over `.image-backup`, with the comment lines above
+  it, from this tree's `docker-compose.yml` to the end of the same service's `volumes:` in
+  `/srv/jelly-stack/docker-compose.yml`, as in this tree: after `${DOCKERSTORAGEDIR}/media:/media`
+  in jellyfin, `${DOCKERSTORAGEDIR}/media:/data/media` in bazarr,
+  `${DOCKERSTORAGEDIR}/downloads:/data` in radarr and sonarr, and
+  `${DOCKERSTORAGEDIR}/media/tdarr-cache:/app/cache` in tdarr and tdarr-node.
+  `sudo diff /root/docker-compose.yml.pre-phase24 /srv/jelly-stack/docker-compose.yml` must show
+  no line that starts with `<` and six lines that end in `/.image-backup`. Then run the rest of
+  step 5 as written. If one of its checks fails, copy the kept file back and run the same
+  `flock` line again. The firewall run in it is still the old script, which flushes
+  `DOCKER-USER` first and leaves it open until its last rule is in:
+  `sudo iptables -S DOCKER-USER | tail -n 3` must then print the three `-s <subnet> -j DROP`
+  rules. Steps 7 and 9 wait until the sections before phase 24 are deployed. The import's copy
+  of `docker-compose.yml` then brings the same blocks and changes none of the six services.
 
 The import, in this order, before the next `docker compose up` or the nightly update at 05:07:
 
@@ -286,9 +312,10 @@ Phase 24, after phase 23. Steps 1 to 3 are what image-backup 2.0.0 itself requir
 made them when it installed that version only runs their checks. Run each step outside
 02:55-04:30 and 05:00-06:30:
 
-1. Root must own `/`, `/mnt` and `/mnt/media`, and group and others must not be able to write
-   to them: `stat -c '%U %a %n' / /mnt /mnt/media` must print `root 755` for each, or `1775`
-   for a sticky `/mnt/media`. If `/mnt/media` belongs to another user or is group-writable, run
+1. Root must own `/`, `/mnt` and `/mnt/media`, and only root may write to them, except that
+   the group of a sticky `/mnt/media` may write to it too:
+   `stat -c '%U %a %n' / /mnt /mnt/media` must print `root 755` for each, or `root 1775` for a
+   sticky `/mnt/media`, which stays as it is. If it prints anything else for `/mnt/media`, run
    `sudo chown root:root /mnt/media && sudo chmod 755 /mnt/media`. The media folders inside
    keep their owners, and the apps keep writing inside them; a new top-level folder is then
    made by hand, for example `sudo install -d -o 1000 -g 1000 /mnt/media/<name>` with `PUID`
@@ -301,12 +328,20 @@ made them when it installed that version only runs their checks. Run each step o
    print `root:root 700` and, once image-backup 2.0.0 has run, `root:root 600`. The disk needs
    room for four copies of the image beside it, counting those that exist: compare
    `sudo du -h /mnt/media/.image-backup/pi.img` with `df -h /mnt/media`. The image holds every
-   secret of the host, and in `/mnt/media` every container that mounts the disk could read it,
-   Jellyfin as root whatever its mode: treat those secrets as exposed, as image-backup's 2.0.0
-   migration notes say for a readable image.
+   secret of the host. In `/mnt/media` every container that mounts the disk could read it, and
+   Jellyfin, as root, still can in `.image-backup` until step 5, whatever the mode: treat those
+   secrets as exposed, as image-backup's 2.0.0 migration notes say for a readable image. Where
+   the image belonged to the apps' user with mode 775, the apps could also change it, and
+   Jellyfin as root always could. A change that keeps a file's size and time, or a file added at
+   a path the run excludes, survives every nightly run, and each weekly copy is a plain copy of
+   the image: do not restore from the image or its copies. Step 6 changes the secrets once the
+   masks are in, and then replaces the image and its copies.
 3. Point root's crontab at the new path with `sudo crontab -e`; `host/crontab` shows the line.
-   `sudo crontab -l | grep -c ' /mnt/media/\.image-backup/pi\.img$'` must print 1, and
-   `sudo crontab -l | grep -c '/srv/jelly-stack/image-backup'` must print 0.
+   `sudo crontab -l | grep -v '^[[:space:]]*#' | grep -c ' /mnt/media/\.image-backup/pi\.img$'`
+   must print 1, and
+   `sudo crontab -l | grep -v '^[[:space:]]*#' | grep -c '/srv/jelly-stack/image-backup'` must
+   print 0. `grep -v` leaves out comment lines, which cron ignores: a comment in `host/crontab`
+   names `/srv/jelly-stack/image-backup`.
 4. Link image-backup's checkout into the stack folder. Cron must reach the checkout directly:
    `readlink /usr/local/sbin/image-backup` must print `/opt/image-backup/image-backup`. If it
    names a path in `/srv/jelly-stack`, run
@@ -318,7 +353,8 @@ made them when it installed that version only runs their checks. Run each step o
    exists. `readlink /srv/jelly-stack/image-backup` must print `/opt/image-backup`, and
    `/srv/jelly-stack/image-backup/image-backup --version` must print what
    `/usr/local/sbin/image-backup --version` prints.
-5. Copy `docker-compose.yml` to `/srv/jelly-stack`.
+5. Copy `docker-compose.yml` to `/srv/jelly-stack`. A host that still runs the files from before
+   the import adds the six blocks by hand instead, as the third item at the start of Deploy says.
    `cd /srv/jelly-stack && docker compose config -q && echo 'compose: OK'` must print
    `compose: OK`. Then recreate the six containers that mount the media disk, restart Squid,
    whose ACLs name Tdarr's addresses, and rewrite the firewall for their new addresses:
@@ -330,20 +366,38 @@ made them when it installed that version only runs their checks. Run each step o
    `/var/log/update-firewall.log` must end with a run that logged
    `Firewall rules applied successfully.` and no `[ERROR]` line, and Jellyfin, Radarr, Sonarr,
    Bazarr and Tdarr must still open and list their libraries.
-6. Copy `grafana/provisioning/alerting/rules.yaml` and
+   `sudo find /mnt/media/.image-backup -maxdepth 1 -type f -links +1` must print nothing. A file
+   it prints has another name on the disk, a hard link a container made while it reached the
+   folder, which no mask covers: `sudo find /mnt/media -xdev -samefile <file>` lists every name,
+   and each one outside `.image-backup` must go.
+6. Change the secrets now, not earlier: each 03:00 run rewrites the image in place, so before
+   step 5's masks Jellyfin could read the new ones in it. Then replace the image and its weekly
+   copies, so that none holds an old secret or a change made while the containers could write to
+   it. Start between 07:00 and 23:00, so that the run ends before 02:55, and only with room on the
+   disk for two more images; the run keeps the USB disk busy, and `jelly-stack-disk-busy` may page
+   while it runs. Move them aside with
+   `sudo flock -n /run/image-backup.lock sh -c 'install -d -m 0700 /mnt/media/.image-backup/old && mv /mnt/media/.image-backup/pi*.img /mnt/media/.image-backup/old/'`
+   (exit 1 means a backup holds the lock: try again later), then build a new image from the
+   live system with
+   `sudo /usr/local/sbin/image-backup -g 12288 -o "--exclude=/srv/jelly-stack/downloads/downloads.img" -i /mnt/media/.image-backup/pi.img`.
+   When `sudo tail -n 1 /var/log/image-backup.log` shows that run's
+   `Backup finished successfully`, delete the old ones with
+   `sudo sh -c 'rm -- /mnt/media/.image-backup/old/*.img && rmdir /mnt/media/.image-backup/old'`.
+7. Copy `grafana/provisioning/alerting/rules.yaml` and
    `grafana/provisioning/alerting/mutetimes.yaml` to the same folder in `/srv/jelly-stack` and run
    `docker restart grafana`. A minute later,
    `docker logs --since 2m grafana 2>&1 | grep logger=provisioning | grep -iE 'level=(error|crit)'`
-   must print nothing, Grafana still holds 27 alert rules, "Nightly backup hasn't succeeded
-   recently" is Normal, and the mute timing `nightly-maintenance` lists 02:55-04:30 and
-   04:55-07:00.
+   must print nothing, Grafana still holds 27 alert rules, and the mute timing
+   `nightly-maintenance` lists 02:55-04:30 and 04:55-07:00. Three minutes after the restart,
+   "Nightly backup hasn't succeeded recently" must show an evaluation later than the restart and
+   the state Normal.
    `sudo grep -cE '^\[INFO\] +\[[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}\] Backup finished successfully$' /var/log/image-backup.log`
    must print a number above 0.
-7. After the next 03:00 run: the last line of `/var/log/image-backup.log` is that success line,
+8. After the next 03:00 run: the last line of `/var/log/image-backup.log` is that success line,
    `findmnt -R /run/image-backup/mnt` and `findmnt -R /tmp/img-backup-mnt` print nothing, and
    `sudo ls -l /mnt/media/.image-backup` lists `pi.img` and the weekly copies, each
    `-rw-------` and owned by root.
-8. After the next weekly copy, due 7 days after the date in the newest
+9. After the next weekly copy, due 7 days after the date in the newest
    `/mnt/media/.image-backup/pi.YYYY-MM-DD.img`: no notification arrived between 02:55 and 04:30,
    and the history of "Disk I/O saturated" shows it back to Normal before 04:30.
 

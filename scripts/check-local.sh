@@ -97,6 +97,8 @@ optional actionlint "actionlint" actionlint
 
 # .env.example stands in for the host's .env, so no live secret is ever read here.
 optional docker-compose "compose config" docker-compose --env-file .env.example config -q
+# The mask over image-backup's folder, checked on the model Compose builds, as in CI.
+optional docker-compose "image-backup mask" bash -c 'set -o pipefail; docker-compose --env-file .env.example --profile "*" config --format json | python3 scripts/ci/check-image-mask.py'
 
 optional promtool "promtool check config" promtool check config prometheus/prometheus.yml
 PY="$(python_with_yaml)"

@@ -65,7 +65,7 @@ services:
       # read-only tmpfs takes that folder's place in the container. The folder is root-only
       # on the host, but Jellyfin runs as root, which reads past its mode, so here this mount
       # is the only protection. Every service that mounts the whole media disk carries the
-      # same mount; scripts/check-consistency.sh fails without it.
+      # same mount; CI's scripts/ci/check-image-mask.py fails without it.
       - type: tmpfs
         target: /media/.image-backup
         read_only: true
