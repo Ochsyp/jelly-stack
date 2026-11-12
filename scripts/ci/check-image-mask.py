@@ -42,10 +42,14 @@ def main():
         for v in svc.get("volumes") or []:
             src = v.get("source") or ""
             if v.get("type") == "volume":
-                # A named volume can bind a host folder through its driver options.
+                # A named volume can bind a host folder through its driver options, and
+                # volume.subpath mounts a folder inside it in place of its root.
                 opts = (named.get(src) or {}).get("driver_opts") or {}
                 binds = {"bind", "rbind"} & set(opts.get("o", "").split(","))
                 src = opts.get("device", "") if binds else ""
+                sub = (v.get("volume") or {}).get("subpath") or ""
+                if src and sub:
+                    src = src + "/" + sub
             elif v.get("type") != "bind":
                 continue
             if not src.startswith("/"):

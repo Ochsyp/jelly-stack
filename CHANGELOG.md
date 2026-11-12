@@ -203,8 +203,9 @@ tree, in order. Three things reach ahead:
   `${DOCKERSTORAGEDIR}/media/tdarr-cache:/app/cache` in tdarr and tdarr-node.
   `sudo diff /root/docker-compose.yml.pre-phase24 /srv/jelly-stack/docker-compose.yml` must show
   no line that starts with `<` and six lines that end in `/.image-backup`. Then run the rest of
-  step 5 as written. If one of its checks fails, copy the kept file back and run the same
-  `flock` line again. The firewall run in it is still the old script, which flushes
+  step 5 as written. If one of its checks before the hard-link check fails, copy the kept file
+  back and run the same `flock` line again; a hard link that check finds goes as step 5 says,
+  and the masks stay. The firewall run in it is still the old script, which flushes
   `DOCKER-USER` first and leaves it open until its last rule is in:
   `sudo iptables -S DOCKER-USER | tail -n 3` must then print the three `-s <subnet> -j DROP`
   rules. Steps 7 and 9 wait until the sections before phase 24 are deployed. The import's copy
@@ -323,7 +324,12 @@ made them when it installed that version only runs their checks. Run each step o
 2. Create the folder and move the image into it while no backup runs:
    `sudo install -d -m 0700 -o root -g root /mnt/media/.image-backup`, then
    `sudo flock -n /run/image-backup.lock mv /mnt/media/pi.img /mnt/media/.image-backup/pi.img`
-   (exit 1 means a backup holds the lock: try again later).
+   (exit 1 means a backup holds the lock: try again later). A host that ran image-backup 2.0.0
+   with the image still in `/mnt/media` has weekly copies there too, where no mask reaches them.
+   `sudo find /mnt/media -maxdepth 1 -name 'pi.[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].img*'`
+   lists them; move each file it prints with
+   `sudo flock -n /run/image-backup.lock mv <file> /mnt/media/.image-backup/`. Then the `find`
+   must print nothing.
    `sudo stat -c '%U:%G %a %n' /mnt/media/.image-backup /mnt/media/.image-backup/pi.img` must
    print `root:root 700` and, once image-backup 2.0.0 has run, `root:root 600`. The disk needs
    room for four copies of the image beside it, counting those that exist: compare
@@ -378,11 +384,14 @@ made them when it installed that version only runs their checks. Run each step o
    while it runs. Move them aside with
    `sudo flock -n /run/image-backup.lock sh -c 'install -d -m 0700 /mnt/media/.image-backup/old && mv /mnt/media/.image-backup/pi*.img /mnt/media/.image-backup/old/'`
    (exit 1 means a backup holds the lock: try again later), then build a new image from the
-   live system with
+   live system, inside tmux or screen so that a dropped session cannot stop it, with
    `sudo /usr/local/sbin/image-backup -g 12288 -o "--exclude=/srv/jelly-stack/downloads/downloads.img" -i /mnt/media/.image-backup/pi.img`.
    When `sudo tail -n 1 /var/log/image-backup.log` shows that run's
    `Backup finished successfully`, delete the old ones with
    `sudo sh -c 'rm -- /mnt/media/.image-backup/old/*.img && rmdir /mnt/media/.image-backup/old'`.
+   If that run fails instead, read its `[ERROR]` lines and put the old ones back before 02:55 with
+   `sudo flock -n /run/image-backup.lock sh -c 'mv -f /mnt/media/.image-backup/old/pi*.img /mnt/media/.image-backup/ && rmdir /mnt/media/.image-backup/old'`,
+   which also replaces a half-built `pi.img`; then build the new image another day.
 7. Copy `grafana/provisioning/alerting/rules.yaml` and
    `grafana/provisioning/alerting/mutetimes.yaml` to the same folder in `/srv/jelly-stack` and run
    `docker restart grafana`. A minute later,
@@ -393,8 +402,9 @@ made them when it installed that version only runs their checks. Run each step o
    the state Normal.
    `sudo grep -cE '^\[INFO\] +\[[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}\] Backup finished successfully$' /var/log/image-backup.log`
    must print a number above 0.
-8. After the next 03:00 run: the last line of `/var/log/image-backup.log` is that success line,
-   `findmnt -R /run/image-backup/mnt` and `findmnt -R /tmp/img-backup-mnt` print nothing, and
+8. After the next 03:00 run: the last line of `/var/log/image-backup.log` is image-backup's
+   success line, which ends in `Backup finished successfully`;
+   `findmnt -R /run/image-backup/mnt` and `findmnt -R /tmp/img-backup-mnt` print nothing; and
    `sudo ls -l /mnt/media/.image-backup` lists `pi.img` and the weekly copies, each
    `-rw-------` and owned by root.
 9. After the next weekly copy, due 7 days after the date in the newest

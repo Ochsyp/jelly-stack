@@ -94,11 +94,12 @@ holds `.env` and every host key, and Jellyfin runs as root, which reads past the
 mode. So every service that mounts the whole media disk lays an empty read-only tmpfs over the
 folder: Jellyfin, Tdarr and its node at `/media`, and Radarr, Sonarr and Bazarr at
 `/data/media`. CI fails when a service mounts the disk, `/mnt` or `/` without it
-(`scripts/ci/check-image-mask.py`, on the model `docker compose config` builds), and
-`scripts/check-consistency.sh` fails when `host/crontab` writes the image anywhere else.
-cAdvisor, which runs privileged with the host's `/` mounted, and Promtail, which holds the
-Docker socket, can still reach the image as root, as they can every host file. node-exporter
-mounts `/` too, but runs as `nobody`, which the folder's mode keeps out.
+(`scripts/ci/check-image-mask.py`, on the model `docker compose config` builds); only cAdvisor
+and node-exporter may mount `/` without it. `scripts/check-consistency.sh` fails when
+`host/crontab` writes the image anywhere else. cAdvisor, which runs privileged with the host's
+`/` mounted, and Promtail, which holds the Docker socket, can still reach the image as root, as
+they can every host file. node-exporter mounts `/` too, but runs as `nobody`, which the folder's
+mode keeps out.
 
 ## Secrets
 
