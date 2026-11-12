@@ -31,7 +31,8 @@ track `:latest` and are re-pulled nightly.
   Pi-hole's upstream DNS on 53. `update-firewall.sh` backs this up in the IPv4
   `DOCKER-USER` chain. A rebuild never opens the chain: the catch-all DROPs go in before the
   previous rules come out, and a run that fails or is stopped restores them. After a boot the
-  chain is open until the first run completes.
+  chain is open until the first run completes; the boot unit retries a failed run every two
+  minutes.
 - **Public access only through the tunnel.** Jellyfin and Seerr are published through
   Cloudflare. The LAN-facing ports bind every host interface and are not filtered by
   `update-firewall.sh`, so this relies on the router not forwarding them.

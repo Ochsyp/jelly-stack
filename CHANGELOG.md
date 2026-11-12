@@ -40,9 +40,11 @@ what `main` holds once it is deployed. Each entry names the steps the host needs
 - Phase 23: `scripts/ci/firewall-test.sh` runs `host/update-firewall.sh` against stub `iptables`,
   `ipset`, `docker` and `curl` commands, with no root, Docker or network. It checks the rules a
   full run builds against `scripts/ci/firewall-expected.rules`, that a run which gives up leaves
-  the old rules in force, that a failure or a signal during the rebuild restores them, and that
-  no step takes a catch-all DROP out of the chain. `scripts/check-local.sh`, and with it CI,
-  runs it.
+  the old rules in force, that a failure or a signal during the rebuild restores them, also with
+  the terminal gone, and that no step takes a catch-all DROP out of the chain. It also covers
+  hung docker and curl calls, a delete that stops early, a subnet that moved and a Squid that
+  moves while the run waits for it. `scripts/check-local.sh`, and with it CI, runs it; the lint
+  job now stops after 20 minutes.
 
 ### Changed
 
@@ -125,12 +127,15 @@ Compared with the files the host runs now:
   rules, deletes the old rules and inserts each new one above the DROPs. A connection no rule
   allows yet is dropped for the few seconds this takes, where the flush let everything through.
   A failure or an INT, TERM or HUP signal during the rebuild restores the rules that were in
-  force, and a run killed outright leaves the chain closed; once the rules are complete, a later
-  failure, such as the seerr restart's, keeps them. Each wait gives up after five minutes, each
-  Cloudflare fetch after 30 seconds and each docker call after 10, all with the old rules in
-  force, and `update-firewall.service` stops a run after 30 minutes. The script no longer
-  flushes the host's `OUTPUT` chains, which it never refilled. After a boot the chain is still
-  open until the first run completes.
+  force, even when the terminal is gone, and a run killed outright leaves the chain closed. The
+  restore puts back `DOCKER-USER` alone, in one transaction, and only when the saved chain
+  closed every current subnet; otherwise the partial chain stays. Once the rules are complete,
+  a later failure, such as the seerr restart's, keeps them. Each wait gives up after five
+  minutes of uptime, each Cloudflare fetch after 30 seconds and each docker call after 10, all
+  with the old rules in force; the seerr restart, once the new rules are in, gives up after 60.
+  `update-firewall.service` stops a run after 30 minutes. The script no longer flushes the
+  host's `OUTPUT` chains, which it never refilled. After a boot the chain is still open until
+  the first run completes; the boot unit now retries a failed run every two minutes.
 
 ### Deploy
 
@@ -235,7 +240,8 @@ Phase 23, after the `host/` folder:
    keeping the script's owner and mode. If `systemctl cat update-firewall | head -n 1` names
    `/etc/systemd/system/update-firewall.service`, copy `host/update-firewall.service` over that
    file too. Then run `sudo systemctl daemon-reload`;
-   `systemctl show -p TimeoutStartUSec update-firewall` must print `TimeoutStartUSec=30min`.
+   `systemctl show -p TimeoutStartUSec -p Restart -p RestartUSec update-firewall` must print
+   `TimeoutStartUSec=30min`, `Restart=on-failure` and `RestartUSec=2min`.
 2. Outside 05:00-06:30 and while `docker ps` shows Squid healthy, run
    `sudo systemctl restart update-firewall`. `/var/log/update-firewall.log` must end with a run
    that logged `Firewall rules applied successfully.` and no `[ERROR]` line, and

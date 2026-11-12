@@ -58,8 +58,11 @@ log() {
   local tag ts
   tag="$(printf '%-7s' "[$level]")"
   ts="$(date +'%Y-%m-%d %H:%M:%S')"
-  echo -e "${color}${tag}${END} [$ts] $msg"
-  printf '%s [%s] %s\n' "$tag" "$ts" "$msg" >> "$LOGFILE"
+  # Neither write may end the run. stdout dies with an SSH session that hangs up or a pipe whose
+  # reader quits, and under set -e a failed write would stop the rebuild halfway, or stop
+  # restore_firewall before it restores anything. The logfile line is the one the alert reads.
+  echo -e "${color}${tag}${END} [$ts] $msg" 2>/dev/null || true
+  printf '%s [%s] %s\n' "$tag" "$ts" "$msg" >> "$LOGFILE" || true
 }
 
 # Level tags, not severities: success() is an INFO line coloured green, and
@@ -102,8 +105,9 @@ ensure_command() {
 # Print container `name`'s IPv4 on `network`, or nothing: a container that is
 # absent, stopped or not attached to that network yields an empty string instead
 # of an error, so a caller must test the result before building a rule from it.
-# Like every docker call here it gives up after 10 seconds, so a hung engine
-# cannot hold the run, and the update lock with it.
+# Like every docker call here it gives up after 10 seconds (the seerr restart at
+# the end after 60), so a hung engine cannot hold the run, and the update lock
+# with it.
 fetch_container_ip() {
   local name="$1" network="$2"
   timeout 10 docker inspect -f "{{index .NetworkSettings.Networks \"$network\" \"IPAddress\"}}" "$name" 2>/dev/null || true
@@ -146,20 +150,38 @@ esac
 FIREWALL_SNAPSHOT="$(mktemp /tmp/jelly-firewall-XXXXXX.rules)"
 trap 'rm -f "$FIREWALL_SNAPSHOT"' EXIT
 
+# True when the iptables-save or `iptables -S` output on stdin holds the catch-all DROP for each
+# container subnet; both print one as "-A DOCKER-USER -s <subnet> -j DROP".
+has_all_drops() {
+  local rules subnet
+  rules="$(cat)"
+  for subnet in "$SUBNET_SERVICES" "$SUBNET_LAN" "$SUBNET_MONITORING"; do
+    grep -qxF -- "-A DOCKER-USER -s $subnet -j DROP" <<< "$rules" || return 1
+  done
+}
+
 # Log the failure the alert greps for, then put the previous ruleset back. An empty snapshot
 # means the run stopped before it changed anything, or after its rules were complete.
 restore_firewall() {
   trap - ERR
   error "update-firewall failed during ${STEP} (${1})."
   [[ -s "$FIREWALL_SNAPSHOT" ]] || return 0
-  # On a boot, until the first run completes, the saved chain is the open one Docker created.
-  # Replaying it would open the chain again, while the partial one already ends in the
-  # catch-all DROPs.
-  if (( $(grep -c -- '^-A DOCKER-USER .* -j DROP$' "$FIREWALL_SNAPSHOT" || true) < 3 )); then
-    warn 'The ruleset before this run had no catch-all DROPs; keeping the partial one, which drops what it does not allow yet.'
+  # Replayed only if it closed every subnet this run closes. On a boot, until the first run
+  # completes, the saved chain is the open one Docker created, and after a subnet moved its DROP
+  # names the old range; replaying either would reopen what the partial chain already closed.
+  if ! has_all_drops < "$FIREWALL_SNAPSHOT"; then
+    if iptables -w 10 -S DOCKER-USER 2>/dev/null | has_all_drops; then
+      warn 'The ruleset before this run lacked a catch-all DROP for a current subnet; keeping the partial one, which drops what it does not allow yet.'
+    else
+      error 'Neither the ruleset before this run nor the partial one holds a catch-all DROP for every container subnet; traffic from a subnet without one is not filtered.'
+    fi
     return 0
   fi
-  if iptables-restore < "$FIREWALL_SNAPSHOT"; then
+  # Only DOCKER-USER goes back, in one transaction: the run changes nothing else, and replaying
+  # every table would also rewind what Docker changed since the snapshot in its own chains and
+  # in the nat and raw tables, such as the port forwards of a container that restarted.
+  if { echo '*filter'; echo ':DOCKER-USER - [0:0]'; grep -- '^-A DOCKER-USER ' "$FIREWALL_SNAPSHOT"; echo 'COMMIT'; } \
+      | iptables-restore --noflush; then
     warn 'Restored the ruleset that was in force before this run.'
   else
     error 'Could not restore the previous ruleset; DOCKER-USER keeps its catch-all DROPs, so container traffic no rule allows stays blocked.'
@@ -180,6 +202,10 @@ trap 'restore_firewall "line $LINENO"' ERR
 trap 'on_signal INT 2' INT
 trap 'on_signal TERM 15' TERM
 trap 'on_signal HUP 1' HUP
+# Ignored, so a write to a pipe whose reader is gone fails, and log() carries on, instead of
+# killing the run with no restore and no [ERROR] line: a `| tee` that the same Ctrl-C or hangup
+# ended, for example.
+trap '' PIPE
 
 # =======================================================
 #                    PRECONDITIONS
@@ -291,15 +317,31 @@ done
 #                  CONTAINER DISCOVERY
 # =======================================================
 
+# Whole seconds since boot, which the two waits below count alongside their sleeps: each docker
+# call in them can take its full 10 seconds, so the sleeps alone let a five-minute wait run for
+# half an hour. Read from /proc/uptime, not $SECONDS: bash takes that from the wall clock, which
+# the first NTP sync after a boot can step forward by hours, ending a wait under way at once.
+uptime_s() {
+  local secs
+  IFS=' .' read -r secs _ < /proc/uptime
+  printf '%s\n' "$secs"
+}
+
 # Wait until the core containers exist before reading their networks; at boot Docker may still
-# be creating them. Satisfied by a container that merely exists rather than one that runs: a
-# stopped one has no address, which the rule check further down catches.
+# be creating them. Satisfied by a container that merely exists rather than one that runs. A
+# stopped squid fails the Squid wait below, and a stopped jellyfin or cloudflared has no address,
+# which the rule check further down catches. A stopped seerr is not caught: its address is only
+# in the dns_clients and squid_clients loops, which skip an empty one, so the rules leave seerr
+# out and the restart at the end starts it on an address no rule names, until the watchdog's
+# next drift repair reruns this script.
 STEP='WAIT-CONTAINERS'
 info 'Waiting for core containers...'
 WAITED=0
+START="$(uptime_s)"
 until timeout 10 docker inspect squid jellyfin seerr cloudflared >/dev/null 2>&1; do
-  if (( WAITED >= CONTAINER_WAIT )); then
-    error "squid, jellyfin, seerr or cloudflared still did not exist after ${WAITED}s; leaving DOCKER-USER untouched."
+  ELAPSED=$(( $(uptime_s) - START ))
+  if (( WAITED >= CONTAINER_WAIT || ELAPSED >= CONTAINER_WAIT )); then
+    error "squid, jellyfin, seerr or cloudflared still did not exist, or docker did not answer, after ${ELAPSED}s; leaving DOCKER-USER untouched."
     exit 1
   fi
   sleep 2
@@ -312,9 +354,11 @@ done
 STEP='WAIT-SQUID'
 info 'Waiting for Squid to be ready...'
 WAITED=0
+START="$(uptime_s)"
 until timeout 10 docker exec squid bash -c "</dev/tcp/0.0.0.0/3128" &>/dev/null; do
-  if (( WAITED >= SQUID_WAIT )); then
-    error "Squid did not accept connections on 3128 within ${WAITED}s; leaving DOCKER-USER untouched."
+  ELAPSED=$(( $(uptime_s) - START ))
+  if (( WAITED >= SQUID_WAIT || ELAPSED >= SQUID_WAIT )); then
+    error "Squid did not accept connections on 3128 within ${ELAPSED}s; leaving DOCKER-USER untouched."
     exit 1
   fi
   sleep 2
@@ -648,9 +692,10 @@ for SUBNET in "$SUBNET_SERVICES" "$SUBNET_LAN" "$SUBNET_MONITORING"; do
   NEXT_RULE=$(( NEXT_RULE + 1 ))
 done
 
-# Everything below the DROPs goes, by position: the previous run's rules and Docker's RETURN, as
-# the flush took them. The count catches a delete that stopped for another reason than the end
-# of the chain, such as the xtables lock.
+# Everything below the DROPs goes, by position: the previous run's rules and the RETURN that
+# Docker before 28.2.2 adds, as the flush took them. The count catches a delete that stopped for
+# another reason than the end of the chain: the rules left below the DROPs would otherwise let
+# every -C below find its old copy there, and the run would end with each ACCEPT dead.
 STEP='CLEAR'
 while iptables -w 10 -D DOCKER-USER "$NEXT_RULE" 2>/dev/null; do :; done
 LEFT="$(iptables -w 10 -S DOCKER-USER | grep -c '^-A DOCKER-USER ' || true)"
@@ -678,7 +723,7 @@ info 'Restarting seerr.'
 
 # Seerr is restarted only after the rules are in place.
 sleep 5
-run_logged RESTART-SEERR docker restart seerr
+run_logged RESTART-SEERR timeout 60 docker restart seerr
 
 success 'Seerr restarted successfully.'
 

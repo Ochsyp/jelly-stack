@@ -44,8 +44,10 @@ trap cleanup EXIT
 # by position behave like iptables's, including its refusal of an index past the end. Every
 # change to the IPv4 DOCKER-USER chain that takes a catch-all DROP out of a chain holding all
 # of them is written to $FW_STATE/violations. Files in $FW_STATE inject faults: fail_insert
-# (fail the Nth insert into DOCKER-USER) and signal_insert ("N SIG": signal the script right
-# after the Nth insert).
+# (fail the Nth insert into DOCKER-USER), signal_insert ("N SIG": signal the script right after
+# the Nth insert), fail_delete (fail the Nth delete from DOCKER-USER) and output_change (a rule
+# that another tool adds to OUTPUT right after the first insert, as Docker changes its own
+# chains while a run is under way).
 cat > "$BIN/iptables" <<'EOF'
 #!/bin/bash
 st="$FW_STATE"
@@ -111,6 +113,9 @@ case "$op" in
     fi
     lines=("${lines[@]:0:n-1}" "-A $chain ${spec[*]}" "${lines[@]:n-1}")
     save
+    if (( watched )) && [[ "$count" == 1 && -e "$st/output_change" ]]; then
+      cat "$st/output_change" >> "$st/v4.OUTPUT"
+    fi
     if (( watched )) && [[ -e "$st/signal_insert" ]]; then
       read -r at sig < "$st/signal_insert"
       if [[ "$at" == "$count" ]]; then read -r pid < "$st/pid"; kill -s "$sig" "$pid"; fi
@@ -120,6 +125,14 @@ case "$op" in
     if [[ ! "${spec[0]:-}" =~ ^[0-9]+$ ]]; then echo 'stub iptables: -D takes a position here' >&2; exit 2; fi
     n="${spec[0]}"
     if (( n < 1 || n > ${#lines[@]} )); then echo 'iptables: Index of deletion too big.' >&2; exit 1; fi
+    if (( watched )) && [[ -e "$st/fail_delete" ]]; then
+      dcount=0
+      [[ -e "$st/deletes" ]] && read -r dcount < "$st/deletes"
+      dcount=$(( dcount + 1 ))
+      echo "$dcount" > "$st/deletes"
+      read -r at < "$st/fail_delete"
+      if [[ "$at" == "$dcount" ]]; then echo 'iptables: Resource temporarily unavailable.' >&2; exit 4; fi
+    fi
     lines=("${lines[@]:0:n-1}" "${lines[@]:n}")
     save
     ;;
@@ -153,7 +166,9 @@ done
 echo 'COMMIT'
 EOF
 
-# Replaces both chains with the rules in the input. A file fail_restore makes it fail.
+# Replaces both chains with the rules in the input. With --noflush it leaves every chain alone
+# except a user chain the input declares, which it replaces, as iptables does. A file
+# fail_restore makes it fail.
 cat > "$BIN/iptables-restore" <<'EOF'
 #!/bin/bash
 st="$FW_STATE"
@@ -173,15 +188,23 @@ drops() {
 }
 old=()
 [[ -e "$st/v4.DOCKER-USER" ]] && mapfile -t old < "$st/v4.DOCKER-USER"
+noflush=0
+[[ "${1:-}" == --noflush ]] && noflush=1
 out=()
 dock=()
+declared=0
 for l in "${input[@]}"; do
+  [[ "$l" == ':DOCKER-USER '* ]] && declared=1
   [[ "$l" == "-A OUTPUT "* ]] && out+=("$l")
   [[ "$l" == "-A DOCKER-USER "* ]] && dock+=("$l")
 done
-if drops "${old[@]}" && ! drops "${dock[@]}"; then echo 'v4 restore' >> "$st/violations"; fi
-if (( ${#out[@]} )); then printf '%s\n' "${out[@]}" > "$st/v4.OUTPUT"; else : > "$st/v4.OUTPUT"; fi
-if (( ${#dock[@]} )); then printf '%s\n' "${dock[@]}" > "$st/v4.DOCKER-USER"; else : > "$st/v4.DOCKER-USER"; fi
+if (( ! noflush || declared )) && drops "${old[@]}" && ! drops "${dock[@]}"; then echo 'v4 restore' >> "$st/violations"; fi
+if (( ! noflush )); then
+  if (( ${#out[@]} )); then printf '%s\n' "${out[@]}" > "$st/v4.OUTPUT"; else : > "$st/v4.OUTPUT"; fi
+fi
+if (( ! noflush || declared )); then
+  if (( ${#dock[@]} )); then printf '%s\n' "${dock[@]}" > "$st/v4.DOCKER-USER"; else : > "$st/v4.DOCKER-USER"; fi
+fi
 EOF
 
 # A set is a file of its entries.
@@ -211,8 +234,12 @@ esac
 EOF
 
 # Containers, their addresses and Squid's readiness come from files: containers (one name a
-# line), ips ("name network address"), subnet_monitoring and squid_ready. signal_exec ("N SIG")
-# signals the script during the Nth `docker exec`.
+# line), ips ("name network address"), subnet_monitoring and squid_ready. Faults: signal_exec
+# ("N SIG") signals the script during the Nth `docker exec`; hang_cmd (a subcommand) makes the
+# first call of it never answer, as on a wedged engine; slow_inspect and slow_exec make every
+# wait probe hang until the script's `timeout 10` kills it; move_squid gives Squid new addresses
+# (.45) at the second `docker exec`, as a Squid that restarts during the wait; restart_fail
+# fails `docker restart`.
 cat > "$BIN/docker" <<'EOF'
 #!/bin/bash
 st="$FW_STATE"
@@ -226,6 +253,10 @@ has() {
 }
 cmd="$1"
 shift
+if [[ -e "$st/hang_cmd" && "$(cat "$st/hang_cmd")" == "$cmd" ]]; then
+  rm -f "$st/hang_cmd"
+  exec /usr/bin/sleep 3600
+fi
 case "$cmd" in
   inspect)
     if [[ "${1:-}" == -f ]]; then
@@ -252,6 +283,7 @@ case "$cmd" in
       done
       exit 1
     fi
+    if [[ -e "$st/slow_inspect" ]]; then /usr/bin/sleep 12; fi
     for c in "$@"; do
       has "$c" || { echo "Error: No such object: $c" >&2; exit 1; }
     done
@@ -279,9 +311,15 @@ case "$cmd" in
       read -r at sig < "$st/signal_exec"
       if [[ "$at" == "$count" ]]; then read -r pid < "$st/pid"; kill -s "$sig" "$pid"; fi
     fi
+    if [[ -e "$st/slow_exec" ]]; then /usr/bin/sleep 12; fi
+    if [[ -e "$st/move_squid" && "$count" == 2 ]]; then
+      sed -i 's/^\(squid [^ ]* 10\.9[123]\.0\.\)25$/\145/' "$st/ips"
+      touch "$st/squid_ready"
+    fi
     [[ -e "$st/squid_ready" ]]
     ;;
   restart)
+    if [[ -e "$st/restart_fail" ]]; then echo 'Error response from daemon: injected failure' >&2; exit 1; fi
     echo "$1"
     ;;
   *)
@@ -291,12 +329,17 @@ case "$cmd" in
 esac
 EOF
 
-# Cloudflare's lists come from cf4 and cf6; a file curl_fail makes every fetch fail.
+# Cloudflare's lists come from cf4 and cf6; a file curl_fail makes every fetch fail. With
+# curl_hang the server never answers, so only --max-time ends the fetch.
 cat > "$BIN/curl" <<'EOF'
 #!/bin/bash
 st="$FW_STATE"
 url="${*: -1}"
 if [[ -e "$st/curl_fail" ]]; then echo 'curl: (6) Could not resolve host: www.cloudflare.com' >&2; exit 6; fi
+if [[ -e "$st/curl_hang" ]]; then
+  if [[ " $* " == *' --max-time '* ]]; then echo 'curl: (28) Operation timed out' >&2; exit 28; fi
+  exec /usr/bin/sleep 3600
+fi
 case "$url" in
   *ips-v4) cat "$st/cf4" ;;
   *ips-v6) cat "$st/cf6" ;;
@@ -384,9 +427,11 @@ make_copy() {
 }
 
 # Run the copy with "$@"; RC gets its exit status. The pid file lets a stub signal the run.
+# Bounded, so a run that hangs fails its case instead of holding CI to GitHub's 6-hour limit.
 run_fw() {
-  bash -c 'echo "$$" > "$FW_STATE/pid"; exec bash "$@"' _ "$COPY" "$@" > "$FW_STATE/out" 2>&1
+  timeout 300 bash -c 'echo "$$" > "$FW_STATE/pid"; exec bash "$@"' _ "$COPY" "$@" > "$FW_STATE/out" 2>&1
   RC=$?
+  [[ "$RC" != 124 ]] || fail 'the run did not end within 300s'
 }
 
 # =======================================================
@@ -540,6 +585,31 @@ expect_log 'Restored the ruleset'
 expect_no_snapshot
 end
 
+# A dropped SSH session sends HUP and leaves stdout a hung-up terminal that fails every write;
+# /dev/full fails them the same way.
+begin 'SIGHUP during the rebuild, its terminal gone: restores the old rules'
+previous_rules > "$FW_STATE/v4.DOCKER-USER"
+cp "$FW_STATE/v4.DOCKER-USER" "$FW_STATE/before"
+echo '12 HUP' > "$FW_STATE/signal_insert"
+timeout 300 bash -c 'echo "$$" > "$FW_STATE/pid"; exec bash "$1"' _ "$COPY" > /dev/full 2> "$FW_STATE/out"
+RC=$?
+expect_rc 129
+expect_chain "$FW_STATE/before" 'the rules before the run'
+expect_never_opened
+expect_log '(signal HUP)'
+expect_log 'Restored the ruleset'
+expect_no_snapshot
+end
+
+# A `| tee` or `| less` whose reader is gone: every write to stdout fails, and the run carries on.
+begin 'stdout is a pipe nobody reads: the run completes'
+{ timeout 300 bash -c 'echo "$$" > "$FW_STATE/pid"; exec bash "$1"' _ "$COPY"; echo "$?" > "$FW_STATE/rc"; } 2> "$FW_STATE/out" | true
+RC="$(cat "$FW_STATE/rc")"
+expect_rc 0
+expect_chain "$EXPECTED_RULES" 'the expected rules'
+expect_log 'Seerr restarted successfully.'
+end
+
 begin 'SIGINT while waiting for Squid: changes nothing'
 cp "$EXPECTED_RULES" "$FW_STATE/v4.DOCKER-USER"
 rm -f "$FW_STATE/squid_ready"
@@ -560,6 +630,42 @@ expect_failed
 expect_chain "$FW_STATE/before" 'the rules before the run'
 expect_never_opened
 expect_log 'Restored the ruleset'
+end
+
+# A delete that stops early leaves old rules below the DROPs, where -C would find them and the
+# run would end with every ACCEPT dead; the count after CLEAR must stop it.
+begin 'a delete stops early: restores the old rules'
+previous_rules > "$FW_STATE/v4.DOCKER-USER"
+cp "$FW_STATE/v4.DOCKER-USER" "$FW_STATE/before"
+echo 3 > "$FW_STATE/fail_delete"
+run_fw
+expect_failed
+expect_chain "$FW_STATE/before" 'the rules before the run'
+expect_never_opened
+expect_log 'rules left after clearing'
+end
+
+# The monitoring network came back on a new range: the saved chain's DROP names the old one, so
+# replaying it would reopen the new range that the partial chain already drops.
+begin 'a subnet moved and the rebuild fails: keeps the partial chain'
+previous_rules | sed 's|-s 10.93.0.0/24 -j DROP|-s 10.99.0.0/24 -j DROP|' > "$FW_STATE/v4.DOCKER-USER"
+echo 20 > "$FW_STATE/fail_insert"
+run_fw
+expect_failed
+expect_closed
+expect_never_opened
+expect_log 'lacked a catch-all DROP for a current subnet'
+end
+
+begin 'a restore puts back DOCKER-USER only'
+previous_rules > "$FW_STATE/v4.DOCKER-USER"
+cp "$FW_STATE/v4.DOCKER-USER" "$FW_STATE/before"
+echo '-A OUTPUT -d 192.0.2.7/32 -j ACCEPT' > "$FW_STATE/output_change"
+echo 20 > "$FW_STATE/fail_insert"
+run_fw
+expect_failed
+expect_chain "$FW_STATE/before" 'the rules before the run'
+grep -qxF -- '-A OUTPUT -d 192.0.2.7/32 -j ACCEPT' "$FW_STATE/v4.OUTPUT" || fail 'the restore rewound a chain other than DOCKER-USER'
 end
 
 begin 'the restore fails as well: the chain stays closed'
@@ -591,6 +697,71 @@ expect_chain "$EXPECTED_RULES" 'the expected rules'
 expect_log 'Cloudflare IPv4 fetch failed'
 end
 
+begin 'the Cloudflare fetch hangs: gives up and builds the rules'
+touch "$FW_STATE/curl_hang"
+run_fw
+expect_rc 0
+expect_chain "$EXPECTED_RULES" 'the expected rules'
+expect_log 'Cloudflare IPv4 fetch failed'
+end
+
+begin 'docker exec hangs once: the timeout cuts it'
+echo exec > "$FW_STATE/hang_cmd"
+run_fw
+expect_rc 0
+expect_chain "$EXPECTED_RULES" 'the expected rules'
+end
+
+# Each probe hangs for its full 10 s, so a wait bounded by its sleeps alone would make 6 probes.
+begin 'a hung engine: the container wait still ends on time'
+cp "$EXPECTED_RULES" "$FW_STATE/v4.DOCKER-USER"
+sed -i '/^seerr$/d; /^seerr /d' "$FW_STATE/containers" "$FW_STATE/ips"
+touch "$FW_STATE/slow_inspect"
+sed -i 's/^CONTAINER_WAIT=300$/CONTAINER_WAIT=6/' "$COPY"
+run_fw
+sed -i 's/^CONTAINER_WAIT=6$/CONTAINER_WAIT=300/' "$COPY"
+expect_failed
+expect_untouched
+probes="$(grep -cx 'docker inspect squid jellyfin seerr cloudflared' "$FW_STATE/calls")"
+[[ "$probes" == 1 ]] || fail "a 6 s wait made ${probes} probes of 10 s each, not 1"
+end
+
+begin 'a hung engine: the Squid wait still ends on time'
+cp "$EXPECTED_RULES" "$FW_STATE/v4.DOCKER-USER"
+rm -f "$FW_STATE/squid_ready"
+touch "$FW_STATE/slow_exec"
+sed -i 's/^SQUID_WAIT=300$/SQUID_WAIT=6/' "$COPY"
+run_fw
+sed -i 's/^SQUID_WAIT=6$/SQUID_WAIT=300/' "$COPY"
+expect_failed
+expect_untouched
+probes="$(grep -c '^docker exec squid' "$FW_STATE/calls")"
+[[ "$probes" == 1 ]] || fail "a 6 s wait made ${probes} probes of 10 s each, not 1"
+end
+
+# The rules must name the addresses the containers hold once Squid listens, not before.
+begin 'Squid moves while the run waits for it: the rules name its new address'
+rm -f "$FW_STATE/squid_ready"
+touch "$FW_STATE/move_squid"
+run_fw
+expect_rc 0
+grep -qxF -- '-A DOCKER-USER -s 10.91.0.10 -d 10.91.0.45 -p tcp --dport 3128 -j ACCEPT' "$FW_STATE/v4.DOCKER-USER" ||
+  fail 'no proxy rule names the address Squid moved to'
+! grep -qF -- '10.91.0.25' "$FW_STATE/v4.DOCKER-USER" || fail 'a rule names the address Squid left'
+end
+
+begin 'the seerr restart fails: keeps the new rules'
+previous_rules > "$FW_STATE/v4.DOCKER-USER"
+touch "$FW_STATE/restart_fail"
+run_fw
+expect_failed
+expect_chain "$EXPECTED_RULES" 'the expected rules'
+expect_never_opened
+! grep -qx 'v4 restore' "$FW_STATE/calls" || fail 'the run restored the old rules after its own were complete'
+expect_log 'failed during RESTART-SEERR'
+[[ "$(cat "$FW_STATE/applied")" == stale ]] || fail 'the applied file changed'
+end
+
 begin 'another run holds the lock: changes nothing'
 cp "$EXPECTED_RULES" "$FW_STATE/v4.DOCKER-USER"
 touch "$FW_STATE/lock_held"
@@ -598,6 +769,7 @@ run_fw
 expect_rc 1
 expect_chain "$EXPECTED_RULES" 'the rules before the run'
 expect_untouched
+! grep -q '^ipset ' "$FW_STATE/calls" || fail 'the run changed the Cloudflare sets without the lock'
 expect_log 'held the lock'
 end
 
