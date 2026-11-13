@@ -56,13 +56,14 @@ what `main` holds once it is deployed. Each entry names the steps the host needs
   tries the `jelly-stack-backup-stale` regex on image-backup's success line and on lines that
   only contain its words.
 - `scripts/check-consistency.sh` checks what cron and systemd run and where their logs go. Each
-  file in `host/cron.d/` has a name cron reads (no dot), a newline at its end, the user `root`
-  on every job and no bare `%`. Every script a cron job or a `host/*.service` unit runs is
-  tracked with its executable bit. Every log a host script names as its `LOGFILE`, or a cron job
-  appends to, has a Promtail target with the same `script` name, and so does every `*-stale`
-  rule. Muted alert rules keep `execErrState: Alerting`, the others use `KeepLast`. No tracked
-  file matches a `.gitignore` rule. Each check first proves on built-in bad samples that it
-  fails (phase 25).
+  tracked file in `host/cron.d/` has a name cron reads (no dot), a newline at its end,
+  schedules cron accepts, the user `root` on every job and no bare `%`. Every script a cron job
+  or a `host/*.service` unit runs is tracked with its executable bit. Every host script, and
+  every script cron or a unit runs, names its log in one `LOGFILE="/var/log/<name>.log"` line.
+  That log, every log a cron job writes to, and every alert rule that selects a script have a
+  Promtail target under job `jelly-stack-cron` with the same `script` name. Muted alert rules keep
+  `execErrState: Alerting`, the others use `KeepLast`. No tracked file matches a `.gitignore`
+  rule. Each check first proves on built-in bad samples that it fails (phase 25).
 
 ### Changed
 
@@ -430,12 +431,17 @@ made them when it installed that version only runs their checks. Run each step o
    and the history of "Disk I/O saturated" shows it back to Normal before 04:30.
 
 Phase 25, cron jobs and error states, after phase 24. Run it outside 02:55-04:30 and
-05:00-06:30, so that no job is due between the two halves of step 1:
+05:00-06:30, so that no daily job runs twice while root's crontab and the cron.d file both hold
+it:
 
-1. Keep root's crontab, take the stack's jobs out of it, and install them as a cron.d file:
-   `sudo sh -c 'crontab -l > /root/crontab.pre-phase25'`, then `sudo crontab -e` to delete every
-   job line of the stack with its comments, keeping any other line, then
-   `sudo install -o root -g root -m 0644 -t /etc/cron.d /srv/jelly-stack/host/cron.d/jelly-stack`.
+1. Install the cron.d file first, then take the stack's jobs out of root's crontab, keeping a
+   copy of it:
+   `sudo install -o root -g root -m 0644 -t /etc/cron.d /srv/jelly-stack/host/cron.d/jelly-stack`,
+   then `sudo sh -c 'set -C; crontab -l > /root/crontab.pre-phase25'` (if it says the file
+   exists, keep that file: it holds root's crontab from a first try), then `sudo crontab -e` to
+   delete every job line of the stack with its comments, keeping any other line. Until that
+   save, both copies run: a second watchdog run finds the lock taken and exits, and the heartbeat
+   writes twice.
    `sudo crontab -l | grep -v '^[[:space:]]*#' | grep -cE 'jelly-stack|image-backup|cron-canary'`
    must print 0, and `grep -v '^#' /etc/cron.d/jelly-stack | grep -c ' root '` must print 6.
    Five minutes later, `tail -n 1 /var/log/cron-canary.log` shows a heartbeat written after the
