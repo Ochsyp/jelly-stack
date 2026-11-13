@@ -27,6 +27,7 @@ issues, pull requests or commits.
 - `.github/workflows/validate.yml` checks nginx, Squid, Prometheus, blackbox_exporter,
   Loki, Promtail and Grafana provisioning, plus the PromQL and LogQL inside the alert
   rules, with those tools at image tags bumped by hand to match the Pi. Compose and
-  systemd-analyze are the runner's own; `host/crontab` and `host/fstab.example` are not
-  checked.
+  systemd-analyze are the runner's own. `scripts/check-consistency.sh` checks the cron jobs
+  in `host/cron.d/` for the form cron reads, and that every script they or a unit run is
+  tracked with its executable bit; `host/fstab.example` is not checked.
 - Dependabot keeps the pinned GitHub Actions up to date.

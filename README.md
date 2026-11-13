@@ -62,19 +62,22 @@ API keys, certificates, logs) is excluded by `.gitignore` and never leaves the h
 | `squid/`, `nginx/`, `cloudflared/` | Egress allowlist, reverse proxy, a sample of the tunnel's local configuration |
 | `prometheus/`, `loki/`, `promtail/`, `grafana/provisioning/` | Monitoring, provisioned dashboards and alert rules |
 | `examples/` | Sanitised seed configs for apps that rewrite their own files (Jackett, Tdarr) |
-| `host/` | Host automation: the update scripts, the watchdogs, the boot firewall unit, and reference copies of root's crontab and `/etc/fstab` |
+| `host/` | Host automation: the update scripts, the watchdogs, the cron jobs, the boot firewall unit, and a reference copy of `/etc/fstab` |
 
 ## Host automation
 
 The files in `host/` belong to the host, not to a container: no service mounts them as
-configuration. Root's crontab runs the scripts from `/srv/jelly-stack/host/`, and
-`host/update-firewall.service` is installed as a systemd unit. `host/crontab` and
-`host/fstab.example` are reference copies: compare them with `crontab -l` and
-`/etc/fstab` before changing either.
+configuration. `host/cron.d/jelly-stack` holds the cron jobs, which run the scripts from
+`/srv/jelly-stack/host/`; it is installed as `/etc/cron.d/jelly-stack`. A host that still runs
+the jobs from root's crontab uses the same lines without the `root` field.
+`host/update-firewall.service` is installed as a systemd unit. `host/fstab.example` is a
+reference copy: compare it with `/etc/fstab` before changing either.
+`scripts/check-consistency.sh` checks the cron file's form, that every script cron or the unit
+runs is tracked with its executable bit, and that every host log has a Promtail target.
 
-All cron jobs that touch Docker share `/var/lock/jelly-stack-docker.lock`. Every rewrite
-of the firewall, including the boot unit's, also serialises on
-`/run/jelly-stack-firewall.lock`.
+All cron jobs that touch Docker share `/var/lock/jelly-stack-docker.lock`. The 05:07 and 06:00
+jobs wait up to 30 minutes for it and log an `[ERROR]` when they give up. Every rewrite of the
+firewall, including the boot unit's, also serialises on `/run/jelly-stack-firewall.lock`.
 
 | When | Job |
 |---|---|
@@ -96,7 +99,7 @@ folder: Jellyfin, Tdarr and its node at `/media`, and Radarr, Sonarr and Bazarr 
 `/data/media`. CI fails when a service mounts the disk, `/mnt` or `/` without it
 (`scripts/ci/check-image-mask.py`, on the model `docker compose config` builds); only cAdvisor
 and node-exporter may mount `/` without it. `scripts/check-consistency.sh` fails when
-`host/crontab` writes the image anywhere else. cAdvisor, which runs privileged with the host's
+the cron job in `host/cron.d/jelly-stack` writes the image anywhere else. cAdvisor, which runs privileged with the host's
 `/` mounted, and Promtail, which holds the Docker socket, can still reach the image as root, as
 they can every host file. node-exporter mounts `/` too, but runs as `nobody`, which the folder's
 mode keeps out.

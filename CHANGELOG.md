@@ -55,6 +55,14 @@ what `main` holds once it is deployed. Each entry names the steps the host needs
   `${DOCKERSTORAGEDIR}/media/.image-backup` or the CI check looks for another folder. It also
   tries the `jelly-stack-backup-stale` regex on image-backup's success line and on lines that
   only contain its words.
+- `scripts/check-consistency.sh` checks what cron and systemd run and where their logs go. Each
+  file in `host/cron.d/` has a name cron reads (no dot), a newline at its end, the user `root`
+  on every job and no bare `%`. Every script a cron job or a `host/*.service` unit runs is
+  tracked with its executable bit. Every log a host script names as its `LOGFILE`, or a cron job
+  appends to, has a Promtail target with the same `script` name, and so does every `*-stale`
+  rule. Muted alert rules keep `execErrState: Alerting`, the others use `KeepLast`. No tracked
+  file matches a `.gitignore` rule. Each check first proves on built-in bad samples that it
+  fails (phase 25).
 
 ### Changed
 
@@ -129,6 +137,14 @@ Compared with the files the host runs now:
   the disk-busy rule already did, and the README calls it the system disk, where all three said
   SD card. The fstab comment also lists what else that disk holds: `/srv/jelly-stack` and the
   two loop images.
+- The cron jobs move from `host/crontab` to `host/cron.d/jelly-stack`, a file for `/etc/cron.d/`
+  that names the user `root` on each job; a host that keeps root's crontab uses the same lines
+  without that field. The 05:07 container update now waits up to 30 minutes for the update lock
+  instead of 10, and logs an `[ERROR]` when it gives up, as the 06:00 host update does; before,
+  a lock it never got skipped the night in silence (phase 25).
+- Alert rules that no mute timing covers use `execErrState: KeepLast`, so a Loki or Prometheus
+  restart by the nightly jobs no longer pages through them. Muted rules keep `Alerting`, so a
+  data source that stays down outside the mute windows still pages (phase 25).
 
 ### Removed
 
@@ -243,7 +259,8 @@ file. Each step ends with a check that fails when the step did not take:
    scripts the owner and mode the old copies have (`stat -c '%U:%G %a' /srv/jelly-stack/*.sh`
    shows them). `ls -l /srv/jelly-stack/host/*.sh` must show all five as executable.
 2. Edit root's crontab with `sudo crontab -e` so the four script lines run
-   `/srv/jelly-stack/host/<script>.sh`; `host/crontab` shows the result.
+   `/srv/jelly-stack/host/<script>.sh`; `host/cron.d/jelly-stack` shows the result, without
+   the `root` field.
    `sudo crontab -l | grep -E '/srv/jelly-stack/[a-z-]+\.sh'` must then print nothing.
 3. Outside 05:00-06:30 and while `docker ps` shows Squid healthy: `systemctl cat update-firewall`
    names the installed unit file on its first line. If that is a regular file in
@@ -342,12 +359,13 @@ made them when it installed that version only runs their checks. Run each step o
    a path the run excludes, survives every nightly run, and each weekly copy is a plain copy of
    the image: do not restore from the image or its copies. Step 6 changes the secrets once the
    masks are in, and then replaces the image and its copies.
-3. Point root's crontab at the new path with `sudo crontab -e`; `host/crontab` shows the line.
+3. Point root's crontab at the new path with `sudo crontab -e`; `host/cron.d/jelly-stack`
+   shows the line, without the `root` field.
    `sudo crontab -l | grep -v '^[[:space:]]*#' | grep -c ' /mnt/media/\.image-backup/pi\.img$'`
    must print 1, and
    `sudo crontab -l | grep -v '^[[:space:]]*#' | grep -c '/srv/jelly-stack/image-backup'` must
-   print 0. `grep -v` leaves out comment lines, which cron ignores: a comment in `host/crontab`
-   names `/srv/jelly-stack/image-backup`.
+   print 0. `grep -v` leaves out comment lines, which cron ignores: a comment in
+   `host/cron.d/jelly-stack` names `/srv/jelly-stack/image-backup`.
 4. Link image-backup's checkout into the stack folder. Cron must reach the checkout directly:
    `readlink /usr/local/sbin/image-backup` must print `/opt/image-backup/image-backup`. If it
    names a path in `/srv/jelly-stack`, run
@@ -410,5 +428,24 @@ made them when it installed that version only runs their checks. Run each step o
 9. After the next weekly copy, due 7 days after the date in the newest
    `/mnt/media/.image-backup/pi.YYYY-MM-DD.img`: no notification arrived between 02:55 and 04:30,
    and the history of "Disk I/O saturated" shows it back to Normal before 04:30.
+
+Phase 25, cron jobs and error states, after phase 24. Run it outside 02:55-04:30 and
+05:00-06:30, so that no job is due between the two halves of step 1:
+
+1. Keep root's crontab, take the stack's jobs out of it, and install them as a cron.d file:
+   `sudo sh -c 'crontab -l > /root/crontab.pre-phase25'`, then `sudo crontab -e` to delete every
+   job line of the stack with its comments, keeping any other line, then
+   `sudo install -o root -g root -m 0644 -t /etc/cron.d /srv/jelly-stack/host/cron.d/jelly-stack`.
+   `sudo crontab -l | grep -v '^[[:space:]]*#' | grep -cE 'jelly-stack|image-backup|cron-canary'`
+   must print 0, and `grep -v '^#' /etc/cron.d/jelly-stack | grep -c ' root '` must print 6.
+   Five minutes later, `tail -n 1 /var/log/cron-canary.log` shows a heartbeat written after the
+   install. The way back:
+   `sudo crontab /root/crontab.pre-phase25 && sudo rm /etc/cron.d/jelly-stack`.
+2. Copy `grafana/provisioning/alerting/rules.yaml` to the same folder in `/srv/jelly-stack` and
+   run `docker restart grafana`. A minute later,
+   `docker logs --since 2m grafana 2>&1 | grep logger=provisioning | grep -iE 'level=(error|crit)'`
+   must print nothing, Grafana still holds 27 alert rules, and a rule without a mute timing,
+   such as "Cron or update script reported an error", shows Keep Last State for execution
+   errors.
 
 [Unreleased]: https://github.com/Ochsyp/jelly-stack/commits/main

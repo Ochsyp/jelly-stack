@@ -4,8 +4,11 @@
 # Cross-file consistency check
 #
 # Values that several files hard-code must agree with .env.example, the one place
-# they are documented. Prints one line per mismatch and exits 1 if there is any.
-# Runs in Git Bash on the workstation and in CI; reads only tracked files.
+# they are documented. The files cron and systemd run must be in a form they accept,
+# every host log must reach Loki, and each alert rule's error state must fit its mute.
+# Prints one line per mismatch and exits 1 if there is any. Runs in Git Bash on the
+# workstation and in CI; reads only tracked files, apart from the samples its
+# self-tests write to a scratch folder.
 # -------------------------------------------------------
 
 set -euo pipefail
@@ -16,6 +19,11 @@ cd "$ROOT"
 
 FAILED=0
 CHECKS=0
+
+# Sample files for the self-tests below, which prove that a check can fail.
+SCRATCH="$(mktemp -d)"
+trap 'rm -rf "$SCRATCH"' EXIT
+NL=$'\n'
 
 # Report one mismatch and mark the run as failed.
 fail() {
@@ -102,14 +110,15 @@ done < <(awk '/^    dns:/ { f = 1; next } f && /^      - / { print $2; next } { 
 
 # Every service that mounts the whole media disk lays an empty read-only tmpfs over
 # image-backup's folder -- see jellyfin in docker-compose.yml. CI's configs job checks that on
-# the model `docker compose config` builds (scripts/ci/check-image-mask.py). Here: host/crontab
+# the model `docker compose config` builds (scripts/ci/check-image-mask.py). Here: the cron job
 # must write the image into exactly that folder, since anywhere else on the media disk Jellyfin,
 # which runs as root, reads it and its weekly copies past their root-only mode; and that check
-# must look for the same folder, or it passes on nothing. Every uncommented crontab line that
-# names image-backup counts, whatever path or wrapper runs it, so a second one fails too.
+# must look for the same folder, or it passes on nothing. Every uncommented cron line that names
+# image-backup counts, whatever path or wrapper runs it, so a second one fails too.
+CRON_FILE=host/cron.d/jelly-stack
 IMAGE_DIR="$(env_value DOCKERSTORAGEDIR)/media/.image-backup"
-IMAGE_PATH="$(awk '!/^[[:space:]]*#/ && /image-backup/ { print $NF }' host/crontab)"
-expect_equal "host/crontab image-backup folder" "${IMAGE_PATH%/*}" "$IMAGE_DIR"
+IMAGE_PATH="$([[ -f "$CRON_FILE" ]] && awk '!/^[[:space:]]*#/ && /image-backup/ { print $NF }' "$CRON_FILE")" || true
+expect_equal "$CRON_FILE image-backup folder" "${IMAGE_PATH%/*}" "$IMAGE_DIR"
 expect_equal "scripts/ci/check-image-mask.py FOLDER" \
   "$(sed -n 's/^FOLDER = "\(.*\)"$/\1/p' scripts/ci/check-image-mask.py)" "$IMAGE_DIR"
 
@@ -137,6 +146,246 @@ expect_equal "nginx/conf.d/qbittorrent.conf port" \
   "$(sed -n 's/.*proxy_pass http:\/\/$upstream_host:\([0-9]*\);.*/\1/p' nginx/conf.d/qbittorrent.conf)" "$QBT_PORT"
 expect_equal "prometheus/prometheus.yml qbittorrent target port" \
   "$(sed -n 's/.*http:\/\/qbittorrent:\([0-9]*\).*/\1/p' prometheus/prometheus.yml)" "$QBT_PORT"
+
+# -------------------------------------------------------
+# What cron and systemd run, and where their logs go. Each check first runs on built-in bad
+# samples and must find the fault there, so a pattern that stops matching cannot pass on nothing.
+# -------------------------------------------------------
+
+# Count a self-test: $2 problem lines expected, $3 found.
+selftest() {
+  CHECKS=$(( CHECKS + 1 ))
+  [[ "$3" == "$2" ]] || fail "self-test $1: $3 problem line(s), expected $2"
+}
+
+# Print a problem unless the file $2 (a path in this repository) is tracked with its executable
+# bit: cron and systemd run it directly, so a lost bit stops the job. $1 names who runs it.
+script_problem() {
+  local who="$1" rel="$2" mode
+  mode="$(git ls-files -s -- "$rel" | awk '{ print $1 }')"
+  if [[ -z "$mode" ]]; then
+    echo "$who runs $rel, which is not tracked"
+  elif [[ "$mode" != 100755 ]]; then
+    echo "$who runs $rel, which is stored $mode, not 100755"
+  fi
+}
+
+# Print one line per problem in the cron.d file $1. cron reads /etc/cron.d/NAME only when NAME
+# holds nothing but letters, digits, - and _; it drops a last line that has no newline; each job
+# names the user it runs as; and a bare % in a command turns into a newline that cuts it there.
+crond_problems() {
+  local file="$1" name rel
+  name="$(basename "$file")"
+  [[ "$name" =~ ^[A-Za-z0-9_-]+$ ]] \
+    || echo "$name: cron skips a file whose name holds anything but letters, digits, - and _"
+  [[ -s "$file" && -z "$(tail -c 1 "$file")" ]] \
+    || echo "$name: empty, or no newline at the end, where cron drops the last line"
+  awk -v name="$name" '
+    /^[[:space:]]*(#|$)/ { next }
+    /^[A-Za-z_][A-Za-z0-9_]*=/ { next }
+    {
+      head = ($1 ~ /^@/) ? 1 : 5
+      if (NF < head + 2) { print name ":" FNR ": a job needs its schedule, the user root and a command"; next }
+      if ($(head + 1) != "root") print name ":" FNR ": runs as " $(head + 1) ", not root"
+      cmd = $0
+      for (i = 0; i <= head; i++) sub(/^[[:space:]]*[^[:space:]]+/, "", cmd)
+      if (cmd ~ /(^|[^\\])%/) print name ":" FNR ": a bare % ends the command there; write \\%"
+    }' "$file"
+  while read -r rel; do
+    script_problem "$name" "$rel"
+  done < <(grep -v '^[[:space:]]*#' "$file" | grep -oE '/srv/jelly-stack/[A-Za-z0-9_./-]+\.sh' \
+             | sed 's|^/srv/jelly-stack/||' | sort -u)
+}
+
+# Write sample $1 with the content $2 and print how many problem lines crond_problems finds.
+crond_count() {
+  printf '%s' "$2" > "$SCRATCH/$1"
+  crond_problems "$SCRATCH/$1" | wc -l | tr -d ' '
+}
+
+selftest "a cron.d name with a dot" 1 "$(crond_count jelly-stack.bak "0 3 * * * root /bin/true$NL")"
+selftest "no newline at the end" 1 "$(crond_count no-newline "0 3 * * * root /bin/true")"
+selftest "no user field" 1 "$(crond_count no-user "0 3 * * * /bin/true$NL")"
+selftest "a user other than root" 1 "$(crond_count not-root "0 3 * * * nobody /bin/true$NL")"
+selftest "a bare %" 1 "$(crond_count bare-percent "*/5 * * * * root date +'%F'$NL")"
+selftest "a script that is not tracked" 1 \
+  "$(crond_count missing-script "0 3 * * * root /srv/jelly-stack/host/no-such-script.sh$NL")"
+selftest "a run file without its executable bit" 1 "$(script_problem sample README.md | wc -l | tr -d ' ')"
+selftest "a good cron.d file" 0 "$(crond_count good-sample "# note$NL${NL}SHELL=/bin/sh$NL@reboot root echo \\%$NL*/5 * * * * root /srv/jelly-stack/host/update-host.sh$NL")"
+
+# The cron jobs, installed as /etc/cron.d/jelly-stack.
+shopt -s nullglob
+CRON_FILES=(host/cron.d/*)
+shopt -u nullglob
+CHECKS=$(( CHECKS + 1 ))
+(( ${#CRON_FILES[@]} )) || fail "host/cron.d holds no cron file"
+for f in "${CRON_FILES[@]}"; do
+  CHECKS=$(( CHECKS + 1 ))
+  while read -r problem; do
+    fail "host/cron.d/$problem"
+  done < <(crond_problems "$f")
+done
+
+# The scripts the systemd units start.
+UNIT_SCRIPTS=0
+for unit in host/*.service; do
+  while read -r rel; do
+    UNIT_SCRIPTS=$(( UNIT_SCRIPTS + 1 ))
+    CHECKS=$(( CHECKS + 1 ))
+    problem="$(script_problem "$unit" "$rel")"
+    [[ -z "$problem" ]] || fail "$problem"
+  done < <(sed -n 's|^ExecStart=/srv/jelly-stack/\([^ ]*\.sh\).*|\1|p' "$unit")
+done
+(( UNIT_SCRIPTS )) || fail "host/*.service: no ExecStart runs a script here; the pattern no longer matches the files"
+
+# Print "script path" for each target of Promtail's jelly-stack-cron job in the config $1.
+cron_targets() {
+  awk '/^  - job_name:/ { injob = ($3 == "jelly-stack-cron") }
+       injob && /^ +script: / { script = $2 }
+       injob && /^ +__path__: / { print script, $2; script = "" }' "$1"
+}
+
+# Print a problem for each log ($2 and on) that the targets $1, as cron_targets prints them, do
+# not ship with a script label of the log's own name: jelly-stack-cron-error and the *-stale
+# rules see a host log only through that label.
+log_problems() {
+  local targets="$1" log name
+  shift
+  for log in "$@"; do
+    name="${log##*/}"
+    name="${name%.log}"
+    grep -qxF "$name /host-logs/$name.log" <<< "$targets" \
+      || echo "$log: no Promtail target with script $name and __path__ /host-logs/$name.log"
+  done
+}
+
+selftest "a host log Promtail misses" 2 "$(log_problems "a /host-logs/a.log${NL}c /host-logs/other.log" \
+  /var/log/a.log /var/log/b.log /var/log/c.log | wc -l | tr -d ' ')"
+
+# Every log a host script names as its LOGFILE, and every log a cron job appends to.
+TARGETS="$(cron_targets promtail/promtail-config.yml)"
+mapfile -t HOST_LOGS < <({ sed -n 's/^LOGFILE="\(\/var\/log\/[A-Za-z0-9_.-]*\.log\)"$/\1/p' host/*.sh
+                          cat "${CRON_FILES[@]}" /dev/null | grep -v '^[[:space:]]*#' \
+                            | grep -oE '>> */var/log/[A-Za-z0-9_.-]+\.log' | sed 's/^>> *//'; } | sort -u)
+CHECKS=$(( CHECKS + 1 ))
+(( ${#HOST_LOGS[@]} )) || fail "host/: no LOGFILE line and no cron log; the patterns no longer match the files"
+while read -r problem; do
+  [[ -z "$problem" ]] || fail "$problem"
+done < <(log_problems "$TARGETS" "${HOST_LOGS[@]}")
+CHECKS=$(( CHECKS + ${#HOST_LOGS[@]} ))
+
+# Print "uid script" for each script="..." that a *-stale rule in the rules file $1 selects.
+stale_scripts() {
+  awk '/^      - uid: / { uid = $3 }
+       uid ~ /-stale$/ {
+         line = $0
+         while (match(line, /script="[^"]+"/)) {
+           print uid, substr(line, RSTART + 8, RLENGTH - 9)
+           line = substr(line, RSTART + RLENGTH)
+         }
+       }' "$1" | sort -u
+}
+
+# Print a problem for each *-stale rule in the rules file $2 that selects a script the targets
+# $1 do not ship: such a rule could only ever see an absent log, so it would fire every night.
+stale_problems() {
+  local uid script
+  while read -r uid script; do
+    grep -q "^$script " <<< "$1" || echo "$uid selects script=\"$script\", which no Promtail target ships"
+  done < <(stale_scripts "$2")
+}
+
+cat > "$SCRATCH/stale-rules.yaml" <<'EOF'
+      - uid: shipped-stale
+              expr: 'absent_over_time({job="jelly-stack-cron", script="a"} |= "done" [26h])'
+      - uid: lost-stale
+              expr: 'absent_over_time({job="jelly-stack-cron", script="b"} |= "done" [26h])'
+      - uid: not-a-stale-rule
+              expr: 'count_over_time({job="jelly-stack-cron", script="c"} [5m])'
+EOF
+selftest "a *-stale rule on a log nobody ships" 1 \
+  "$(stale_problems "a /host-logs/a.log" "$SCRATCH/stale-rules.yaml" | wc -l | tr -d ' ')"
+
+RULES=grafana/provisioning/alerting/rules.yaml
+CHECKS=$(( CHECKS + 1 ))
+[[ -n "$(stale_scripts "$RULES")" ]] || fail "$RULES: no *-stale rule selects a script; the pattern no longer matches the file"
+while read -r problem; do
+  [[ -z "$problem" ]] || fail "$RULES: $problem"
+done < <(stale_problems "$TARGETS" "$RULES")
+
+# Print "uid muted execErrState" for each alert rule in the rules file $1; muted is yes when
+# its notification settings name a mute timing.
+rule_states() {
+  awk 'function out() { if (uid != "") print uid, (muted ? "yes" : "no"), state }
+       /^      - uid: / { out(); uid = $3; muted = 0; state = "none" }
+       /^        execErrState: / { state = $2 }
+       /^          mute_time_intervals:/ { muted = 1 }
+       END { out() }' "$1"
+}
+
+# Print a problem for each rule in the rules file $1 whose error state does not fit its mute. A
+# rule no mute timing covers keeps its last state when its query fails, so a restart of Loki or
+# Prometheus, which the nightly jobs make inside the mute windows, pages nobody. A muted rule
+# alerts on a failing query, so a data source that stays down outside the windows still pages.
+state_problems() {
+  local uid muted state
+  while read -r uid muted state; do
+    if [[ "$muted" == yes && "$state" != Alerting ]]; then
+      echo "$uid has a mute timing, so its execErrState must be Alerting, not $state"
+    elif [[ "$muted" == no && "$state" != KeepLast ]]; then
+      echo "$uid has no mute timing, so its execErrState must be KeepLast, not $state"
+    fi
+  done < <(rule_states "$1")
+}
+
+cat > "$SCRATCH/state-rules.yaml" <<'EOF'
+      - uid: muted-keeplast
+        execErrState: KeepLast
+        notification_settings:
+          receiver: discord
+          mute_time_intervals:
+            - nightly-maintenance
+      - uid: unmuted-alerting
+        execErrState: Alerting
+        notification_settings:
+          receiver: discord
+      - uid: muted-alerting
+        execErrState: Alerting
+        notification_settings:
+          receiver: discord
+          mute_time_intervals:
+            - nightly-maintenance
+      - uid: unmuted-keeplast
+        execErrState: KeepLast
+        notification_settings:
+          receiver: discord
+EOF
+selftest "error states that do not fit the mute" 2 \
+  "$(state_problems "$SCRATCH/state-rules.yaml" | wc -l | tr -d ' ')"
+
+RULE_COUNT="$(rule_states "$RULES" | wc -l | tr -d ' ')"
+CHECKS=$(( CHECKS + RULE_COUNT ))
+(( RULE_COUNT )) || fail "$RULES: no rule found; the pattern no longer matches the file"
+while read -r problem; do
+  [[ -z "$problem" ]] || fail "$RULES: $problem"
+done < <(state_problems "$RULES")
+
+# A tracked file that a .gitignore rule also matches is repository content and host state at
+# once: on the host's checkout, a release could overwrite or delete what the host keeps there.
+tracked_ignored() {
+  git -C "$1" ls-files -ci --exclude-standard
+}
+
+CONTROL="$SCRATCH/ignored-control"
+git init -q "$CONTROL"
+printf 'kept-on-host\n' > "$CONTROL/.gitignore"
+: > "$CONTROL/kept-on-host"
+git -C "$CONTROL" add -f .gitignore kept-on-host 2>/dev/null
+selftest "a tracked file .gitignore matches" 1 "$(tracked_ignored "$CONTROL" | wc -l | tr -d ' ')"
+
+CHECKS=$(( CHECKS + 1 ))
+IGNORED="$(tracked_ignored .)"
+[[ -z "$IGNORED" ]] || fail "tracked files that .gitignore also matches: ${IGNORED//$NL/, }"
 
 if (( FAILED )); then
   exit 1
