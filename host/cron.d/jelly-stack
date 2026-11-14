@@ -30,6 +30,11 @@
 # leaves out the success line, so jelly-stack-backup-stale pages once 26 hours pass without one.
 0 3 * * * root /usr/local/sbin/image-backup -g 12288 -o "--exclude=/srv/jelly-stack/downloads/downloads.img" /mnt/media/.image-backup/pi.img
 
+# Release check at 04:57, inside the 04:55-07:00 mute window and ahead of the 05:07 container
+# update. cron runs the installed copy, never the one in the tree, so a release cannot change the
+# code that checks it. The script takes its own run lock and writes update-release.log.
+57 4 * * * root /usr/local/lib/jelly-stack/update-release.sh
+
 # Daily container update at 05:07. The script writes its own update-containers.log.
 # Off the hour because registries rate-limit the burst of crons pulling at :00. Exit 75 means
 # the update lock stayed held for 30 minutes and the update never ran; that is logged as an

@@ -143,3 +143,17 @@ jobs:
         run: bash scripts/fetch-community-dashboards.sh
       - name: Grafana provisioning smoke test
         run: bash scripts/ci/grafana-smoke.sh
+
+  # The updater harness once more inside Debian 12, for bookworm's git 2.39.5 and OpenSSH 9.2p1,
+  # the versions the Pi runs; the lint job runs it with the runner's newer ones. The image is
+  # pinned by digest.
+  updater:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Updater harness on Debian 12
+        run: |
+          docker run --rm -v "$PWD:/repo:ro" -w /repo             debian:12@sha256:268fb24c39bca92d326dd83ea3abebe4a3f7751c804ffef23bb6d857dd343ff8             bash -c 'apt-get update -qq && apt-get install -y -qq --no-install-recommends git openssh-client >/dev/null && git --version && bash scripts/ci/update-release-test.sh'

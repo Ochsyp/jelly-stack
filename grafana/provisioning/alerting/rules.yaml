@@ -231,6 +231,31 @@ x-thresholds:
           type: query
       refId: C
 
+  # above_0 over 50 hours, two nights plus slack: one night lost to a network
+  # hiccup does not page.
+  # Used by: release-check-stale.
+  above_0_over_50h: &above_0_over_50h
+    refId: C
+    relativeTimeRange:
+      from: 180000
+      to: 0
+    datasourceUid: __expr__
+    model:
+      type: threshold
+      expression: A
+      conditions:
+        - evaluator:
+            type: gt
+            params: [0]
+          operator:
+            type: and
+          query:
+            params: ["A"]
+          reducer:
+            type: last
+          type: query
+      refId: C
+
 
 # ==============================================================================
 # REMOVED RULES
@@ -976,11 +1001,43 @@ groups:
           receiver: discord
 
       # ------------------------------------------------------------------
+      # Release check hasn't succeeded recently                  [warning]
+      # ------------------------------------------------------------------
+      # The 04:57 release check has not completed in two nights: a sealed
+      # release may wait uninstalled, or the updater itself is failing. One
+      # night lost to a network hiccup does not page.
+      - uid: jelly-stack-release-check-stale
+        title: Release check hasn't succeeded recently
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 180000
+              to: 0
+            datasourceUid: loki
+            model:
+              # See jelly-stack-backup-stale for the absent_over_time shape and the anchored
+              # regex: only the updater's own completion line counts.
+              expr: 'absent_over_time({job="jelly-stack-cron", script="update-release"} |= "Release check complete" |~ `^\[INFO\] +\[[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}\] Release check complete: ` [50h])'
+              queryType: instant
+              refId: A
+          - *above_0_over_50h
+        noDataState: OK
+        execErrState: KeepLast
+        for: 0m
+        labels:
+          severity: warning
+        annotations:
+          summary: "update-release.sh hasn't completed a release check in over 50 hours -- it should run nightly at 04:57"
+        notification_settings:
+          receiver: discord
+
+      # ------------------------------------------------------------------
       # Cron scheduler may be down                              [critical]
       # ------------------------------------------------------------------
       # The 5-minute heartbeat crontab writes has gone quiet. This is the
-      # watchdog over the three *-stale rules above: if cron itself is dead
-      # they only notice a day later, and this notices in fifteen minutes.
+      # watchdog over the four *-stale rules above: if cron itself is dead
+      # they only notice a day or two later, and this notices in fifteen minutes.
       - uid: jelly-stack-cron-canary
         title: Cron scheduler may be down
         condition: C

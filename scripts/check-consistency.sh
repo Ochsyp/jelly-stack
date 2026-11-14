@@ -141,6 +141,24 @@ else
   done
 fi
 
+# jelly-stack-release-check-stale counts only the updater's own completion line, the same way: its
+# regex must match the line host/update-release.sh writes and no line that merely holds the words.
+RELEASE_RE="$(sed -n 's/.*script="update-release"} |= "Release check complete" |~ `\([^`]*\)` \[50h\].*/\1/p' grafana/provisioning/alerting/rules.yaml)"
+CHECKS=$(( CHECKS + 2 ))
+grep -q '^  success "Release check complete: ' host/update-release.sh \
+  || fail "host/update-release.sh no longer writes the completion line jelly-stack-release-check-stale counts"
+if [[ -z "$RELEASE_RE" ]]; then
+  fail "rules.yaml jelly-stack-release-check-stale: no anchored completion regex; the pattern no longer matches the file"
+else
+  [[ '[INFO]  [2000-01-01 04:57:00] Release check complete: jelly-stack v1.0.0 installed.' =~ $RELEASE_RE ]] \
+    || fail "rules.yaml jelly-stack-release-check-stale: the regex misses the updater's completion line"
+  for line in '[INFO]  [2000-01-01 04:57:00] [FETCH] Release check complete: x' \
+              '[ERROR] [2000-01-01 04:57:00] Release check complete: jelly-stack v1.0.0 installed.' \
+              '[INFO]  [2000-01-01 04:57:00] jelly-stack: Release check complete: no'; do
+    [[ ! "$line" =~ $RELEASE_RE ]] || fail "rules.yaml jelly-stack-release-check-stale: the regex also matches '$line'"
+  done
+fi
+
 # qBittorrent's WebUI port is hard-coded in the nginx vhost and the blackbox target list.
 QBT_PORT="$(env_value QBITTORRENT_PORT)"
 expect_equal "nginx/conf.d/qbittorrent.conf port" \

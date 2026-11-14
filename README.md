@@ -62,7 +62,8 @@ API keys, certificates, logs) is excluded by `.gitignore` and never leaves the h
 | `squid/`, `nginx/`, `cloudflared/` | Egress allowlist, reverse proxy, a sample of the tunnel's local configuration |
 | `prometheus/`, `loki/`, `promtail/`, `grafana/provisioning/` | Monitoring, provisioned dashboards and alert rules |
 | `examples/` | Sanitised seed configs for apps that rewrite their own files (Jackett, Tdarr) |
-| `host/` | Host automation: the update scripts, the watchdogs, the cron jobs, the boot firewall unit, and a reference copy of `/etc/fstab` |
+| `host/` | Host automation: the update scripts, the release updater, the watchdogs, the cron jobs, the boot firewall unit, and a reference copy of `/etc/fstab` |
+| `docs/` | How releases reach the host: `docs/releases.md` |
 
 ## Host automation
 
@@ -82,6 +83,7 @@ firewall, including the boot unit's, also serialises on `/run/jelly-stack-firewa
 | When | Job |
 |---|---|
 | 03:00 | image-backup: live, bootable image of the system disk (root and boot, without `downloads.img`) to `/mnt/media/.image-backup/pi.img` on the USB disk, plus a weekly copy beside it (the newest three kept) |
+| 04:57 | `update-release.sh`, the installed copy in `/usr/local/lib/jelly-stack/`: checks the newest release the owner sealed (it reports only, for now; see `docs/releases.md`) |
 | 05:07 | `update-containers.sh`: pull and rebuild images, recreate containers, refresh the firewall |
 | 06:00 | `update-host.sh`: apt upgrade |
 | Every 3 minutes | `squid-watchdog.sh` |
