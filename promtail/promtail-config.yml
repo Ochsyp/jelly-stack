@@ -92,6 +92,13 @@ scrape_configs:
           job: jelly-stack-cron
           script: pihole-exporter-watchdog
           __path__: /host-logs/pihole-exporter-watchdog.log
+      # The release updater, nightly at 04:57 and by hand; see host/update-release.sh.
+      - targets:
+          - localhost
+        labels:
+          job: jelly-stack-cron
+          script: update-release
+          __path__: /host-logs/update-release.log
       # Not a script -- a 5-minute heartbeat written straight from crontab, and
       # the only entry frequent enough to feed jelly-stack-cron-canary.
       - targets:
@@ -101,6 +108,23 @@ scrape_configs:
           script: cron-canary
           __path__: /host-logs/cron-canary.log
     pipeline_stages:
+      # Same redaction as the container pipeline, ahead of the level: the scripts log the output
+      # of git, curl and apt, and a credential in a URL or a header must not reach Loki.
+      - replace:
+          expression: '(?i)(?:password|passkey|token|api[_-]?key)"\s*:\s*"((?:[^"\\]|\\.)*)"'
+          replace: 'REDACTED'
+      - replace:
+          expression: '(?i)(?:api[_-]?key|(?:^|[^a-z])(?:token|passkey|password)|[a-z](?-i:Token|Passkey|Password))["'']?\s*(?:=|:\s*)["'']?([^&\s"'',]+)'
+          replace: 'REDACTED'
+      - replace:
+          expression: '(?i)authorization["'']?\s*[:=]\s*["'']?(?:bearer|basic)\s+([^\s"'',]+)'
+          replace: 'REDACTED'
+      - replace:
+          expression: '://[^/\s:@]+:([^/\s@]+)@'
+          replace: 'REDACTED'
+      - replace:
+          expression: 'discord(?:app)?\.com/api/(?:v\d+/)?webhooks/\d+/([\w-]+)'
+          replace: 'REDACTED'
       # Every script logs through log(), which pads the level into a leading tag:
       # "[INFO]  [YYYY-MM-DD HH:MM:SS] message". Extracted here rather than left
       # to Loki, which weighs the message body too. Safe only because the scripts
