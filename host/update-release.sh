@@ -55,28 +55,35 @@ UNSEALED_NIGHTS=2
 PENDING_NIGHTS=6
 # How long, in seconds, a git call may take; only network calls come near it.
 NETWORK_TIMEOUT=300
+# Text in git's output that marks a lasting fault, not a lost night: the host key, the deploy key
+# or the access changed, or the checkout cannot take a ref. Such a failure logs an [ERROR]. Any
+# other failed network call logs a [WARN], and the stale rule pages when that lasts.
+LASTING_FAILURE_RE='Host key verification failed|IDENTIFICATION HAS CHANGED|Permission denied|UNPROTECTED PRIVATE KEY|Load key|[Rr]epository not found|[Aa]uthentication failed|[Cc]ertificate|cannot lock ref|No space left'
 
 RED="\e[31m"; GREEN="\e[32m"; YELLOW="\e[33m"; BLUE="\e[34m"; END="\e[0m"
 
-# Variables of the caller's environment that would change what git reads, runs or trusts.
-unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES \
-  GIT_NAMESPACE GIT_CONFIG GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_SSH GIT_SSH_COMMAND \
-  GIT_SSH_VARIANT GIT_ASKPASS SSH_ASKPASS GIT_PROXY_COMMAND GIT_EXEC_PATH GIT_TEMPLATE_DIR
+# Variables of the caller's environment that would change what git reads, runs or trusts: every
+# GIT_* variable (git_r sets the few it needs), the TLS and proxy settings and the askpass helper.
+unset "${!GIT_@}" SSH_ASKPASS SSL_CERT_FILE SSL_CERT_DIR CURL_CA_BUNDLE http_proxy https_proxy \
+  HTTP_PROXY HTTPS_PROXY all_proxy ALL_PROXY no_proxy NO_PROXY
 
 # =======================================================
 #                       LOGGING
 # =======================================================
 
 # Emit one line to stdout in colour and the same line untinted to $LOGFILE. Neither write may end
-# the run: stdout dies with a closed terminal, and the log line is the one the alerts read.
+# the run: stdout dies with a closed terminal, and the log line is the one the alerts read. The
+# message becomes one line of printable ASCII, so text from the repository can neither start a
+# log line of its own nor drive the terminal.
 log() {
   local level="$1"; shift
   local color="$1"; shift
   local msg="$*"
   local tag ts
+  msg="${msg//[^ -~]/?}"
   tag="$(printf '%-7s' "[$level]")"
   ts="$(date +'%Y-%m-%d %H:%M:%S')"
-  echo -e "${color}${tag}${END} [$ts] $msg" 2>/dev/null || true
+  printf '%b%s%b [%s] %s\n' "$color" "$tag" "$END" "$ts" "$msg" 2>/dev/null || true
   printf '%s [%s] %s\n' "$tag" "$ts" "$msg" >> "$LOGFILE" 2>/dev/null || true
 }
 
@@ -87,19 +94,28 @@ success() { log "INFO"  "$GREEN"  "$*"; }
 warn()    { log "WARN"  "$YELLOW" "$*"; }
 error()   { log "ERROR" "$RED"    "$*"; }
 
+# TEXT from the repository or from git, as a short quote for a log message.
+clean() {
+  local s="${1//[^ -~]/?}"
+  (( ${#s} <= 80 )) || s="${s:0:77}..."
+  printf '%s' "$s"
+}
+
 # The phase a failure is reported against.
 STEP='init'
+# The output of the last run_logged command.
+RUN_OUT=''
 
-# Run "$@", log its output under TAG, and return its status: git's own message stays in the log
-# instead of going to cron.
+# Run "$@", log its output under TAG, keep it in RUN_OUT and return its status: git's own message
+# stays in the log instead of going to cron.
 run_logged() {
-  local tag="$1" out rc=0 line
+  local tag="$1" rc=0 line
   shift
   STEP="$tag"
-  out="$("$@" 2>&1)" || rc=$?
+  RUN_OUT="$("$@" 2>&1)" || rc=$?
   while IFS= read -r line; do
     [[ -z "${line//[[:space:]]/}" ]] || info "[$tag] $line"
-  done <<< "$out"
+  done <<< "$RUN_OUT"
   return "$rc"
 }
 
@@ -118,10 +134,17 @@ state_get() {
   sed -n "s/^$1=//p" "$STATE_DIR/$COMPONENT.state" | tail -n 1
 }
 
-# True when the policy FILE lists the line WANT; comment lines and blanks around the words do not
-# count.
+# Print the lines of the policy FILE that name something, with blanks squeezed. A # starts a
+# comment, on a line of its own or after the words, and a CR at the end, as editors on Windows
+# write it, is dropped.
+policy_lines() {
+  [[ -f "$1" ]] || return 0
+  awk '{ sub(/\r$/, ""); sub(/#.*/, "") } NF { $1 = $1; print }' "$1"
+}
+
+# True when the policy FILE lists the line WANT. grep reads to the end, so the pipe never breaks.
 listed() {
-  [[ -f "$1" ]] && awk '!/^[[:space:]]*#/ { $1 = $1; print }' "$1" | grep -qxF -- "$2"
+  policy_lines "$1" | grep -xF -- "$2" > /dev/null
 }
 
 # True when version $1 is higher than version $2.
@@ -154,33 +177,43 @@ read_remote() {
   elif [[ "$url" =~ ^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
     TRANSPORT=https
   else
-    error "$COMPONENT: $ETC_DIR/remote names no GitHub repository over SSH or HTTPS ('$url'); refusing it"
+    error "$COMPONENT: $ETC_DIR/remote names no GitHub repository over SSH or HTTPS ('$(clean "$url")'); refusing it"
     return 1
   fi
   REMOTE="$url"
 }
 
 # Every git call: no system or global config, no hooks, no prompts, only the transport the remote
-# file names, and ssh with this host's own key, host key and nothing else. The trust anchor goes
-# in at command scope; the repository never names it. Bounded, so a hung network call cannot
-# hold the run lock for good.
+# file names, and ssh with this host's own key, host key and nothing else. The keys that would make
+# git run a program are pinned whatever the checkout's config says, and the trust anchor goes in
+# at command scope; the repository never names it. Bounded, so a hung network call cannot hold
+# the run lock for good.
 git_r() {
   GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 LC_ALL=C \
   GIT_SSH_VARIANT=ssh GIT_SSH_COMMAND="ssh -F /dev/null -o IdentitiesOnly=yes -o IdentityFile=$ETC_DIR/deploy_key -o UserKnownHostsFile=$ETC_DIR/known_hosts -o GlobalKnownHostsFile=/dev/null -o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=30" \
-    timeout "$NETWORK_TIMEOUT" git -c core.hooksPath=/dev/null -c advice.detachedHead=false -c protocol.allow=never \
-      -c "protocol.${TRANSPORT:-none}.allow=always" -c credential.helper= -c core.askPass= \
-      -c gpg.ssh.allowedSignersFile="$ETC_DIR/allowed_signers" "$@"
+    timeout "$NETWORK_TIMEOUT" git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c core.pager=cat \
+      -c advice.detachedHead=false -c protocol.allow=never -c "protocol.${TRANSPORT:-none}.allow=always" \
+      -c credential.helper= -c core.askPass= -c gpg.program=false -c gpg.x509.program=false \
+      -c gpg.ssh.program=ssh-keygen -c gpg.ssh.allowedSignersFile="$ETC_DIR/allowed_signers" "$@"
 }
 
-# The files every run needs, checked before anything else.
+# The files every run needs, checked before anything else. Root runs git in the checkout, so git
+# must accept it as root's (it refuses one another user owns), the run must be at its top, and no
+# one but root may write its .git or its config, which could make git run a program.
 check_setup() {
+  local out
   if [[ ! -s "$ETC_DIR/allowed_signers" ]]; then
     error "$COMPONENT: $ETC_DIR/allowed_signers is missing or empty, so no seal can be checked"
     return 1
   fi
   read_remote || return 1
-  if ! git_r -C "$STACK_DIR" rev-parse --git-dir >/dev/null 2>&1; then
-    error "$COMPONENT: $STACK_DIR is not a git checkout; the bootstrap makes it one"
+  if ! out="$(git_r -C "$STACK_DIR" rev-parse --git-dir 2>&1)" || [[ "$out" != .git ]]; then
+    error "$COMPONENT: $STACK_DIR is not a git checkout root can use ($(clean "$(head -n 1 <<< "$out")")); the bootstrap makes it one, and root must own it and its .git"
+    return 1
+  fi
+  if [[ ! -O "$STACK_DIR/.git" || ! -O "$STACK_DIR/.git/config" ]] ||
+     [[ -n "$(find "$STACK_DIR/.git" "$STACK_DIR/.git/config" -maxdepth 0 -perm /022 2>/dev/null)" ]]; then
+    error "$COMPONENT: $STACK_DIR/.git or its config is not root's alone; root runs git there, so no one else may write them"
     return 1
   fi
 }
@@ -202,13 +235,18 @@ declare -A RELEASES=() SEALS=() REFS=()
 
 # List the remote's release and seal tags. RELEASES and SEALS map a version to its tag's object,
 # REFS a tag's name to its object. Names are matched whole: ls-remote's patterns match the end of
-# a name, so it also lists refs such as refs/tags/x/refs/tags/v1.0.0, which never count.
+# a name, so it also lists refs such as refs/tags/x/refs/tags/v1.0.0, which never count. It runs
+# in the checkout, like every other git call, so the caller's folder never adds config.
 list_remote() {
   local out obj ref
   STEP='LIST'
-  if ! out="$(git_r ls-remote "$REMOTE" 'refs/tags/v*' 'refs/tags/seal/v*' 2>&1)"; then
+  if ! out="$(git_r -C "$STACK_DIR" ls-remote "$REMOTE" 'refs/tags/v*' 'refs/tags/seal/v*' 2>&1)"; then
     while IFS= read -r ref; do [[ -z "$ref" ]] || info "[LIST] $ref"; done <<< "$out"
-    warn "$COMPONENT: could not reach the repository; no release check tonight"
+    if [[ "$out" =~ $LASTING_FAILURE_RE ]]; then
+      error "$COMPONENT: the repository refused this host, or its host key changed (see the [LIST] lines); no release check until that is fixed"
+    else
+      warn "$COMPONENT: could not reach the repository; no release check tonight"
+    fi
     return 1
   fi
   while IFS=$'\t' read -r obj ref; do
@@ -222,12 +260,18 @@ list_remote() {
 }
 
 # Every tag this host saw must still name the same object: a release or a seal never moves and
-# never goes. Either stops the run.
+# never goes. Either stops the run, and so does a line of seen-tags that is not whole, the last
+# one included when it lacks its newline.
 check_seen() {
   local comp ref obj now bad=0
   [[ -f "$STATE_DIR/seen-tags" ]] || return 0
-  while IFS=' ' read -r comp ref obj; do
-    [[ "$comp" == "$COMPONENT" && -n "$obj" ]] || continue
+  while IFS=' ' read -r comp ref obj || [[ -n "$comp" ]]; do
+    [[ "$comp" == "$COMPONENT" ]] || continue
+    if [[ ! "$ref" =~ ^refs/tags/(seal/)?v$SEMVER$ || ! "$obj" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]]; then
+      error "$COMPONENT: $STATE_DIR/seen-tags has a line that is not '$COMPONENT <tag> <object>': '$(clean "$comp $ref $obj")'; stopping"
+      bad=1
+      continue
+    fi
     now="${REFS[$ref]:-}"
     if [[ -z "$now" ]]; then
       error "$COMPONENT: $ref vanished upstream (it named ${obj:0:12}); stopping"
@@ -240,10 +284,13 @@ check_seen() {
   return "$bad"
 }
 
-# Note that this host saw REF naming OBJ, once.
+# Note that this host saw REF naming OBJ, once. A file cut short gets its last newline first, so
+# the new line never joins the one before.
 remember() {
-  local line="$COMPONENT $1 $2"
-  grep -qxF -- "$line" "$STATE_DIR/seen-tags" 2>/dev/null || printf '%s\n' "$line" >> "$STATE_DIR/seen-tags"
+  local line="$COMPONENT $1 $2" f="$STATE_DIR/seen-tags"
+  if grep -qxF -- "$line" "$f" 2>/dev/null; then return 0; fi
+  if [[ -s "$f" && -n "$(tail -c 1 "$f")" ]]; then printf '\n' >> "$f" || return 1; fi
+  printf '%s\n' "$line" >> "$f"
 }
 
 # =======================================================
@@ -270,13 +317,18 @@ fetch_release() {
   if ! run_logged FETCH git_r -C "$STACK_DIR" fetch --quiet --no-tags \
        --no-write-fetch-head "$REMOTE" refs/heads/main:refs/jsu/main \
        "refs/tags/v$v:refs/jsu/release" "refs/tags/seal/v$v:refs/jsu/seal"; then
-    warn "$COMPONENT: could not fetch v$v; no release check tonight"
+    if [[ "$RUN_OUT" =~ $LASTING_FAILURE_RE ]]; then
+      error "$COMPONENT: could not fetch v$v, and the cause lasts (see the [FETCH] lines); no release check until that is fixed"
+    else
+      warn "$COMPONENT: could not fetch v$v; no release check tonight"
+    fi
     return 1
   fi
 }
 
 # Check release V as this host trusts it, after fetch_release, and set VERIFIED_COMMIT. On a
-# failure, log an [ERROR] that names the check and return 1.
+# failure, log an [ERROR] that names the check and return 1. Text taken from the seal before its
+# signature is checked is quoted with clean().
 verify_release() {
   local v="$1" seal_obj rel_obj type body header commit subject out rc=0 rel_commit version
   STEP='VERIFY'
@@ -291,15 +343,16 @@ verify_release() {
   header="$(sed '/^$/q' <<< "$body")"
   grep -qx 'type commit' <<< "$header" || { refuse "$v" "seal/v$v does not tag a commit"; return 1; }
   if ! grep -qxF "tag seal/v$v" <<< "$header"; then
-    refuse "$v" "the object under seal/v$v names another tag: $(sed -n 's/^tag //p' <<< "$header")"; return 1
+    refuse "$v" "the object under seal/v$v names another tag: '$(clean "$(sed -n '/^tag /{s///p;q}' <<< "$header")")'"
+    return 1
   fi
-  subject="$(sed '1,/^$/d' <<< "$body" | head -n 1)"
+  subject="$(sed -n '/^$/{n;p;q}' <<< "$body")"
   if [[ "$subject" != "$COMPONENT v$v" ]]; then
-    refuse "$v" "seal/v$v's message is '$subject', not '$COMPONENT v$v'"; return 1
+    refuse "$v" "seal/v$v's message is '$(clean "$subject")', not '$COMPONENT v$v'"; return 1
   fi
   out="$(git_r -C "$STACK_DIR" verify-tag --raw "$seal_obj" 2>&1)" || rc=$?
   if (( rc != 0 )) || [[ ! "$(head -n 1 <<< "$out")" =~ $GOOD_SIGNATURE_RE ]]; then
-    refuse "$v" "seal/v$v has no good signature by the release key ($(head -n 1 <<< "$out"))"; return 1
+    refuse "$v" "seal/v$v has no good signature by the release key ($(clean "$(head -n 1 <<< "$out")"))"; return 1
   fi
   commit="$(sed -n 's/^object //p' <<< "$header")"
   rel_commit="$(git_r -C "$STACK_DIR" rev-parse --verify --quiet 'refs/jsu/release^{commit}')" || rel_commit=""
@@ -308,7 +361,7 @@ verify_release() {
     refuse "$v" "its commit ${commit:0:12} is not on main"; return 1
   fi
   version="$(git_r -C "$STACK_DIR" show "$commit:VERSION" 2>/dev/null)" || version=""
-  [[ "$version" == "$v" ]] || { refuse "$v" "VERSION at its commit says '$version'"; return 1; }
+  [[ "$version" == "$v" ]] || { refuse "$v" "VERSION at its commit says '$(clean "$version")'"; return 1; }
   VERIFIED_COMMIT="$commit"
 }
 
@@ -323,6 +376,7 @@ refuse() {
 # already there must name the same object; it is never moved.
 adopt_release() {
   local v="$1" ref obj have zero
+  STEP='ADOPT'
   zero="$(git_r -C "$STACK_DIR" hash-object --stdin < /dev/null | tr '0-9a-f' '0')"
   for ref in "refs/tags/v$v" "refs/tags/seal/v$v"; do
     obj="${REFS[$ref]}"
@@ -348,6 +402,27 @@ check_release() {
   fetch_release "$1" && verify_release "$1" && adopt_release "$1"
 }
 
+# The installed release V at COMMIT: its two tags must still be listed, and seen-tags must hold
+# them. When the file lost them, V is checked again, which writes them back, and its seal must
+# still name COMMIT.
+check_installed_tags() {
+  local v="$1" commit="$2"
+  if [[ -z "${RELEASES[$v]:-}" || -z "${SEALS[$v]:-}" ]]; then
+    error "$COMPONENT: the repository no longer lists v$v or seal/v$v, the installed release; stopping"
+    return 1
+  fi
+  if grep -qxF -- "$COMPONENT refs/tags/v$v ${RELEASES[$v]}" "$STATE_DIR/seen-tags" 2>/dev/null &&
+     grep -qxF -- "$COMPONENT refs/tags/seal/v$v ${SEALS[$v]}" "$STATE_DIR/seen-tags" 2>/dev/null; then
+    return 0
+  fi
+  warn "$COMPONENT: $STATE_DIR/seen-tags lacks the tags of v$v, the installed release; checking v$v again"
+  check_release "$v" || return 1
+  if [[ "$VERIFIED_COMMIT" != "$commit" ]]; then
+    error "$COMPONENT: seal/v$v names ${VERIFIED_COMMIT:0:12}, but ${commit:0:12} is recorded as installed; stopping"
+    return 1
+  fi
+}
+
 # =======================================================
 #                       NOTICES
 # =======================================================
@@ -356,14 +431,20 @@ TODAY="$(date +%F)"
 declare -A RAISED=()
 
 # Log MESSAGE as a [WARN] while the notice KEY is younger than NIGHTS nights, and as an [ERROR]
-# from then on. The night KEY was first raised is kept in $STATE_DIR/notices.
+# from then on. The night KEY was first raised is kept in $STATE_DIR/notices; a night there that
+# is no date, or lies in the future, counts as tonight.
 notice() {
-  local key="$1" nights="$2" first age
+  local key="$1" nights="$2" first first_s today_s age
   shift 2
   first="$(awk -F '\t' -v k="$key" '$2 == k { print $1; exit }' "$STATE_DIR/notices" 2>/dev/null)" || first=""
-  [[ "$first" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || first="$TODAY"
+  today_s="$(date -u -d "$TODAY" +%s)"
+  if [[ ! "$first" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || ! first_s="$(date -u -d "$first" +%s 2>/dev/null)" ||
+     (( first_s > today_s )); then
+    first="$TODAY"
+    first_s="$today_s"
+  fi
   RAISED[$key]="$first"
-  age=$(( ( $(date -u -d "$TODAY" +%s) - $(date -u -d "$first" +%s) ) / 86400 ))
+  age=$(( (today_s - first_s) / 86400 ))
   if (( age >= nights )); then
     error "$*"
   else
@@ -385,9 +466,14 @@ save_notices() {
 #                        MODES
 # =======================================================
 
-# --status: print, change nothing, take no lock and write no log.
+# --status: print, change nothing, take no lock and write no log. Without root it cannot read the
+# state folder, and says so instead of reporting nothing recorded.
 status() {
   local version
+  if [[ -d "$STATE_DIR" && ! ( -r "$STATE_DIR" && -x "$STATE_DIR" ) ]]; then
+    echo "update-release.sh --status: cannot read $STATE_DIR; run it with sudo" >&2
+    return 1
+  fi
   version="$(state_get version)"
   if [[ -n "$version" ]]; then
     echo "$COMPONENT: v$version installed (commit $(state_get commit | cut -c1-12), recorded $(state_get recorded))"
@@ -395,7 +481,7 @@ status() {
     echo "$COMPONENT: no version recorded"
   fi
   if [[ -e "$ETC_DIR/hold" ]]; then echo "hold: $ETC_DIR/hold is present; nothing is installed"; fi
-  if [[ -f "$ETC_DIR/skip" ]]; then sed -n '/^[[:space:]]*[^#[:space:]]/s/^/skip: /p' "$ETC_DIR/skip"; fi
+  policy_lines "$ETC_DIR/skip" | sed 's/^/skip: /'
   if [[ -f "$STATE_DIR/failed" ]]; then sed 's/^/failed: /' "$STATE_DIR/failed"; fi
   if [[ -f "$STATE_DIR/notices" ]]; then sed 's/^/notice since /' "$STATE_DIR/notices"; fi
   return 0
@@ -412,7 +498,8 @@ check_installed_copy() {
 
 # --record vX.Y.Z: the bootstrap's last step. Checks the seal as the nightly run does, then
 # requires the checkout at that commit with no tracked file changed, and records it. Like nightly,
-# it runs with errexit in force and stops with exit 1 after the [ERROR] or [WARN] that says why.
+# it stops with exit 1 after the [ERROR] or [WARN] that says why. The history line goes first, so
+# a run that stops while writing leaves nothing recorded.
 record() {
   local v="${1#v}" head changed
   STEP='RECORD'
@@ -427,6 +514,7 @@ record() {
     exit 1
   fi
   check_release "$v" || exit 1
+  STEP='RECORD'
   head="$(git_r -C "$STACK_DIR" rev-parse HEAD)"
   if [[ "$head" != "$VERIFIED_COMMIT" ]]; then
     error "$COMPONENT: HEAD of $STACK_DIR is ${head:0:12}, not v$v's commit ${VERIFIED_COMMIT:0:12}; check it out first"
@@ -438,17 +526,18 @@ record() {
     exit 1
   fi
   check_installed_copy "$VERIFIED_COMMIT" "$v" || exit 1
+  printf '%s %s recorded v%s (commit %s)\n' "$(date +'%Y-%m-%d %H:%M:%S')" "$COMPONENT" "$v" \
+    "${VERIFIED_COMMIT:0:12}" >> "$STATE_DIR/history"
   printf 'version=%s\ncommit=%s\nseal=%s\nrecorded=%s\n' "$v" "$VERIFIED_COMMIT" "${SEALS[$v]}" \
     "$(date +'%Y-%m-%d %H:%M:%S')" > "$STATE_DIR/.$COMPONENT.state.new"
   mv -f "$STATE_DIR/.$COMPONENT.state.new" "$STATE_DIR/$COMPONENT.state"
-  printf '%s %s recorded v%s (commit %s)\n' "$(date +'%Y-%m-%d %H:%M:%S')" "$COMPONENT" "$v" \
-    "${VERIFIED_COMMIT:0:12}" >> "$STATE_DIR/history"
   success "$COMPONENT: recorded v$v as installed (commit ${VERIFIED_COMMIT:0:12})"
 }
 
-# The nightly check: find the newest sealed release the policy allows, check it, report it.
+# The nightly check: find the newest sealed release the policy allows, check it, report it. The
+# hold file, or a skip line that names no release, holds everything: nothing is checked or chosen.
 nightly() {
-  local installed commit major v newest="" chosen="" pending=""
+  local installed commit major v line newest="" chosen="" pending="" ready="" held=""
   STEP='CHECK'
   installed="$(state_get version)"
   commit="$(state_get commit)"
@@ -459,10 +548,19 @@ nightly() {
   check_installed_copy "$commit" "$installed" || exit 1
   list_remote || exit 1
   check_seen || exit 1
+  check_installed_tags "$installed" "$commit" || exit 1
+  STEP='POLICY'
   if [[ -e "$ETC_DIR/hold" ]]; then
+    held=1
     notice hold "$PENDING_NIGHTS" \
       "$COMPONENT: the hold file $ETC_DIR/hold is present; nothing is installed while it exists"
   fi
+  while IFS= read -r line; do
+    if [[ ! "$line" =~ ^(jelly-stack|image-backup)\ v$SEMVER$ ]]; then
+      error "$COMPONENT: $ETC_DIR/skip has a line that names no release: '$(clean "$line")'; nothing is installed until it reads 'jelly-stack vX.Y.Z'"
+      held=1
+    fi
+  done < <(policy_lines "$ETC_DIR/skip")
 
   major="${installed%%.*}"
   for v in $(printf '%s\n' "${!RELEASES[@]}" "${!SEALS[@]}" | sort -u -t. -k1,1n -k2,2n -k3,3n); do
@@ -491,22 +589,25 @@ nightly() {
     fi
     if [[ "${v%%.*}" == "$major" ]]; then chosen="$v"; else pending="$v"; fi
   done
-  info "$COMPONENT: v$installed installed, v${newest:-$installed} the newest sealed release"
+  info "$COMPONENT: v$installed installed, v${newest:-$installed} the newest release with a seal tag"
 
-  if [[ ! -e "$ETC_DIR/hold" ]]; then
+  if [[ -z "$held" ]]; then
     if [[ -n "$pending" ]]; then
       check_release "$pending" || exit 1
+      STEP='POLICY'
       notice "major $COMPONENT v$pending" "$PENDING_NIGHTS" \
         "$COMPONENT: v$pending is a major release and needs manual steps; staying on v$installed. Read its Migration notes in CHANGELOG.md"
     fi
     if [[ -n "$chosen" ]]; then
       check_release "$chosen" || exit 1
+      STEP='POLICY'
+      ready="$chosen"
       info "$COMPONENT: would install v$chosen (this version of the updater reports only)"
     fi
   fi
 
   save_notices
-  success "Release check complete: $COMPONENT v$installed installed${chosen:+, v$chosen ready}."
+  success "Release check complete: $COMPONENT v$installed installed${ready:+, v$ready ready}${held:+, on hold}."
 }
 
 # =======================================================
@@ -529,7 +630,7 @@ main() {
   if [[ "$mode" == record ]]; then (( $# == 2 )) || usage 64; else (( $# <= 1 )) || usage 64; fi
 
   if [[ "$mode" == status ]]; then
-    status
+    status || exit 1
     return 0
   fi
 
@@ -539,7 +640,8 @@ main() {
   chmod 700 "$STATE_DIR"
   take_run_lock
   check_setup || exit 1
-  # Called plainly, not in a condition, so errexit and the ERR trap stay in force inside them.
+  # Called plainly, not in a condition, so errexit and the ERR trap stay in force inside them. The
+  # checks they call with "|| exit 1" run without both, so those test every step themselves.
   if [[ "$mode" == record ]]; then
     record "$2"
   else

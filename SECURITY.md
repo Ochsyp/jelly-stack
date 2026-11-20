@@ -32,5 +32,7 @@ issues, pull requests or commits.
   tracked with its executable bit; `host/fstab.example` is not checked.
 - `scripts/ci/update-release-test.sh` runs the release updater against a throwaway repository
   with test keys: a good seal passes, and unsigned, foreign, renamed, moved or misplaced tags are
-  refused. CI runs it on the runner and inside Debian 12, for the git and OpenSSH the Pi runs.
+  refused, also when the caller's environment or the checkout's config names another verifier.
+  CI runs it on the runner and inside Debian 12, for the git and ssh-keygen the Pi runs; a stub
+  stands in for the ssh client.
 - Dependabot keeps the pinned GitHub Actions up to date.

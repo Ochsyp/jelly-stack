@@ -35,6 +35,13 @@ the two tags real tags only after every check passed. It reads the repository fr
 HTTPS once the repository is public. It uses no GitHub API and no token, so "Set as a
 pre-release" on GitHub is invisible to the host.
 
+Root runs git in `/srv/jelly-stack`, so root must own that folder and its `.git`, and no one
+else may write `.git` or its config: git refuses a checkout another user owns, and a config
+someone else wrote could make root run a program. The updater stops with an `[ERROR]` when
+either holds. It also ignores the caller's `GIT_*`, TLS and proxy variables, and pins the config
+keys that would start a program. Text taken from the repository, such as a refused seal's
+message, reaches the log as one line of printable ASCII.
+
 ## What gets installed
 
 - The newest sealed release above the installed one, in the same major version. Releases in
@@ -45,13 +52,19 @@ pre-release" on GitHub is invisible to the host.
   `[ERROR]`. Seal it, or skip it.
 - `/etc/jelly-stack/hold` stops everything; from the seventh night it is an `[ERROR]`, so a freeze
   cannot stay quiet.
-- `/etc/jelly-stack/skip` lists releases to pass over, one `jelly-stack vX.Y.Z` per line.
+- `/etc/jelly-stack/skip` lists releases to pass over, one `jelly-stack vX.Y.Z` per line; a `#`
+  starts a comment, on its own line or after the words. A line that names no release, such as
+  `jelly-stack 1.1.0`, is an `[ERROR]` and holds everything like the hold file until it is
+  fixed.
 - `/var/lib/jelly-stack/failed` lists releases that failed to install; they are never retried
   until their line is deleted.
+- A release whose seal fails a check is an `[ERROR]` that stops the run, every night, and no
+  release below it is checked meanwhile. Find out who made it, then add it to the skip list.
 
 To stop a release you have not sealed, do not seal it, and within two nights add it to the skip
-list or seal a fixed patch release. Never move or delete a seal: the host stops on a moved tag
-it has seen.
+list. Its notice ends there, or once a newer release is installed. Never move or delete a seal:
+the host stops on a moved tag it has seen. If `seen-tags` is lost, the next run checks the
+installed release again and writes its tags back.
 
 ## Commands
 
@@ -72,6 +85,7 @@ code that checks it.
 | `/etc/jelly-stack/remote` | The repository's address |
 | `/etc/jelly-stack/deploy_key`, `known_hosts` | Read access over SSH, and GitHub's host key |
 | `/etc/jelly-stack/hold`, `skip` | The owner's controls |
+| `/srv/jelly-stack/.git` | The checkout the updater reads; root's alone |
 | `/var/lib/jelly-stack/jelly-stack.state` | The installed version and commit |
 | `/var/lib/jelly-stack/seen-tags` | Every verified tag and the object it names |
 | `/var/lib/jelly-stack/notices` | The night each open warning was first raised |
@@ -81,5 +95,7 @@ code that checks it.
 ## Logs and alerts
 
 The log goes to Loki as `job="jelly-stack-cron", script="update-release"`. Every `[ERROR]` pages
-through `jelly-stack-cron-error`. `jelly-stack-release-check-stale` warns when no check has
-completed for 50 hours, two nights, so one night lost to the network does not page.
+through `jelly-stack-cron-error`. A night without network is a `[WARN]`, but a changed host key,
+a refused deploy key or a stale ref lock in the checkout is an `[ERROR]` at once.
+`jelly-stack-release-check-stale` warns when no check has completed for 50 hours, two nights, so
+one night lost to the network does not page.
