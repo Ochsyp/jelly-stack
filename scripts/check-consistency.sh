@@ -141,6 +141,25 @@ else
   done
 fi
 
+# jelly-stack-release-check-stale counts only the updater's own completion line, the same way: its
+# regex must match the line host/update-release.sh writes and no line that merely holds the words.
+RELEASE_RE="$(sed -n 's/.*script="update-release"} |= "Release check complete" |~ `\([^`]*\)` \[50h\].*/\1/p' grafana/provisioning/alerting/rules.yaml)"
+CHECKS=$(( CHECKS + 2 ))
+grep -q '^  success "Release check complete: ' host/update-release.sh \
+  || fail "host/update-release.sh no longer writes the completion line jelly-stack-release-check-stale counts"
+if [[ -z "$RELEASE_RE" ]]; then
+  fail "rules.yaml jelly-stack-release-check-stale: no anchored completion regex; the pattern no longer matches the file"
+else
+  [[ '[INFO]  [2000-01-01 04:57:00] Release check complete: jelly-stack v1.0.0 installed.' =~ $RELEASE_RE ]] \
+    || fail "rules.yaml jelly-stack-release-check-stale: the regex misses the updater's completion line"
+  for line in '[INFO]  [2000-01-01 04:57:00] [FETCH] Release check complete: x' \
+              '[INFO]  [2000-01-01 04:57:00] [FETCH] [INFO]  [2000-01-01 04:57:00] Release check complete: x' \
+              '[ERROR] [2000-01-01 04:57:00] Release check complete: jelly-stack v1.0.0 installed.' \
+              '[INFO]  [2000-01-01 04:57:00] jelly-stack: Release check complete: no'; do
+    [[ ! "$line" =~ $RELEASE_RE ]] || fail "rules.yaml jelly-stack-release-check-stale: the regex also matches '$line'"
+  done
+fi
+
 # qBittorrent's WebUI port is hard-coded in the nginx vhost and the blackbox target list.
 QBT_PORT="$(env_value QBITTORRENT_PORT)"
 expect_equal "nginx/conf.d/qbittorrent.conf port" \
@@ -176,9 +195,11 @@ script_problem() {
 # Print one line per problem in the cron.d file $1. Debian's cron reads /etc/cron.d/NAME only
 # when NAME holds nothing but letters, digits, - and _, and it ignores the whole file when the
 # last line has no newline or a schedule is one it rejects. Each job names the user it runs as,
-# and a % that no single backslash escapes turns into a newline that cuts the command there.
+# and a % that no single backslash escapes turns into a newline that cuts the command there. A
+# job that runs an installed copy in /usr/local/lib/jelly-stack/ needs the host/ script that
+# names that path as its INSTALLED_COPY.
 crond_problems() {
-  local file="$1" name rel
+  local file="$1" name rel path
   name="$(basename "$file")"
   [[ "$name" =~ ^[A-Za-z0-9_-]+$ ]] \
     || echo "$name: cron skips a file whose name holds anything but letters, digits, - and _"
@@ -230,6 +251,14 @@ crond_problems() {
     script_problem "$name" "$rel"
   done < <(grep -v '^[[:space:]]*#' "$file" | grep -oE '/srv/jelly-stack/[A-Za-z0-9_./-]+\.sh' \
              | sed 's|^/srv/jelly-stack/||' | sort -u)
+  while read -r path; do
+    rel="host/${path##*/}"
+    if [[ "$(sed -n 's/^INSTALLED_COPY="\(.*\)"$/\1/p' "$rel" 2>/dev/null)" != "$path" ]]; then
+      echo "$name runs $path, but no $rel names it as its INSTALLED_COPY"
+    else
+      script_problem "$name" "$rel"
+    fi
+  done < <(grep -v '^[[:space:]]*#' "$file" | grep -oE '/usr/local/lib/jelly-stack/[A-Za-z0-9_.-]+' | sort -u)
 }
 
 # Write sample $1 with the content $2 and print how many problem lines crond_problems finds.
@@ -251,7 +280,9 @@ selftest "a script that is not tracked" 1 \
 selftest "a script outside the repository" 1 \
   "$(crond_count outside-script "0 3 * * * root /srv/jelly-stack/../elsewhere/run.sh$NL")"
 selftest "a run file without its executable bit" 1 "$(script_problem sample README.md | wc -l | tr -d ' ')"
-selftest "a good cron.d file" 0 "$(crond_count good-sample "# note${NL}${NL}SHELL=/bin/sh${NL}  MAILTO = \"\"${NL}@reboot root echo \\%${NL}1-5,30 0-23/2 * jan-dec mon-fri root /bin/true${NL}*/5 * * * * root /srv/jelly-stack/host/update-host.sh${NL}")"
+selftest "an installed copy no host script names" 1 \
+  "$(crond_count bad-copy "57 4 * * * root /usr/local/lib/jelly-stack/update-relase.sh$NL")"
+selftest "a good cron.d file" 0 "$(crond_count good-sample "# note${NL}${NL}SHELL=/bin/sh${NL}  MAILTO = \"\"${NL}@reboot root echo \\%${NL}1-5,30 0-23/2 * jan-dec mon-fri root /bin/true${NL}*/5 * * * * root /srv/jelly-stack/host/update-host.sh${NL}57 4 * * * root /usr/local/lib/jelly-stack/update-release.sh${NL}")"
 
 # The cron jobs, installed as /etc/cron.d/jelly-stack, and the units' scripts.
 CHECKS=$(( CHECKS + 1 ))

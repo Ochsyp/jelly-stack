@@ -58,12 +58,37 @@ what `main` holds once it is deployed. Each entry names the steps the host needs
 - `scripts/check-consistency.sh` checks what cron and systemd run and where their logs go. Each
   tracked file in `host/cron.d/` has a name cron reads (no dot), a newline at its end,
   schedules cron accepts, the user `root` on every job and no bare `%`. Every script a cron job
-  or a `host/*.service` unit runs is tracked with its executable bit. Every host script, and
+  or a `host/*.service` unit runs is tracked with its executable bit, and a job that runs an
+  installed copy in `/usr/local/lib/jelly-stack/` runs the path a `host/` script names as its
+  `INSTALLED_COPY`. Every host script, and
   every script cron or a unit runs, names its log in one `LOGFILE="/var/log/<name>.log"` line.
   That log, every log a cron job writes to, and every alert rule that selects a script have a
   Promtail target under job `jelly-stack-cron` with the same `script` name. Muted alert rules keep
   `execErrState: Alerting`, the others use `KeepLast`. No tracked file matches a `.gitignore`
   rule. Each check first proves on built-in bad samples that it fails (phase 25).
+- `host/update-release.sh`, the release updater's check. It lists the repository's release and
+  seal tags and takes the newest release in the installed major that is not held, skipped or
+  failed. It checks that release's seal against the host's `/etc/jelly-stack/allowed_signers`:
+  an annotated `seal/vX.Y.Z` signed by the release key (principal `maintainer`), message
+  `jelly-stack vX.Y.Z`, on the same commit as `vX.Y.Z`, that commit on `main` with `VERSION`
+  naming it. A tag the host saw that moves or goes stops the run. It fetches into `refs/jsu/`
+  without `+` or `--force`, reads only GitHub over SSH with the host's deploy key and pinned host
+  key, or HTTPS, and calls no API. Root runs git only in a checkout root owns and alone can
+  write, with the config keys that would start a program pinned and no `GIT_*`, TLS or proxy
+  variable or `PATH` of the caller. Text from the repository reaches the log as one line of
+  printable ASCII. A changed host key, a refused deploy key or a stale ref lock is an `[ERROR]`; a night
+  without network is a `[WARN]`. Majors are reported, and unsealed releases warn, then page. A
+  skip line may end in a comment; a line that names no release holds everything. `--record`
+  records the bootstrap's version, and `--status` shows the state. This version reports what it
+  would install (phase 25).
+- `scripts/ci/update-release-test.sh` runs the updater offline against a throwaway repository
+  with keys made by ssh-keygen and a stub ssh that serves it, in 79 cases. `check-local.sh`
+  runs it, and a new CI job runs it inside Debian 12 for bookworm's git and ssh-keygen (phase 25).
+- `jelly-stack-release-check-stale` (warning, no mute): no completed release check in 50 hours.
+  Grafana now holds 28 alert rules. `scripts/check-consistency.sh` ties its anchored regex to the
+  updater's completion line (phase 25).
+- `docs/releases.md`: how a release reaches the host, what the host checks, the commands and the
+  files (phase 25).
 
 ### Changed
 
@@ -146,6 +171,9 @@ Compared with the files the host runs now:
 - Alert rules that no mute timing covers use `execErrState: KeepLast`, so a Loki or Prometheus
   restart by the nightly jobs no longer pages through them. Muted rules keep `Alerting`, so a
   data source that stays down outside the mute windows still pages (phase 25).
+- `host/cron.d/jelly-stack` runs the installed updater at 04:57. Promtail ships its log as
+  `script: update-release`, and the cron pipeline now redacts credentials before the level, as
+  the container pipeline does (phase 25).
 
 ### Removed
 
@@ -248,7 +276,7 @@ Phase 2, after the import:
    recreated container may get a new address.
 3. Run `docker restart loki promtail grafana`.
 4. `docker logs grafana 2>&1 | grep logger=provisioning | grep -iE 'level=(error|crit)'` must
-   print nothing. Grafana then holds 27 alert rules and no `jelly-stack-load-high`.
+   print nothing. Grafana then holds 28 alert rules and no `jelly-stack-load-high`.
 
 Time zone: nothing to do on the host. The next copy of `grafana/provisioning/` brings the `CET`
 location for the mute timing, which keeps every mute window at the same local time.
@@ -415,7 +443,7 @@ made them when it installed that version only runs their checks. Run each step o
    `grafana/provisioning/alerting/mutetimes.yaml` to the same folder in `/srv/jelly-stack` and run
    `docker restart grafana`. A minute later,
    `docker logs --since 2m grafana 2>&1 | grep logger=provisioning | grep -iE 'level=(error|crit)'`
-   must print nothing, Grafana still holds 27 alert rules, and the mute timing
+   must print nothing, Grafana holds 28 alert rules, and the mute timing
    `nightly-maintenance` lists 02:55-04:30 and 04:55-07:00. Three minutes after the restart,
    "Nightly backup hasn't succeeded recently" must show an evaluation later than the restart and
    the state Normal.
@@ -443,15 +471,26 @@ it:
    save, both copies run: a second watchdog run finds the lock taken and exits, and the heartbeat
    writes twice.
    `sudo crontab -l | grep -v '^[[:space:]]*#' | grep -cE 'jelly-stack|image-backup|cron-canary'`
-   must print 0, and `grep -v '^#' /etc/cron.d/jelly-stack | grep -c ' root '` must print 6.
+   must print 0, and
+   `cmp /srv/jelly-stack/host/cron.d/jelly-stack /etc/cron.d/jelly-stack && echo same` must print
+   `same`.
    Five minutes later, `tail -n 1 /var/log/cron-canary.log` shows a heartbeat written after the
    install. The way back:
    `sudo crontab /root/crontab.pre-phase25 && sudo rm /etc/cron.d/jelly-stack`.
 2. Copy `grafana/provisioning/alerting/rules.yaml` to the same folder in `/srv/jelly-stack` and
    run `docker restart grafana`. A minute later,
    `docker logs --since 2m grafana 2>&1 | grep logger=provisioning | grep -iE 'level=(error|crit)'`
-   must print nothing, Grafana still holds 27 alert rules, and a rule without a mute timing,
+   must print nothing, Grafana holds 28 alert rules, and a rule without a mute timing,
    such as "Cron or update script reported an error", shows Keep Last State for execution
-   errors.
+   errors. `jelly-stack-release-check-stale` fires from this restart until the first release
+   check completes after the bootstrap; silence it until then.
+
+Phase 25, the release check: nothing to do by hand. The v1.0.0 bootstrap installs the updater
+and its files in `/etc/jelly-stack` and `/var/lib/jelly-stack`. The updater needs
+`/srv/jelly-stack` and its `.git` owned by root, and `.git` and its config writable by root
+alone; the bootstrap leaves them so. Until then the 04:57 line of `/etc/cron.d/jelly-stack` finds
+no updater and runs nothing. `jelly-stack-release-check-stale` fires as soon as Grafana loads
+this `rules.yaml`, because no check has completed yet, and stays firing until the first check
+after the bootstrap: copy `rules.yaml` at the bootstrap, or silence that rule until then.
 
 [Unreleased]: https://github.com/Ochsyp/jelly-stack/commits/main

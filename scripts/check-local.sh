@@ -4,9 +4,9 @@
 # Local config checks
 #
 # Runs every config check that needs no container: shell syntax, JSON, cross-file
-# consistency and the firewall harness, plus ShellCheck, yamllint, Compose, promtool,
-# Loki and actionlint when they are on PATH. CI runs it too, beside the checks this
-# machine cannot run (nginx, Squid, Promtail, blackbox, LogQL, systemd and Grafana).
+# consistency, the firewall harness and the updater harness, plus ShellCheck, yamllint,
+# Compose, promtool, Loki and actionlint when they are on PATH. CI runs it too, beside the
+# checks this machine cannot run (nginx, Squid, Promtail, blackbox, LogQL, systemd and Grafana).
 # Exits 1 on a failure.
 # -------------------------------------------------------
 
@@ -90,6 +90,8 @@ fi
 check "consistency" bash scripts/check-consistency.sh
 # update-firewall.sh against stub iptables, ipset, docker and curl: no root, Docker or network.
 check "firewall harness" bash scripts/ci/firewall-test.sh
+# update-release.sh against a throwaway release repository and a stub ssh: no network, no root.
+check "updater harness" bash scripts/ci/update-release-test.sh
 
 optional shellcheck "ShellCheck" shellcheck -x -S warning "${SCRIPTS[@]}"
 optional yamllint "yamllint" yamllint -f parsable "${YAMLS[@]}"
