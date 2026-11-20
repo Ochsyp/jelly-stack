@@ -38,9 +38,9 @@ pre-release" on GitHub is invisible to the host.
 Root runs git in `/srv/jelly-stack`, so root must own that folder and its `.git`, and no one
 else may write `.git` or its config: git refuses a checkout another user owns, and a config
 someone else wrote could make root run a program. The updater stops with an `[ERROR]` when
-either holds. It also ignores the caller's `GIT_*`, TLS and proxy variables, and pins the config
-keys that would start a program. Text taken from the repository, such as a refused seal's
-message, reaches the log as one line of printable ASCII.
+either holds. It also ignores the caller's `PATH`, `GIT_*`, TLS and proxy variables, and pins
+the config keys that would start a program. Text taken from the repository, such as a refused
+seal's message, reaches the log as one line of printable ASCII.
 
 ## What gets installed
 

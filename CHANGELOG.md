@@ -75,14 +75,14 @@ what `main` holds once it is deployed. Each entry names the steps the host needs
   without `+` or `--force`, reads only GitHub over SSH with the host's deploy key and pinned host
   key, or HTTPS, and calls no API. Root runs git only in a checkout root owns and alone can
   write, with the config keys that would start a program pinned and no `GIT_*`, TLS or proxy
-  variable of the caller. Text from the repository reaches the log as one line of printable
-  ASCII. A changed host key, a refused deploy key or a stale ref lock is an `[ERROR]`; a night
+  variable or `PATH` of the caller. Text from the repository reaches the log as one line of
+  printable ASCII. A changed host key, a refused deploy key or a stale ref lock is an `[ERROR]`; a night
   without network is a `[WARN]`. Majors are reported, and unsealed releases warn, then page. A
   skip line may end in a comment; a line that names no release holds everything. `--record`
   records the bootstrap's version, and `--status` shows the state. This version reports what it
   would install (phase 25).
 - `scripts/ci/update-release-test.sh` runs the updater offline against a throwaway repository
-  with keys made by ssh-keygen and a stub ssh that serves it, in 77 cases. `check-local.sh`
+  with keys made by ssh-keygen and a stub ssh that serves it, in 79 cases. `check-local.sh`
   runs it, and a new CI job runs it inside Debian 12 for bookworm's git and ssh-keygen (phase 25).
 - `jelly-stack-release-check-stale` (warning, no mute): no completed release check in 50 hours.
   Grafana now holds 28 alert rules. `scripts/check-consistency.sh` ties its anchored regex to the

@@ -111,16 +111,28 @@ cat > "$SCRATCH/fsmonitor" <<'EOF'
 touch "$JSU_T/fsmonitor-ran"
 EOF
 chmod +x "$BIN/ssh" "$BIN/curl" "$BIN/flock" "$SCRATCH/fake-keygen" "$SCRATCH/fsmonitor"
+# A folder a caller could put first on PATH, with that verifier under the name git runs.
+mkdir -p "$SCRATCH/caller-bin"
+cp "$SCRATCH/fake-keygen" "$SCRATCH/caller-bin/ssh-keygen"
 
 # =======================================================
 #                       FIXTURE
 # =======================================================
 
+# The folders that hold the tools the updater runs on this system, in place of the fixed system
+# folders of its PATH line: git lives elsewhere on some systems. The caller's PATH stays out, as
+# in the real script.
+TOOL_PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+for tool in git ssh-keygen timeout awk sed grep date cmp find tr cut sort; do
+  dir="$(dirname "$(command -v "$tool")")"
+  [[ ":$TOOL_PATH:" == *":$dir:"* ]] || TOOL_PATH="$TOOL_PATH:$dir"
+done
+
 # The script with its seven fixed lines moved into the scratch folder. Matched as whole lines,
 # so a changed line fails here instead of letting a run touch the real paths.
 make_copy() {
-  awk -v bin="$BIN" -v r="$R" '
-    $0 == "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/sbin:$PATH" { print "PATH=" bin ":$PATH"; n++; next }
+  awk -v bin="$BIN" -v r="$R" -v tools="$TOOL_PATH" '
+    $0 == "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" { print "PATH=" bin ":" tools; n++; next }
     $0 == "LOGFILE=\"/var/log/update-release.log\"" { print "LOGFILE=\"" r "/var/log/update-release.log\""; n++; next }
     $0 == "ETC_DIR=\"/etc/jelly-stack\"" { print "ETC_DIR=\"" r "/etc/jelly-stack\""; n++; next }
     $0 == "STATE_DIR=\"/var/lib/jelly-stack\"" { print "STATE_DIR=\"" r "/var/lib/jelly-stack\""; n++; next }
@@ -306,6 +318,15 @@ expect_out 'hold: '
 grep -qx 'skip: jelly-stack v1.1.0' "$SCRATCH/out" || fail 'the output lacks the bare line: skip: jelly-stack v1.1.0'
 expect_out 'failed: jelly-stack v1.2.0'
 expect_out 'notice since 2000-01-01'
+end
+
+begin '--status flags a skip line that names no release'
+seed_installed
+printf 'jelly-stack 1.1.0\n' > "$ETC/skip"
+run_ur --status
+expect_rc 0
+expect_out 'names no release'
+! grep -qx 'skip: jelly-stack 1.1.0' "$SCRATCH/out" || fail 'the output shows the bad line as a working skip'
 end
 
 begin '--status without read access to the state folder'
@@ -641,6 +662,14 @@ release_commit 1.1.0
 seal seal/v1.1.0 v1.1.0 'jelly-stack v1.1.0' mallory
 push_case; seed_installed
 GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=gpg.ssh.program GIT_CONFIG_VALUE_0="$SCRATCH/fake-keygen" run_ur
+refused 'signature'
+end
+
+begin "refused: a caller's PATH cannot swap the verifier"
+release_commit 1.1.0
+seal seal/v1.1.0 v1.1.0 'jelly-stack v1.1.0' mallory
+push_case; seed_installed
+PATH="$SCRATCH/caller-bin:$PATH" run_ur
 refused 'signature'
 end
 

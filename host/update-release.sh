@@ -28,8 +28,9 @@ set -Eeuo pipefail
 IFS=$'\n\t'
 umask 022
 
-# cron's PATH has no sbin directories; see update-firewall.sh.
-PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/sbin:$PATH
+# Set, not prepended as in the other host scripts: git runs ssh-keygen as the seal verifier by
+# name, so a folder in the caller's PATH must never supply it.
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
 # Fixed paths. scripts/ci/update-release-test.sh rewrites these lines, and the PATH line above,
 # in its copy, matching each one whole.
@@ -145,6 +146,11 @@ policy_lines() {
 # True when the policy FILE lists the line WANT. grep reads to the end, so the pipe never breaks.
 listed() {
   policy_lines "$1" | grep -xF -- "$2" > /dev/null
+}
+
+# True when a skip line names a release; any other line holds everything.
+skip_line_ok() {
+  [[ "$1" =~ ^(jelly-stack|image-backup)\ v$SEMVER$ ]]
 }
 
 # True when version $1 is higher than version $2.
@@ -469,7 +475,7 @@ save_notices() {
 # --status: print, change nothing, take no lock and write no log. Without root it cannot read the
 # state folder, and says so instead of reporting nothing recorded.
 status() {
-  local version
+  local version line
   if [[ -d "$STATE_DIR" && ! ( -r "$STATE_DIR" && -x "$STATE_DIR" ) ]]; then
     echo "update-release.sh --status: cannot read $STATE_DIR; run it with sudo" >&2
     return 1
@@ -481,7 +487,13 @@ status() {
     echo "$COMPONENT: no version recorded"
   fi
   if [[ -e "$ETC_DIR/hold" ]]; then echo "hold: $ETC_DIR/hold is present; nothing is installed"; fi
-  policy_lines "$ETC_DIR/skip" | sed 's/^/skip: /'
+  while IFS= read -r line; do
+    if skip_line_ok "$line"; then
+      echo "skip: $line"
+    else
+      echo "skip line that names no release, so nothing is installed: $line"
+    fi
+  done < <(policy_lines "$ETC_DIR/skip")
   if [[ -f "$STATE_DIR/failed" ]]; then sed 's/^/failed: /' "$STATE_DIR/failed"; fi
   if [[ -f "$STATE_DIR/notices" ]]; then sed 's/^/notice since /' "$STATE_DIR/notices"; fi
   return 0
@@ -556,7 +568,7 @@ nightly() {
       "$COMPONENT: the hold file $ETC_DIR/hold is present; nothing is installed while it exists"
   fi
   while IFS= read -r line; do
-    if [[ ! "$line" =~ ^(jelly-stack|image-backup)\ v$SEMVER$ ]]; then
+    if ! skip_line_ok "$line"; then
       error "$COMPONENT: $ETC_DIR/skip has a line that names no release: '$(clean "$line")'; nothing is installed until it reads 'jelly-stack vX.Y.Z'"
       held=1
     fi
