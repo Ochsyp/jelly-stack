@@ -60,6 +60,10 @@ NETWORK_TIMEOUT=300
 # or the access changed, or the checkout cannot take a ref. Such a failure logs an [ERROR]. Any
 # other failed network call logs a [WARN], and the stale rule pages when that lasts.
 LASTING_FAILURE_RE='Host key verification failed|IDENTIFICATION HAS CHANGED|Permission denied|UNPROTECTED PRIVATE KEY|Load key|[Rr]epository not found|[Aa]uthentication failed|[Cc]ertificate|cannot lock ref|No space left'
+# The nightly run tests a chosen release. scripts/ci/update-release-test.sh sets this to 0 in its
+# copy, whose cases are about which release is chosen.
+# shellcheck disable=SC2034  # The preflight that reads it is the next commit.
+NIGHTLY_PREFLIGHT=1
 
 RED="\e[31m"; GREEN="\e[32m"; YELLOW="\e[33m"; BLUE="\e[34m"; END="\e[0m"
 
