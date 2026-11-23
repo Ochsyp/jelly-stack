@@ -185,6 +185,9 @@ Compared with the files the host runs now:
 - `host/cron.d/jelly-stack` runs the installed updater at 04:57. Promtail ships its log as
   `script: update-release`, and the cron pipeline now redacts credentials before the level, as
   the container pipeline does (phase 25).
+- `validate.yml` starts on a push to `main` and on pull requests, so a push to a pull request's
+  branch runs the checks once instead of twice. A branch without a pull request and a release tag
+  no longer start it; `secret-scan.yml` still scans every push.
 
 ### Removed
 

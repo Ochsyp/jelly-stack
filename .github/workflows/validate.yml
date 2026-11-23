@@ -5,7 +5,9 @@
 name: validate
 
 on:
+  # A push to a pull request's branch runs through pull_request alone, so it runs once.
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
