@@ -6,9 +6,9 @@ firewalling, automation and alerting. This repository holds the deployed configu
 and documents how the pieces fit together. Image versions are not pinned: most services
 track `:latest` and are re-pulled nightly.
 
-> **Status:** configuration imported. Every push is checked by `.github/workflows/validate.yml`,
-> and `bash scripts/check-local.sh` runs the same checks that need no container. Architecture
-> documentation and diagrams follow.
+> **Status:** configuration imported. Every pull request and every push to `main` is checked by
+> `.github/workflows/validate.yml`, and `bash scripts/check-local.sh` runs the same checks that
+> need no container. Architecture documentation and diagrams follow.
 
 ## Services
 
