@@ -983,6 +983,17 @@ for tool_conf in nginx:nginx/nginx.conf squid:squid/squid.conf; do
   end
 done
 
+pf_begin "a config folder only the host has is mounted, so nginx never reads its image's default"
+pf_release
+mkdir -p "$STACK/nginx/conf.host"
+printf '# a vhost\n' > "$STACK/nginx/conf.host/a.conf"
+sed -i "s|\"$STACK/nginx/conf.d\"|\"$STACK/nginx/conf.host\"|" "$F/model.json"
+run_ur --preflight v1.1.0
+expect_passed
+docker_log_has "source=$STACK/nginx/conf.host,target=/etc/nginx/conf.d,readonly" || fail 'the host-only config folder was not mounted'
+docker_log_has "source=$STACK/nginx/certs,target=/etc/nginx/certs,readonly" || fail 'the certificates were not mounted'
+end
+
 pf_begin 'waits: a Promtail that never started is no pass'
 pf_release
 touch "$F/promtail-never-starts"

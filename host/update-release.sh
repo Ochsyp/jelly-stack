@@ -987,18 +987,19 @@ pf_check_compose() {
   fi
 }
 
-# Fill PF_ARGS with SERVICE's binds that the scratch tree holds, read-only at their targets. Live
-# data never goes in. $2 names the one live folder a check needs, nginx's certificates.
+# Fill PF_ARGS with SERVICE's config mounts, read-only at their targets: what the scratch tree
+# holds, and what only the host holds in the folder of the tool's main file CONFIG, such as
+# nginx's certificates, because the tool would read its image's defaults there. CONFIG itself
+# must come from the release, and live data elsewhere never goes in.
 pf_mounts() {
-  local service="$1" live="${2:-}" kind svc src dst rel
+  local service="$1" config="$2" kind svc src dst rel
   PF_ARGS=()
   while IFS=$'\t' read -r kind svc src dst; do
     [[ "$kind" == B && "$svc" == "$service" ]] || continue
     rel="${src#"$PF_CONF"/}"
-    [[ "$rel" != "$src" ]] || continue
-    if [[ -e "$PF_TREE/$rel" ]]; then
+    if [[ "$rel" != "$src" && -e "$PF_TREE/$rel" ]]; then
       PF_ARGS+=(--mount "type=bind,source=$PF_TREE/$rel,target=$dst,readonly")
-    elif [[ "$rel" == "$live" ]]; then
+    elif [[ "$dst" == "${config%/*}"/* && "$dst" != "$config" ]]; then
       PF_ARGS+=(--mount "type=bind,source=$src,target=$dst,readonly")
     fi
   done < "$PF_DIR/model"
@@ -1075,16 +1076,16 @@ pf_host() {
 # there, nginx and Squid would pass on the default in their image. Docker's own options come
 # before --, the tool's arguments after it.
 pf_tool() {
-  local tool="$1" service="$2" live="$3" mode="$4" config="$5" rc=0 secs="$PF_TOOL_TIMEOUT" state
+  local tool="$1" service="$2" mode="$3" config="$4" rc=0 secs="$PF_TOOL_TIMEOUT" state
   local waits="$PF_WAITS" refused="$PF_REFUSED" name="jsu-check-$$-$1"
   local -a opts=()
-  shift 5
+  shift 4
   while [[ "$1" != -- ]]; do
     opts+=("$1")
     shift
   done
   shift
-  pf_mounts "$service" "$live"
+  pf_mounts "$service" "$config"
   if [[ "${PF_ARGS[*]}" != *",target=$config,readonly"* ]]; then
     pf_refuse "$tool cannot be checked: $config is not mounted from the release"
     PF_HOSTS=()
@@ -1126,18 +1127,18 @@ pf_check_configs() {
                   "$PF_TREE"/nginx/nginx.conf "$PF_TREE"/nginx/conf.d/*.conf 2>/dev/null | sort -u || true); do
     pf_host "$name" nginx.conf
   done
-  pf_tool nginx nginx nginx/certs exits /etc/nginx/nginx.conf --entrypoint nginx -- -t
+  pf_tool nginx nginx exits /etc/nginx/nginx.conf --entrypoint nginx -- -t
   for name in $(awk '$1 == "acl" && $3 == "src" { for (i = 4; i <= NF; i++) { if ($i ~ /^#/) break; if ($i ~ /^[A-Za-z][A-Za-z0-9_.-]*$/) print $i } }' \
                   "$PF_TREE/squid/squid.conf" 2>/dev/null | sort -u || true); do
     pf_host "$name" squid.conf
   done
-  pf_tool squid squid '' exits /etc/squid/squid.conf --entrypoint squid -- -k parse -f /etc/squid/squid.conf
-  pf_tool promtool prometheus '' exits /etc/prometheus/prometheus.yml --entrypoint promtool -- \
+  pf_tool squid squid exits /etc/squid/squid.conf --entrypoint squid -- -k parse -f /etc/squid/squid.conf
+  pf_tool promtool prometheus exits /etc/prometheus/prometheus.yml --entrypoint promtool -- \
     check config /etc/prometheus/prometheus.yml
-  pf_tool loki loki '' exits /etc/loki/loki-config.yml -- -config.file=/etc/loki/loki-config.yml -verify-config
-  pf_tool blackbox blackbox-exporter '' exits /etc/blackbox-exporter/config.yml -- \
+  pf_tool loki loki exits /etc/loki/loki-config.yml -- -config.file=/etc/loki/loki-config.yml -verify-config
+  pf_tool blackbox blackbox-exporter exits /etc/blackbox-exporter/config.yml -- \
     --config.file=/etc/blackbox-exporter/config.yml --config.check
-  pf_tool promtail promtail '' stays /etc/promtail/promtail-config.yml --tmpfs /positions -- \
+  pf_tool promtail promtail stays /etc/promtail/promtail-config.yml --tmpfs /positions -- \
     -config.file=/etc/promtail/promtail-config.yml -dry-run
 }
 
