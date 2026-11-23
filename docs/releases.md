@@ -90,7 +90,8 @@ Compose and config checks run only when those pass.
 4. `systemd-analyze verify` accepts the units.
 5. `.env` has every key of the release's `.env.example` and points `DOCKERCONFDIR` at the stack
    folder. An empty value only warns. Messages name keys, never values.
-6. Each host-only file exists: every tracked `X.example` outside `host/` stands for a file `X`.
+6. Each host-only file exists: a tracked `X.example` outside `host/` stands for a file `X`, unless
+   the release tracks `X` itself.
 7. Each path in `host/required-paths` exists.
 8. At least 2 GiB are free on the stack's disk and 5 GiB on Docker's.
 9. Compose is 2.8.0 or later, and python3 is there.
@@ -105,7 +106,9 @@ Compose and config checks run only when those pass.
 17. Every host path a service mounts exists on the host or in the release.
 18. Every service that reaches the media disk has the empty read-only mask over the backup image.
 19. to 24. `nginx -t`, `squid -k parse`, `promtool check config`, Loki's `-verify-config`,
-    blackbox's `--config.check` and Promtail's `-dry-run` accept the release's configs.
+    blackbox's `--config.check` and Promtail's `-dry-run` accept the release's configs. A service
+    whose main config is not in the release is refused, because the tool would read the default
+    in its image.
 
 At the bootstrap nothing is installed yet, so checks 10 to 14 and 16 are skipped.
 
@@ -116,7 +119,8 @@ is pulled. No script from the release runs: check 18 uses the installed release'
 only the bootstrap uses the release's own.
 
 The run waits instead of refusing when a container that Squid or nginx names is stopped, when a
-changed image cannot be pulled within 15 minutes, or when Docker or a check does not answer.
+changed image cannot be pulled, or when Docker or a check does not answer. All pulls of one run
+share a limit of 15 minutes.
 
 Tool messages can quote domains or `.env` values, so they never reach the log or Discord. They go
 to `/var/lib/jelly-stack/preflight-detail`, which only root reads.

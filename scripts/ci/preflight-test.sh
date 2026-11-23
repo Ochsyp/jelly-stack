@@ -102,10 +102,20 @@ case "$1" in
       echo 'invalid interpolation near planted-secret-value' >&2
       exit 1
     fi
-    if [[ "$*" == *'--format json'* ]]; then cat "$F/model.json"; fi
+    if [[ "$*" == *'--format json'* ]]; then
+      n=$(( $(cat "$F/json-calls" 2>/dev/null || echo 0) + 1 ))
+      echo "$n" > "$F/json-calls"
+      if [[ -e "$F/compose-hang-json-$n" ]]; then printf '{"services":'; exit 124; fi
+      cat "$F/model.json"
+    fi
     ;;
   inspect)
     name="$4"
+    if [[ "$name" == jsu-check-* ]]; then
+      if grep -qxF -- "$name" "$F/containers" 2>/dev/null; then echo true; exit 0; fi
+      echo "No such object: $name" >&2
+      exit 1
+    fi
     if [[ -e "$F/absent-$name" ]]; then echo "No such object: $name" >&2; exit 1; fi
     case "$3" in
       '{{.State.Running}}')
@@ -116,7 +126,11 @@ case "$1" in
     esac
     ;;
   image) [[ ! -e "$F/no-image" ]] || exit 1 ;;
-  pull) [[ ! -e "$F/pull-fail" ]] || { echo 'pull failed' >&2; exit 1; } ;;
+  pull)
+    if [[ -e "$F/pull-hang" ]]; then exec "$(cat "$F/real-sleep")" 60; fi
+    if [[ -e "$F/pull-slow" ]]; then "$(cat "$F/real-sleep")" 2; fi
+    [[ ! -e "$F/pull-fail" ]] || { echo 'pull failed' >&2; exit 1; }
+    ;;
   ps) cat "$F/containers" 2>/dev/null || true ;;
   rm)
     for a in "$@"; do
@@ -138,7 +152,23 @@ case "$1" in
       esac
       prev="$a"
     done
+    if [[ "$tool" == promtool ]]; then
+      for a in "$@"; do
+        case "$a" in
+          type=bind,source=*,target=/etc/prometheus/prometheus.yml,readonly)
+            a="${a#type=bind,source=}"
+            cat "${a%%,target=*}" > "$F/promtool-config" ;;
+        esac
+      done
+    fi
+    if [[ "$tool" == promtail && -e "$F/promtail-never-starts" ]]; then exit 124; fi
     printf '%s\n' "$name" >> "$F/containers"
+    # A client that forwards TERM to a PID 1 that ignores it: only KILL ends it.
+    if [[ -e "$F/deaf-$tool" ]]; then
+      touch "$F/started"
+      trap '' TERM
+      exec "$(cat "$F/real-sleep")" 25
+    fi
     if [[ -e "$F/hang-$tool" ]]; then
       touch "$F/started"
       exec "$(cat "$F/real-sleep")" 60
@@ -184,7 +214,12 @@ EOF
 {
   printf '#!/bin/bash\nF=%q\nREAL=%q\n' "$F" "$REAL_TIMEOUT"
   cat <<'EOF'
-if [[ -e "$F/short-timeout" && " $* " == *' docker run '* ]]; then shift; set -- 2 "$@"; fi
+if [[ " $* " == *' docker pull '* ]]; then
+  if [[ "$1" == -k ]]; then echo "$3" >> "$F/pull-limits"; else echo "$1" >> "$F/pull-limits"; fi
+fi
+if [[ -e "$F/short-timeout" && ( " $* " == *' docker run '* || " $* " == *' docker pull '* ) ]]; then
+  if [[ "$1" == -k ]]; then shift 3; set -- -k 1 2 "$@"; else shift; set -- 2 "$@"; fi
+fi
 exec "$REAL" "$@"
 EOF
 } > "$BIN/timeout"
@@ -916,6 +951,101 @@ for args in '--preflight' '--preflight 1.1.0' '--preflight main' '--preflight v1
   run_ur $args
   expect_rc 64
 done
+end
+
+# =======================================================
+#              HUNG CHECKS AND FALSE PASSES
+# =======================================================
+
+pf_begin 'a check whose client ignores TERM is killed, and the run ends'
+pf_release
+touch "$F/deaf-nginx" "$F/short-timeout"
+started=$SECONDS
+run_ur --preflight v1.1.0
+(( SECONDS - started < 20 )) || fail "the run took $(( SECONDS - started ))s, so it waited for a client that ignored TERM"
+expect_waits 'nginx check did not finish'
+end
+
+pf_begin 'a stop never goes through the client to a PID 1 that can ignore it'
+pf_release
+run_ur --preflight v1.1.0
+expect_passed
+[[ "$(grep -c '^run .*--sig-proxy=false' "$F/docker.log")" == 6 ]] || fail 'a check runs with the signal proxy on'
+end
+
+for tool_conf in nginx:nginx/nginx.conf squid:squid/squid.conf; do
+  pf_begin "refused: ${tool_conf%%:*}'s main config is on the host but not in the release"
+  pf_release
+  printf 'a file only the host has\n' > "$STACK/${tool_conf#*:}.host"
+  sed -i "s|\"$STACK/${tool_conf#*:}\"|\"$STACK/${tool_conf#*:}.host\"|" "$F/model.json"
+  run_ur --preflight v1.1.0
+  expect_refused "${tool_conf%%:*} .*not mounted from the release"
+  end
+done
+
+pf_begin 'waits: a Promtail that never started is no pass'
+pf_release
+touch "$F/promtail-never-starts"
+run_ur --preflight v1.1.0
+expect_waits 'promtail check never started'
+end
+
+pf_begin 'every Compose call on the model enables every profile'
+pf_release
+run_ur --preflight v1.1.0
+expect_passed
+[[ "$(grep -c "^compose .*config --format json" "$F/docker.log")" == 2 ]] || fail 'Compose did not build the model twice'
+! grep "^compose .*config" "$F/docker.log" | grep -qvF -- '--profile * config' || fail 'a Compose call left a profile out'
+end
+
+pf_begin 'passes: a file tracked with its own example is no host-only file'
+printf 'tracked\n' > "$WORK/squid/new.conf"
+printf 'example\n' > "$WORK/squid/new.conf.example"
+pf_release
+run_ur --preflight v1.1.0
+expect_passed
+end
+
+pf_begin "the checks read the release's copy of a file tracked with its own example"
+printf 'global: {from: the-release}\n' > "$WORK/prometheus/prometheus.yml"
+printf 'example\n' > "$WORK/prometheus/prometheus.yml.example"
+pf_release
+run_ur --preflight v1.1.0
+expect_passed
+grep -qF 'the-release' "$F/promtool-config" 2>/dev/null || fail "promtool read the host's copy"
+end
+
+pf_begin 'waits: Compose hangs while it prints the model'
+pf_release
+touch "$F/compose-hang-json-1"
+run_ur --preflight v1.1.0
+expect_waits 'Compose did not answer'
+end
+
+pf_begin 'waits: Compose hangs while the mask check reads the model'
+pf_release
+touch "$F/compose-hang-json-2"
+run_ur --preflight v1.1.0
+expect_waits 'Compose did not answer'
+end
+
+pf_begin 'waits: after a pull that used up the time, no other image is tried'
+pf_release
+touch "$F/changed-nginx" "$F/changed-squid" "$F/no-image" "$F/pull-hang" "$F/short-timeout"
+run_ur --preflight v1.1.0
+expect_waits 'could not pull nginx:alpine'
+expect_warn 'could not pull ubuntu/squid:latest'
+[[ "$(grep -c '^pull ' "$F/docker.log")" == 1 ]] || fail "$(grep -c '^pull ' "$F/docker.log") pulls ran after the time was used up"
+end
+
+pf_begin 'the pull limit is one budget for the whole run'
+pf_release
+touch "$F/changed-nginx" "$F/changed-squid" "$F/no-image" "$F/pull-slow"
+run_ur --preflight v1.1.0
+expect_passed
+mapfile -t limits < "$F/pull-limits"
+[[ "${#limits[@]}" == 2 ]] || fail "${#limits[@]} pulls ran, not 2"
+(( ${limits[1]:-900} < ${limits[0]:-0} )) || fail "the second pull got ${limits[1]:-none} seconds after the first got ${limits[0]:-none}"
 end
 
 echo

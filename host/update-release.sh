@@ -76,6 +76,8 @@ PF_TOOL_TIMEOUT=120
 PF_PULL_TIMEOUT=900
 PF_QUERY_TIMEOUT=30
 PF_PROMTAIL_SECONDS=15
+# Seconds a timed-out call gets to end on TERM before KILL, so no call can outlast its limit.
+PF_KILL_AFTER=10
 # How many refusals reach the log and Discord; the detail file keeps all of them.
 PF_MAX_LINES=20
 
@@ -499,6 +501,7 @@ save_notices() {
 
 PF_V=''; PF_COMMIT=''; PF_DIR=''; PF_TREE=''; PF_CONF=''; PF_CHILD=''; PF_DOCKER_ROOT=''
 PF_RESULT=''; PF_IMAGE=''; PF_REFUSED=0; PF_WAITS=0; PF_EXTRACTED=0; PF_HOST_BAD=0
+PF_PULL_DEADLINE=0
 PF_ARGS=(); PF_HOSTS=()
 
 pf_refuse() {
@@ -520,7 +523,7 @@ pf_wait() {
 pf_docker() {
   local secs="$1"
   shift
-  timeout "$secs" env -i PATH="$PATH" HOME=/root LC_ALL=C docker "$@"
+  timeout -k "$PF_KILL_AFTER" "$secs" env -i PATH="$PATH" HOME=/root LC_ALL=C docker "$@"
 }
 
 # A Docker call that can take long, its output in the detail file. It runs in the background so
@@ -528,11 +531,17 @@ pf_docker() {
 pf_long() {
   local secs="$1" rc=0
   shift
-  timeout "$secs" env -i PATH="$PATH" HOME=/root LC_ALL=C docker "$@" >> "$PF_DIR/detail" 2>&1 < /dev/null &
+  timeout -k "$PF_KILL_AFTER" "$secs" env -i PATH="$PATH" HOME=/root LC_ALL=C docker "$@" \
+    >> "$PF_DIR/detail" 2>&1 < /dev/null &
   PF_CHILD=$!
   wait "$PF_CHILD" || rc=$?
   PF_CHILD=''
   return "$rc"
+}
+
+# True when status $1 is that of a call `timeout` ended, by TERM or by the KILL after it.
+pf_timed_out() {
+  (( $1 == 124 || $1 == 137 ))
 }
 
 # Remove every throwaway container. Killing `docker run` leaves its container running.
@@ -685,7 +694,7 @@ pf_check_cron() {
   for f in "$PF_TREE"/host/cron.d/*; do
     [[ -f "$f" ]] || continue
     found=1
-    out="$( trap - ERR; set +e; cd "$PF_TREE" && crond_problems "host/cron.d/${f##*/}" )" || out="$out"
+    out="$( trap - ERR; set +e; cd "$PF_TREE" && crond_problems "host/cron.d/${f##*/}" )" || true
     while IFS= read -r line; do
       if [[ -n "$line" ]]; then pf_refuse "cron: $line"; fi
     done <<< "$out"
@@ -705,7 +714,8 @@ pf_check_units() {
     [[ -f "$f" ]] || continue
     unit="$dir/${f##*/}"
     sed "s|/srv/jelly-stack/|$PF_TREE/|g" "$f" > "$unit"
-    if ! timeout "$PF_TOOL_TIMEOUT" systemd-analyze verify --recursive-errors=one "$unit" >> "$PF_DIR/detail" 2>&1; then
+    if ! timeout -k "$PF_KILL_AFTER" "$PF_TOOL_TIMEOUT" systemd-analyze verify --recursive-errors=one "$unit" \
+         >> "$PF_DIR/detail" 2>&1; then
       pf_refuse "systemd-analyze rejects $(clean "${f##*/}")"
     fi
   done
@@ -741,14 +751,15 @@ pf_check_env() {
   fi
 }
 
-# Check 6. Every tracked X.example outside host/ stands for a host-only file X, so a release that
-# adds one is covered. The live copy goes into the scratch tree for the config checks.
+# Check 6. A tracked X.example outside host/ stands for a host-only file X, so a release that adds
+# one is covered, unless the release tracks X itself. The live copy goes into the scratch tree for
+# the config checks.
 pf_check_host_files() {
   local f rel
   while IFS= read -r -d '' f; do
     rel="${f#"$PF_TREE"/}"
     rel="${rel%.example}"
-    [[ "$rel" != .env && "$rel" != host/* ]] || continue
+    [[ "$rel" != .env && "$rel" != host/* && ! -e "$PF_TREE/$rel" ]] || continue
     if [[ ! -f "$STACK_DIR/$rel" ]]; then
       pf_refuse "the host-only file $(clean "$rel") is missing"
     elif ! cp -- "$STACK_DIR/$rel" "$PF_TREE/$rel" 2>> "$PF_DIR/detail"; then
@@ -924,28 +935,41 @@ pf_check_mounts() {
   done < "$PF_DIR/model"
 }
 
+# Pipe Compose's model into the Python file $1, with its output in file $2. Returns 124 when
+# Compose timed out: pipefail alone would report the parser's failure on the cut-off model.
+pf_model_into() {
+  local script="$1" out="$2"
+  if pf_compose "$PF_TREE" config --format json 2>> "$PF_DIR/detail" |
+     python3 -I "$script" >> "$out" 2>> "$PF_DIR/detail"; then
+    return 0
+  else
+    local -a status=("${PIPESTATUS[@]}")
+    if pf_timed_out "${status[0]}"; then return 124; fi
+    return 1
+  fi
+}
+
 # Checks 15 to 18. The mask checker comes from the installed release, so a release cannot weaken
 # its own check; only the bootstrap, with nothing installed, uses the release's.
 pf_check_compose() {
   local installed_commit="$1" rc=0
   pf_compose "$PF_TREE" config -q >> "$PF_DIR/detail" 2>&1 || rc=$?
-  if (( rc == 124 )); then pf_wait "Compose did not answer"; return 0; fi
+  if pf_timed_out "$rc"; then pf_wait "Compose did not answer"; return 0; fi
   if (( rc != 0 )); then
     pf_refuse "Compose cannot load the release with this host's .env"
     return 0
   fi
   if [[ -n "$installed_commit" ]]; then
     pf_compose "$STACK_DIR" config -q >> "$PF_DIR/detail" 2>&1 || rc=$?
-    if (( rc == 124 )); then pf_wait "Compose did not answer"; return 0; fi
+    if pf_timed_out "$rc"; then pf_wait "Compose did not answer"; return 0; fi
     if (( rc != 0 )); then
       pf_refuse "Compose cannot load the installed Compose files, which a rollback needs"
       return 0
     fi
   fi
   pf_write_parser
-  pf_compose "$PF_TREE" config --format json 2>> "$PF_DIR/detail" |
-    python3 -I "$PF_DIR/model.py" > "$PF_DIR/model" 2>> "$PF_DIR/detail" || rc=$?
-  if (( rc == 124 )); then pf_wait "Compose did not answer"; return 0; fi
+  pf_model_into "$PF_DIR/model.py" "$PF_DIR/model" || rc=$?
+  if pf_timed_out "$rc"; then pf_wait "Compose did not answer"; return 0; fi
   if (( rc != 0 )); then
     pf_refuse "Compose's model has no services or no mounts, or cannot be read"
     return 0
@@ -956,9 +980,8 @@ pf_check_compose() {
     pf_refuse "the backup image mask cannot be checked: no check-image-mask.py"
     return 0
   fi
-  pf_compose "$PF_TREE" config --format json 2>> "$PF_DIR/detail" |
-    python3 -I "$PF_DIR/mask.py" >> "$PF_DIR/detail" 2>&1 || rc=$?
-  if (( rc == 124 )); then pf_wait "Compose did not answer"; return 0; fi
+  pf_model_into "$PF_DIR/mask.py" "$PF_DIR/detail" || rc=$?
+  if pf_timed_out "$rc"; then pf_wait "Compose did not answer"; return 0; fi
   if (( rc != 0 )); then
     pf_refuse "a service could reach the backup image without its empty read-only mask"
   fi
@@ -979,6 +1002,23 @@ pf_mounts() {
       PF_ARGS+=(--mount "type=bind,source=$src,target=$dst,readonly")
     fi
   done < "$PF_DIR/model"
+}
+
+# Pull IMAGE into PF_IMAGE within what is left of the run's one pull budget, or wait. A pull that
+# ran out of time uses up the budget, so a stuck registry costs the limit once.
+pf_pull() {
+  local image="$1" left rc=0
+  if (( PF_PULL_DEADLINE == 0 )); then PF_PULL_DEADLINE=$(( SECONDS + PF_PULL_TIMEOUT )); fi
+  left=$(( PF_PULL_DEADLINE - SECONDS ))
+  if (( left > 0 )); then
+    pf_long "$left" pull "$image" || rc=$?
+    if (( rc == 0 )); then
+      PF_IMAGE="$image"
+      return 0
+    fi
+    if pf_timed_out "$rc"; then PF_PULL_DEADLINE=-1; fi
+  fi
+  pf_wait "could not pull $(clean "$image") within $PF_PULL_TIMEOUT seconds"
 }
 
 # Set PF_IMAGE to what SERVICE's check runs in: the image its container runs while the name is
@@ -1006,11 +1046,7 @@ pf_image() {
     PF_IMAGE="$image"
     return 0
   fi
-  if pf_long "$PF_PULL_TIMEOUT" pull "$image"; then
-    PF_IMAGE="$image"
-    return 0
-  fi
-  pf_wait "could not pull $(clean "$image") within $PF_PULL_TIMEOUT seconds"
+  pf_pull "$image"
 }
 
 # NAME, which config FILE resolves when it loads, as a stub address for the check. A stopped
@@ -1033,19 +1069,28 @@ pf_host() {
 }
 
 # Run one check in a throwaway container: no network, nothing to Docker's log, which Promtail
-# ships, and no pull. MODE is `exits` for a tool that ends, `stays` for one that runs on when it
-# works. Docker's own options come before --, the tool's arguments after it.
+# ships, and no pull. A stop ends the client and never goes to the container's PID 1, which can
+# ignore it; the sweep removes the container. MODE is `exits` for a tool that ends, `stays` for
+# one that runs on when it works. CONFIG is the path the tool reads: without the release's file
+# there, nginx and Squid would pass on the default in their image. Docker's own options come
+# before --, the tool's arguments after it.
 pf_tool() {
-  local tool="$1" service="$2" live="$3" mode="$4" rc=0 secs="$PF_TOOL_TIMEOUT"
-  local waits="$PF_WAITS" refused="$PF_REFUSED"
+  local tool="$1" service="$2" live="$3" mode="$4" config="$5" rc=0 secs="$PF_TOOL_TIMEOUT" state
+  local waits="$PF_WAITS" refused="$PF_REFUSED" name="jsu-check-$$-$1"
   local -a opts=()
-  shift 4
+  shift 5
   while [[ "$1" != -- ]]; do
     opts+=("$1")
     shift
   done
   shift
   pf_mounts "$service" "$live"
+  if [[ "${PF_ARGS[*]}" != *",target=$config,readonly"* ]]; then
+    pf_refuse "$tool cannot be checked: $config is not mounted from the release"
+    PF_HOSTS=()
+    PF_HOST_BAD=0
+    return 0
+  fi
   pf_image "$service"
   if (( PF_HOST_BAD || PF_WAITS > waits || PF_REFUSED > refused )) || [[ -z "$PF_IMAGE" ]]; then
     PF_HOSTS=()
@@ -1053,9 +1098,17 @@ pf_tool() {
     return 0
   fi
   if [[ "$mode" == stays ]]; then secs="$PF_PROMTAIL_SECONDS"; fi
-  pf_long "$secs" run --rm --name "jsu-check-$$-$tool" --network none --pull never --log-driver none \
+  pf_long "$secs" run --rm --name "$name" --network none --pull never --log-driver none --sig-proxy=false \
     --security-opt no-new-privileges "${PF_HOSTS[@]}" "${PF_ARGS[@]}" "${opts[@]}" "$PF_IMAGE" "$@" || rc=$?
   PF_HOSTS=()
+  # The timeout alone proves nothing: Docker may still have been creating the container.
+  if [[ "$mode:$rc" == stays:124 ]]; then
+    state="$(pf_docker "$PF_QUERY_TIMEOUT" inspect -f '{{.State.Running}}' "$name" 2>/dev/null)" || state=""
+    if [[ "$state" != true ]]; then
+      pf_wait "the $tool check never started"
+      return 0
+    fi
+  fi
   case "$mode:$rc" in
     exits:0|stays:124) ;;
     *:124|*:137) pf_wait "the $tool check did not finish within $secs seconds" ;;
@@ -1073,16 +1126,19 @@ pf_check_configs() {
                   "$PF_TREE"/nginx/nginx.conf "$PF_TREE"/nginx/conf.d/*.conf 2>/dev/null | sort -u || true); do
     pf_host "$name" nginx.conf
   done
-  pf_tool nginx nginx nginx/certs exits --entrypoint nginx -- -t
+  pf_tool nginx nginx nginx/certs exits /etc/nginx/nginx.conf --entrypoint nginx -- -t
   for name in $(awk '$1 == "acl" && $3 == "src" { for (i = 4; i <= NF; i++) { if ($i ~ /^#/) break; if ($i ~ /^[A-Za-z][A-Za-z0-9_.-]*$/) print $i } }' \
                   "$PF_TREE/squid/squid.conf" 2>/dev/null | sort -u || true); do
     pf_host "$name" squid.conf
   done
-  pf_tool squid squid '' exits --entrypoint squid -- -k parse -f /etc/squid/squid.conf
-  pf_tool promtool prometheus '' exits --entrypoint promtool -- check config /etc/prometheus/prometheus.yml
-  pf_tool loki loki '' exits -- -config.file=/etc/loki/loki-config.yml -verify-config
-  pf_tool blackbox blackbox-exporter '' exits -- --config.file=/etc/blackbox-exporter/config.yml --config.check
-  pf_tool promtail promtail '' stays --tmpfs /positions -- -config.file=/etc/promtail/promtail-config.yml -dry-run
+  pf_tool squid squid '' exits /etc/squid/squid.conf --entrypoint squid -- -k parse -f /etc/squid/squid.conf
+  pf_tool promtool prometheus '' exits /etc/prometheus/prometheus.yml --entrypoint promtool -- \
+    check config /etc/prometheus/prometheus.yml
+  pf_tool loki loki '' exits /etc/loki/loki-config.yml -- -config.file=/etc/loki/loki-config.yml -verify-config
+  pf_tool blackbox blackbox-exporter '' exits /etc/blackbox-exporter/config.yml -- \
+    --config.file=/etc/blackbox-exporter/config.yml --config.check
+  pf_tool promtail promtail '' stays /etc/promtail/promtail-config.yml --tmpfs /positions -- \
+    -config.file=/etc/promtail/promtail-config.yml -dry-run
 }
 
 # Test verified release V at COMMIT and set PF_RESULT to passed, refused or waits. INSTALLED and
@@ -1092,6 +1148,7 @@ preflight() {
   local v="$1" commit="$2" installed="$3" installed_commit="$4"
   STEP='PREFLIGHT'
   PF_V="$v"; PF_COMMIT="$commit"; PF_REFUSED=0; PF_WAITS=0; PF_EXTRACTED=0; PF_RESULT=''; PF_CONF=''
+  PF_PULL_DEADLINE=0
   rm -rf -- "$STATE_DIR"/.preflight.*
   PF_DIR="$(mktemp -d "$STATE_DIR/.preflight.XXXXXXXX")"
   PF_TREE="$PF_DIR/tree"
