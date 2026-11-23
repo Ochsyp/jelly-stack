@@ -83,7 +83,7 @@ firewall, including the boot unit's, also serialises on `/run/jelly-stack-firewa
 | When | Job |
 |---|---|
 | 03:00 | image-backup: live, bootable image of the system disk (root and boot, without `downloads.img`) to `/mnt/media/.image-backup/pi.img` on the USB disk, plus a weekly copy beside it (the newest three kept) |
-| 04:57 | `update-release.sh`, the installed copy in `/usr/local/lib/jelly-stack/`: checks the newest release the owner sealed (it reports only, for now; see `docs/releases.md`) |
+| 04:57 | `update-release.sh`, the installed copy in `/usr/local/lib/jelly-stack/`: checks the newest release the owner sealed and tests it against the host (it reports only, for now; see `docs/releases.md`) |
 | 05:07 | `update-containers.sh`: pull and rebuild images, recreate containers, refresh the firewall |
 | 06:00 | `update-host.sh`: apt upgrade |
 | Every 3 minutes | `squid-watchdog.sh` |

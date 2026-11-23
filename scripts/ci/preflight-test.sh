@@ -40,7 +40,7 @@ EOF
   printf '[Service]\nType=oneshot\nExecStart=/srv/jelly-stack/host/job.sh\n' > "$WORK/host/demo.service"
   sed "s|^FOLDER = .*|FOLDER = \"$R/mnt/media/.image-backup\"|" "$ROOT/scripts/ci/check-image-mask.py" \
     > "$WORK/scripts/ci/check-image-mask.py"
-  printf 'stream { upstream t { server tdarr:8266; } }\n' > "$WORK/nginx/nginx.conf"
+  printf 'stream {\n  upstream t {\n    server tdarr:8266;\n  }\n}\n' > "$WORK/nginx/nginx.conf"
   printf '# a vhost\n' > "$WORK/nginx/conf.d/a.conf"
   printf 'acl localnet src 172.20.0.0/16\nacl tdarr src tdarr\nacl grafana src grafana\n' > "$WORK/squid/squid.conf"
   printf 'global: {}\n' > "$WORK/prometheus/prometheus.yml"
@@ -52,6 +52,7 @@ EOF
            squid/subtitle_domains.txt squid/torrent_domains.txt; do
     printf 'example\n' > "$WORK/$f.example"
   done
+  chmod +x "$WORK/host/job.sh"
   g -C "$WORK" add -A
   g -C "$WORK" update-index --chmod=+x host/job.sh
 }

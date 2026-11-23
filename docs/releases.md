@@ -2,8 +2,8 @@
 
 The host installs only releases the owner sealed. This page says what that means, what the host
 checks, and how to see what it does. It grows with the updater: this version of
-`host/update-release.sh` checks releases and reports what it would install; installing comes in
-a later version.
+`host/update-release.sh` checks releases, tests them against the host and reports what it would
+install; installing comes in a later version.
 
 ## How a release reaches the host
 
@@ -66,12 +66,68 @@ list. Its notice ends there, or once a newer release is installed. Never move or
 the host stops on a moved tag it has seen. If `seen-tags` is lost, the next run checks the
 installed release again and writes its tags back.
 
+## The preflight
+
+Before a release counts as ready, the host tests it on a scratch copy while the stack keeps
+running. The nightly run does this for the release it chose; a major, a held or a skipped release
+gets no preflight. There are three outcomes:
+
+| Outcome | Means | You see |
+|---|---|---|
+| Passed | The release fits this host | The completion line says `vX.Y.Z ready` |
+| Refused | The release or the host has a problem | One `[ERROR]` per problem, which pages |
+| Waiting | The host is busy or Docker does not answer | A `[WARN]`; after two nights the stale alert pages |
+
+A refused or waiting release is not put on the failed list. It is tested again each night, so
+fixing the host is all you need to do.
+
+The checks, in order. The file and host checks all run, so one night shows every problem. The
+Compose and config checks run only when those pass.
+
+1. The release extracts whole, with no symlink or submodule.
+2. Every `.sh` file passes `bash -n`.
+3. cron would read its file in `host/cron.d` and find every script it names.
+4. `systemd-analyze verify` accepts the units.
+5. `.env` has every key of the release's `.env.example` and points `DOCKERCONFDIR` at the stack
+   folder. An empty value only warns. Messages name keys, never values.
+6. Each host-only file exists: every tracked `X.example` outside `host/` stands for a file `X`.
+7. Each path in `host/required-paths` exists.
+8. At least 2 GiB are free on the stack's disk and 5 GiB on Docker's.
+9. Compose is 2.8.0 or later, and python3 is there.
+10. The installed updater is the installed release's copy.
+11. HEAD is the recorded commit.
+12. No tracked file was changed on the host.
+13. The release adds no file the host already has; that file stays untouched.
+14. No file the release deletes is one it now ignores, since the install would delete the host's
+    copy. Move such a file by hand first.
+15. Compose loads the release with the real `.env`.
+16. Compose loads the installed files, which a rollback needs.
+17. Every host path a service mounts exists on the host or in the release.
+18. Every service that reaches the media disk has the empty read-only mask over the backup image.
+19. to 24. `nginx -t`, `squid -k parse`, `promtool check config`, Loki's `-verify-config`,
+    blackbox's `--config.check` and Promtail's `-dry-run` accept the release's configs.
+
+At the bootstrap nothing is installed yet, so checks 10 to 14 and 16 are skipped.
+
+The config checks run in throwaway containers named `jsu-check-*`, from the images the stack runs.
+They have no network, get the configs read-only, write nothing to Docker's log, and are removed
+afterwards, also after a timeout or a stop signal. Only an image whose name the release changed
+is pulled. No script from the release runs: check 18 uses the installed release's checker, and
+only the bootstrap uses the release's own.
+
+The run waits instead of refusing when a container that Squid or nginx names is stopped, when a
+changed image cannot be pulled within 15 minutes, or when Docker or a check does not answer.
+
+Tool messages can quote domains or `.env` values, so they never reach the log or Discord. They go
+to `/var/lib/jelly-stack/preflight-detail`, which only root reads.
+
 ## Commands
 
 | Command | Does |
 |---|---|
 | `sudo /usr/local/lib/jelly-stack/update-release.sh --check` | The nightly check, by hand |
-| `sudo /usr/local/lib/jelly-stack/update-release.sh --status` | What is installed, held, skipped or failed; changes nothing |
+| `sudo /usr/local/lib/jelly-stack/update-release.sh --preflight vX.Y.Z` | Test a sealed release against this host; installs nothing. Exit 0 passed, 1 refused, 75 waiting |
+| `sudo /usr/local/lib/jelly-stack/update-release.sh --status` | What is installed, held, skipped or failed, and the last preflight; changes nothing |
 | `sudo /usr/local/lib/jelly-stack/update-release.sh --record vX.Y.Z` | The bootstrap's last step: check the seal and record the version |
 
 cron runs the installed copy, never the one in the stack folder, so a release cannot change the
@@ -90,6 +146,8 @@ code that checks it.
 | `/var/lib/jelly-stack/seen-tags` | Every verified tag and the object it names |
 | `/var/lib/jelly-stack/notices` | The night each open warning was first raised |
 | `/var/lib/jelly-stack/failed`, `history` | Failed installs, and every record and install |
+| `/var/lib/jelly-stack/preflight-result` | The last preflight: version, outcome and time |
+| `/var/lib/jelly-stack/preflight-detail` | The last preflight's problems and tool output; root only |
 | `/var/log/update-release.log` | The log |
 
 ## Logs and alerts

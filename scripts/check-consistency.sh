@@ -192,74 +192,10 @@ script_problem() {
   fi
 }
 
-# Print one line per problem in the cron.d file $1. Debian's cron reads /etc/cron.d/NAME only
-# when NAME holds nothing but letters, digits, - and _, and it ignores the whole file when the
-# last line has no newline or a schedule is one it rejects. Each job names the user it runs as,
-# and a % that no single backslash escapes turns into a newline that cuts the command there. A
-# job that runs an installed copy in /usr/local/lib/jelly-stack/ needs the host/ script that
-# names that path as its INSTALLED_COPY.
-crond_problems() {
-  local file="$1" name rel path
-  name="$(basename "$file")"
-  [[ "$name" =~ ^[A-Za-z0-9_-]+$ ]] \
-    || echo "$name: cron skips a file whose name holds anything but letters, digits, - and _"
-  [[ -s "$file" && -z "$(tail -c 1 "$file")" ]] \
-    || echo "$name: empty, or no newline at the end, where cron ignores the whole file"
-  awk -v name="$name" '
-    # True when s is a number from lo to hi, or one of the names.
-    function num(s, lo, hi, names) {
-      if (s ~ /^[0-9]+$/) return s + 0 >= lo && s + 0 <= hi
-      return names != "" && index(names, " " tolower(s) " ") > 0
-    }
-    # True when the schedule field f is a list of values, ranges and steps cron accepts for lo
-    # to hi. A step needs * or a range before it, and a step of 0 is refused.
-    function field_ok(f, lo, hi, names,    n, items, i, r, s, ab) {
-      n = split(f, items, ",")
-      for (i = 1; i <= n; i++) {
-        r = items[i]; s = ""
-        if (index(r, "/")) {
-          s = substr(r, index(r, "/") + 1); r = substr(r, 1, index(r, "/") - 1)
-          if (s !~ /^[0-9]+$/ || s + 0 == 0) return 0
-        }
-        if (r == "*") continue
-        if (split(r, ab, "-") == 2) {
-          if (!num(ab[1], lo, hi, names) || !num(ab[2], lo, hi, names)) return 0
-          continue
-        }
-        if (s != "" || !num(r, lo, hi, names)) return 0
-      }
-      return n > 0
-    }
-    /^[[:space:]]*(#|$)/ { next }
-    /^[[:space:]]*[A-Za-z_][A-Za-z0-9_]*[[:space:]]*=/ { next }
-    {
-      head = ($1 ~ /^@/) ? 1 : 5
-      if (NF < head + 2) { print name ":" FNR ": a job needs its schedule, the user root and a command"; next }
-      if (head == 1 && $1 !~ /^@(reboot|yearly|annually|monthly|weekly|daily|midnight|hourly)$/ ||
-          head == 5 && !(field_ok($1, 0, 59, "") && field_ok($2, 0, 23, "") && field_ok($3, 1, 31, "") &&
-                         field_ok($4, 1, 12, " jan feb mar apr may jun jul aug sep oct nov dec ") &&
-                         field_ok($5, 0, 7, " sun mon tue wed thu fri sat ")))
-        print name ":" FNR ": a schedule cron rejects, and with it the whole file"
-      if ($(head + 1) != "root") print name ":" FNR ": runs as " $(head + 1) ", not root"
-      cmd = $0
-      for (i = 0; i <= head; i++) sub(/^[[:space:]]*[^[:space:]]+/, "", cmd)
-      # cron takes a backslash as escaping the next character only, so a % after an even run of
-      # backslashes is still bare.
-      if (cmd ~ /(^|[^\\])(\\\\)*%/) print name ":" FNR ": a bare % ends the command there; write \\%"
-    }' "$file"
-  while read -r rel; do
-    script_problem "$name" "$rel"
-  done < <(grep -v '^[[:space:]]*#' "$file" | grep -oE '/srv/jelly-stack/[A-Za-z0-9_./-]+\.sh' \
-             | sed 's|^/srv/jelly-stack/||' | sort -u)
-  while read -r path; do
-    rel="host/${path##*/}"
-    if [[ "$(sed -n 's/^INSTALLED_COPY="\(.*\)"$/\1/p' "$rel" 2>/dev/null)" != "$path" ]]; then
-      echo "$name runs $path, but no $rel names it as its INSTALLED_COPY"
-    else
-      script_problem "$name" "$rel"
-    fi
-  done < <(grep -v '^[[:space:]]*#' "$file" | grep -oE '/usr/local/lib/jelly-stack/[A-Za-z0-9_.-]+' | sort -u)
-}
+# crond_problems lives in the updater, which runs it on every release it tests. It calls the
+# script_problem above when it runs here.
+eval "$(sed -n '/^crond_problems() {$/,/^}$/p' host/update-release.sh)"
+declare -F crond_problems > /dev/null || fail "host/update-release.sh: no crond_problems function"
 
 # Write sample $1 with the content $2 and print how many problem lines crond_problems finds.
 crond_count() {
