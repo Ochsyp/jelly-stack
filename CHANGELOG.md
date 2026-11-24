@@ -188,6 +188,13 @@ Compared with the files the host runs now:
 - `validate.yml` starts on a push to `main` and on pull requests, so a push to a pull request's
   branch runs the checks once instead of twice. A branch without a pull request and a release tag
   no longer start it; `secret-scan.yml` still scans every push.
+- The release updater tells a lasting fault from a lost night by more than git's wording. After
+  a failed call whose message no list knows, it knocks on GitHub's port, sending nothing: no
+  answer is a night without network, a `[WARN]`; an answer means git fails while the network
+  works, a `[WARN]` on the first night and an `[ERROR]` from the second. A run that stops early
+  keeps the first night of every open notice (requests r15 and r16).
+- `update-release.sh --status` says when it cannot read `/etc/jelly-stack` or a file it shows,
+  instead of leaving the hold and skip lines out, and prints every stored line as plain text.
 
 ### Removed
 
@@ -201,6 +208,17 @@ Compared with the files the host runs now:
   replaces them.
 - Phase 22: the saved Jackett indexer settings in `examples/jackett/Indexers/`, which named the
   indexer sites. Jackett keeps its own settings on the host.
+
+### Fixed
+
+- The preflight waits instead of paging when Docker cannot say whether a container that nginx
+  or Squid names runs, or when a signal, such as a restart of Docker, ends a config check. Before,
+  the first counted as a missing container, and the second as a config the tool rejected.
+- The preflight refuses a release when git cannot list what it changes, or cannot tell whether a
+  file it deletes would become ignored; before, those errors were swallowed and the checks passed.
+- A preflight that stops before its end leaves `unfinished` as its result, so `--status` never
+  shows the outcome of an older run as this one's. A check that waits for a container no longer
+  pulls its image first.
 
 ### Security
 

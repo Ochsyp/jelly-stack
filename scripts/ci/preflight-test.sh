@@ -116,7 +116,8 @@ case "$1" in
       echo "No such object: $name" >&2
       exit 1
     fi
-    if [[ -e "$F/absent-$name" ]]; then echo "No such object: $name" >&2; exit 1; fi
+    if [[ -e "$F/inspect-fail-$name" ]]; then echo 'Error response from daemon: i/o timeout' >&2; exit 1; fi
+    if [[ -e "$F/absent-$name" ]]; then echo "Error: No such object: $name" >&2; exit 1; fi
     case "$3" in
       '{{.State.Running}}')
         if [[ -e "$F/stopped-$name" ]]; then echo false; else echo true; fi ;;
@@ -162,6 +163,8 @@ case "$1" in
       done
     fi
     if [[ "$tool" == promtail && -e "$F/promtail-never-starts" ]]; then exit 124; fi
+    # A container that TERM ended, as a restart of Docker ends every container.
+    if [[ -e "$F/term-$tool" ]]; then exit 143; fi
     printf '%s\n' "$name" >> "$F/containers"
     # A client that forwards TERM to a PID 1 that ignores it: only KILL ends it.
     if [[ -e "$F/deaf-$tool" ]]; then
@@ -279,6 +282,7 @@ EOF
 pf_begin() {
   local f
   begin "$1"
+  rm -f -- "$BIN/git"
   g -C "$WORK" clean -fdxq
   rm -rf -- "$F" "$SCRATCH/docker-root"
   mkdir -p "$F" "$SCRATCH/docker-root" "$R/mnt/media/.image-backup" "$STACK/nginx/certs" "$STACK/squid/log"
@@ -347,6 +351,42 @@ expect_waits() {
   [[ "$(result)" == 'v1.1.0 waits' ]] || fail "the result file says '$(result)'"
   expect_clean
   expect_no_secret
+}
+# Put a git in front of the real one that fails with status 128 for each subcommand named.
+git_fails() {
+  local sub
+  {
+    printf '#!/bin/bash\nF=%q\nREAL=%q\n' "$F" "$(command -v git)"
+    cat <<'EOF'
+for a in "$@"; do
+  if [[ -e "$F/git-fail-$a" ]]; then echo "fatal: a planted failure of $a" >&2; exit 128; fi
+done
+exec "$REAL" "$@"
+EOF
+  } > "$BIN/git"
+  chmod +x "$BIN/git"
+  for sub in "$@"; do touch "$F/git-fail-$sub"; done
+}
+# Start a preflight by hand, then send it TERM once a hung check has started.
+stop_when_started() {
+  local pid
+  bash "$COPY" --preflight v1.1.0 > "$SCRATCH/out" 2>&1 &
+  pid=$!
+  for _ in $(seq 150); do
+    [[ -e "$F/started" ]] && break
+    sleep 0.2
+  done
+  [[ -e "$F/started" ]] || fail 'the hung check never started'
+  kill -TERM "$pid" 2>/dev/null
+  for _ in $(seq 100); do
+    kill -0 "$pid" 2>/dev/null || break
+    sleep 0.2
+  done
+  if kill -0 "$pid" 2>/dev/null; then
+    fail 'the run did not stop within 20s of the signal'
+    kill -KILL "$pid" 2>/dev/null
+  fi
+  wait "$pid" 2>/dev/null
 }
 docker_log_has() { grep -qF -- "$1" "$F/docker.log" 2>/dev/null; }
 no_docker_run() { ! grep -q '^run ' "$F/docker.log" 2>/dev/null || fail 'a throwaway container ran'; }
@@ -835,23 +875,7 @@ end
 pf_begin 'clean-up: a stop signal ends a hung check and removes its container'
 pf_release
 touch "$F/hang-squid"
-bash "$COPY" --preflight v1.1.0 > "$SCRATCH/out" 2>&1 &
-pid=$!
-for _ in $(seq 150); do
-  [[ -e "$F/started" ]] && break
-  sleep 0.2
-done
-[[ -e "$F/started" ]] || fail 'the hung check never started'
-kill -TERM "$pid" 2>/dev/null
-for _ in $(seq 100); do
-  kill -0 "$pid" 2>/dev/null || break
-  sleep 0.2
-done
-if kill -0 "$pid" 2>/dev/null; then
-  fail 'the run did not stop within 20s of the signal'
-  kill -KILL "$pid" 2>/dev/null
-fi
-wait "$pid" 2>/dev/null
+stop_when_started
 expect_clean
 expect_no_secret
 end
@@ -1057,6 +1081,66 @@ expect_passed
 mapfile -t limits < "$F/pull-limits"
 [[ "${#limits[@]}" == 2 ]] || fail "${#limits[@]} pulls ran, not 2"
 (( ${limits[1]:-900} < ${limits[0]:-0} )) || fail "the second pull got ${limits[1]:-none} seconds after the first got ${limits[0]:-none}"
+end
+
+# =======================================================
+#              FAULTS THAT LOOK LIKE OTHERS
+# =======================================================
+
+pf_begin 'waits: Docker cannot say whether a container Squid names runs'
+pf_release
+touch "$F/inspect-fail-grafana"
+run_ur --preflight v1.1.0
+expect_waits 'Docker cannot say whether container grafana runs'
+end
+
+pf_begin 'waits, not refused: Docker cannot say whether a container no service provides exists'
+printf 'acl ghost src ghost\n' >> "$WORK/squid/squid.conf"
+pf_release
+touch "$F/inspect-fail-ghost"
+run_ur --preflight v1.1.0
+expect_waits 'Docker cannot say whether container ghost runs'
+end
+
+pf_begin 'waits: a check that TERM ended is no rejected config'
+pf_release
+touch "$F/term-squid"
+run_ur --preflight v1.1.0
+expect_waits 'the squid check was stopped by a signal'
+end
+
+pf_begin 'refused: git cannot list what the release changes'
+pf_release
+git_fails diff
+run_ur --preflight v1.1.0
+expect_refused 'the files the release changes cannot be listed'
+end
+
+pf_begin 'refused: git cannot tell whether a deleted file would become ignored'
+g -C "$WORK" rm -q README.md
+pf_release
+git_fails check-ignore
+run_ur --preflight v1.1.0
+expect_refused 'cannot tell whether the files the release deletes would become ignored'
+end
+
+pf_begin 'a stopped run leaves no old pass for --status to show'
+pf_release
+run_ur --preflight v1.1.0
+[[ "$(result)" == 'v1.1.0 passed' ]] || fail "the first run's result file says '$(result)'"
+touch "$F/hang-squid"
+stop_when_started
+[[ "$(result)" == 'v1.1.0 unfinished' ]] || fail "after a stopped run the result file says '$(result)'"
+run_ur --status
+expect_out 'preflight: v1.1.0 unfinished'
+end
+
+pf_begin 'no image is pulled for a check that waits for a container'
+pf_release
+touch "$F/stopped-grafana" "$F/changed-squid" "$F/no-image"
+run_ur --preflight v1.1.0
+expect_waits 'container grafana is not running'
+! grep -q '^pull ubuntu/squid' "$F/docker.log" || fail 'an image was pulled for a check that cannot run'
 end
 
 echo

@@ -56,11 +56,17 @@ GOOD_SIGNATURE_RE='^Good "git" signature for maintainer with [^ ]+ key SHA256:'
 # sealed; a hold or a pending major gets six, so a freeze cannot stay quiet for good.
 UNSEALED_NIGHTS=2
 PENDING_NIGHTS=6
+# A git call that fails while GitHub's port answers warns once and pages from the second night,
+# so one hiccup at GitHub does not page.
+FAULT_NIGHTS=1
 # How long, in seconds, a git call may take; only network calls come near it.
 NETWORK_TIMEOUT=300
+# How long, in seconds, the knock on GitHub's port may take after a failed call.
+PROBE_TIMEOUT=10
 # Text in git's output that marks a lasting fault, not a lost night: the host key, the deploy key
-# or the access changed, or the checkout cannot take a ref. Such a failure logs an [ERROR]. Any
-# other failed network call logs a [WARN], and the stale rule pages when that lasts.
+# or the access changed, or the checkout cannot take a ref. Such a failure logs an [ERROR] at once.
+# For any other failed network call, a knock on GitHub's port tells a night without network from
+# a fault this list does not know (git_failed).
 LASTING_FAILURE_RE='Host key verification failed|IDENTIFICATION HAS CHANGED|Permission denied|UNPROTECTED PRIVATE KEY|Load key|[Rr]epository not found|[Aa]uthentication failed|[Cc]ertificate|cannot lock ref|No space left'
 # The nightly run tests a chosen release. scripts/ci/update-release-test.sh sets this to 0 in its
 # copy, whose cases are about which release is chosen.
@@ -223,6 +229,36 @@ git_r() {
       -c gpg.ssh.program=ssh-keygen -c gpg.ssh.allowedSignersFile="$ETC_DIR/allowed_signers" "$@"
 }
 
+# True when GitHub's port for the remote's transport takes a connection. It sends nothing: the
+# socket closes as the shell ends. The remote file names only github.com.
+port_answers() {
+  local port=22
+  if [[ "$TRANSPORT" == https ]]; then port=443; fi
+  # shellcheck disable=SC2016  # $1 and $2 belong to the inner shell.
+  timeout -k 2 "$PROBE_TIMEOUT" bash -c 'exec 3<> "/dev/tcp/$1/$2"' port-probe github.com "$port" 2>/dev/null
+}
+
+# Log why a network call of git failed, from its output OUT and its log TAG. Text of a lasting
+# fault is an [ERROR] with LASTING. A port that does not answer either is a night without network,
+# a [WARN] with LOST. A port that answers means git fails for a reason no list knows: a notice
+# that pages from the second night. ACTION names what git could not do.
+git_failed() {
+  local out="$1" tag="$2" lasting="$3" lost="$4" action="$5"
+  if [[ "$out" =~ $LASTING_FAILURE_RE ]]; then
+    error "$lasting"
+  elif ! port_answers; then
+    warn "$lost"
+  else
+    notice "git fails $COMPONENT" "$FAULT_NIGHTS" \
+      "$COMPONENT: GitHub answers, but git could not $action (see the [$tag] lines); no release check until that is fixed"
+  fi
+}
+
+# True when the installed updater is the copy of host/update-release.sh at COMMIT.
+installed_copy_matches() {
+  cmp -s <(git_r -C "$STACK_DIR" show "$1:host/update-release.sh" 2>/dev/null) "$INSTALLED_COPY"
+}
+
 # The files every run needs, checked before anything else. Root runs git in the checkout, so git
 # must accept it as root's (it refuses one another user owns), the run must be at its top, and no
 # one but root may write its .git or its config, which could make git run a program.
@@ -268,11 +304,10 @@ list_remote() {
   STEP='LIST'
   if ! out="$(git_r -C "$STACK_DIR" ls-remote "$REMOTE" 'refs/tags/v*' 'refs/tags/seal/v*' 2>&1)"; then
     while IFS= read -r ref; do [[ -z "$ref" ]] || info "[LIST] $ref"; done <<< "$out"
-    if [[ "$out" =~ $LASTING_FAILURE_RE ]]; then
-      error "$COMPONENT: the repository refused this host, or its host key changed (see the [LIST] lines); no release check until that is fixed"
-    else
-      warn "$COMPONENT: could not reach the repository; no release check tonight"
-    fi
+    git_failed "$out" LIST \
+      "$COMPONENT: the repository refused this host, or its host key changed (see the [LIST] lines); no release check until that is fixed" \
+      "$COMPONENT: could not reach the repository; no release check tonight" \
+      'list the repository'
     return 1
   fi
   while IFS=$'\t' read -r obj ref; do
@@ -343,11 +378,10 @@ fetch_release() {
   if ! run_logged FETCH git_r -C "$STACK_DIR" fetch --quiet --no-tags \
        --no-write-fetch-head "$REMOTE" refs/heads/main:refs/jsu/main \
        "refs/tags/v$v:refs/jsu/release" "refs/tags/seal/v$v:refs/jsu/seal"; then
-    if [[ "$RUN_OUT" =~ $LASTING_FAILURE_RE ]]; then
-      error "$COMPONENT: could not fetch v$v, and the cause lasts (see the [FETCH] lines); no release check until that is fixed"
-    else
-      warn "$COMPONENT: could not fetch v$v; no release check tonight"
-    fi
+    git_failed "$RUN_OUT" FETCH \
+      "$COMPONENT: could not fetch v$v, and the cause lasts (see the [FETCH] lines); no release check until that is fixed" \
+      "$COMPONENT: could not fetch v$v; no release check tonight" \
+      "fetch v$v"
     return 1
   fi
 }
@@ -478,10 +512,17 @@ notice() {
   fi
 }
 
-# Keep the notices this run raised, each with the night it was first raised; drop the rest.
+# Keep the notices this run raised, each with the night it was first raised. A run that reached
+# its end drops the rest. With `keep`, a run that stopped early keeps them too: it never got to
+# raise them, so their nights must not start over.
 save_notices() {
-  local key tmp="$STATE_DIR/.notices.new"
+  local key first tmp="$STATE_DIR/.notices.new"
   : > "$tmp"
+  if [[ "${1:-}" == keep && -f "$STATE_DIR/notices" ]]; then
+    while IFS=$'\t' read -r first key || [[ -n "$first" ]]; do
+      if [[ -n "$key" && -z "${RAISED[$key]+set}" ]]; then printf '%s\t%s\n' "$first" "$key" >> "$tmp"; fi
+    done < "$STATE_DIR/notices"
+  fi
   for key in "${!RAISED[@]}"; do
     printf '%s\t%s\n' "${RAISED[$key]}" "$key" >> "$tmp"
   done
@@ -853,9 +894,9 @@ pf_collides() {
 # Checks 10 to 14, against what is installed; the bootstrap has nothing installed yet. A path the
 # release deletes and now ignores counts, because the checkout would delete the host's file.
 pf_check_installed() {
-  local installed="$1" commit="$2" head changed status path
+  local installed="$1" commit="$2" head changed status path rc=0
   local -a deleted=()
-  if ! cmp -s <(git_r -C "$STACK_DIR" show "$commit:host/update-release.sh" 2>/dev/null) "$INSTALLED_COPY"; then
+  if ! installed_copy_matches "$commit"; then
     pf_refuse "the installed updater differs from v$installed's host/update-release.sh"
   fi
   head="$(git_r -C "$STACK_DIR" rev-parse HEAD 2>/dev/null)" || head=""
@@ -866,6 +907,11 @@ pf_check_installed() {
   if [[ -n "$changed" ]]; then
     pf_refuse "tracked files changed on the host: $(clean "$(cut -c4- <<< "$changed" | tr '\n' ' ')")"
   fi
+  if ! git_r -C "$STACK_DIR" diff --no-ext-diff --name-status --no-renames -z "$commit" "$PF_COMMIT" \
+       > "$PF_DIR/changes" 2>> "$PF_DIR/detail"; then
+    pf_refuse "the files the release changes cannot be listed"
+    return 0
+  fi
   while IFS= read -r -d '' status && IFS= read -r -d '' path; do
     if [[ "$status" == A ]]; then
       if pf_collides "$path" "$commit"; then
@@ -874,13 +920,18 @@ pf_check_installed() {
     elif [[ "$status" == D ]]; then
       deleted+=("$path")
     fi
-  done < <(git_r -C "$STACK_DIR" diff --no-ext-diff --name-status --no-renames -z "$commit" "$PF_COMMIT")
-  if (( ${#deleted[@]} )); then
-    while IFS= read -r path; do
-      pf_refuse "$(clean "$path") would become ignored, and the install would delete it"
-    done < <(printf '%s\n' "${deleted[@]}" | git_r -C "$PF_TREE" --git-dir="$STACK_DIR/.git" --work-tree="$PF_TREE" \
-               check-ignore --no-index --stdin 2>/dev/null || true)
+  done < "$PF_DIR/changes"
+  (( ${#deleted[@]} )) || return 0
+  # check-ignore exits 1 when it ignores none of them; only a higher status is a failure.
+  printf '%s\n' "${deleted[@]}" | git_r -C "$PF_TREE" --git-dir="$STACK_DIR/.git" --work-tree="$PF_TREE" \
+    check-ignore --no-index --stdin > "$PF_DIR/ignored" 2>> "$PF_DIR/detail" || rc=$?
+  if (( rc > 1 )); then
+    pf_refuse "git cannot tell whether the files the release deletes would become ignored"
+    return 0
   fi
+  while IFS= read -r path; do
+    pf_refuse "$(clean "$path") would become ignored, and the install would delete it"
+  done < "$PF_DIR/ignored"
 }
 
 # Compose on the files in folder $1 with the host's .env and every profile.
@@ -1051,15 +1102,19 @@ pf_image() {
 }
 
 # NAME, which config FILE resolves when it loads, as a stub address for the check. A stopped
-# container waits, because the real load would fail too. One that does not exist is fine only
-# when this release adds its service.
+# container waits, because the real load would fail too, and so does one Docker cannot answer
+# for. One that does not exist is fine only when this release adds its service.
 pf_host() {
-  local name="$1" file="$2" state
-  state="$(pf_docker "$PF_QUERY_TIMEOUT" inspect -f '{{.State.Running}}' "$name" 2>/dev/null)" || state=""
-  if [[ "$state" == true ]]; then
+  local name="$1" file="$2" state rc=0
+  state="$(pf_docker "$PF_QUERY_TIMEOUT" inspect -f '{{.State.Running}}' "$name" 2> "$PF_DIR/inspect-error")" || rc=$?
+  cat "$PF_DIR/inspect-error" >> "$PF_DIR/detail"
+  if (( rc == 0 )) && [[ "$state" == true ]]; then
     PF_HOSTS+=(--add-host "$name:127.0.0.1")
-  elif [[ "$state" == false ]]; then
+  elif (( rc == 0 )) && [[ "$state" == false ]]; then
     pf_wait "container $name is not running"
+    PF_HOST_BAD=1
+  elif (( rc == 0 )) || ! grep -qiE 'no such (object|container)' "$PF_DIR/inspect-error"; then
+    pf_wait "Docker cannot say whether container $name runs"
     PF_HOST_BAD=1
   elif awk -F '\t' -v n="$name" '$1 == "S" && ($2 == n || $3 == n) { f = 1 } END { exit !f }' "$PF_DIR/model"; then
     PF_HOSTS+=(--add-host "$name:127.0.0.1")
@@ -1092,10 +1147,15 @@ pf_tool() {
     PF_HOST_BAD=0
     return 0
   fi
-  pf_image "$service"
-  if (( PF_HOST_BAD || PF_WAITS > waits || PF_REFUSED > refused )) || [[ -z "$PF_IMAGE" ]]; then
+  # A check that already waits for a container, or refused one, pulls nothing.
+  if (( PF_HOST_BAD )); then
     PF_HOSTS=()
     PF_HOST_BAD=0
+    return 0
+  fi
+  pf_image "$service"
+  if (( PF_WAITS > waits || PF_REFUSED > refused )) || [[ -z "$PF_IMAGE" ]]; then
+    PF_HOSTS=()
     return 0
   fi
   if [[ "$mode" == stays ]]; then secs="$PF_PROMTAIL_SECONDS"; fi
@@ -1114,6 +1174,8 @@ pf_tool() {
     exits:0|stays:124) ;;
     *:124|*:137) pf_wait "the $tool check did not finish within $secs seconds" ;;
     *:125) pf_wait "Docker could not start the $tool check" ;;
+    # HUP, INT or TERM, as a restart of Docker sends: the tool never finished, so nothing is known.
+    *:129|*:130|*:143) pf_wait "the $tool check was stopped by a signal" ;;
     *) pf_refuse "$tool rejects the release's config; see $STATE_DIR/preflight-detail" ;;
   esac
 }
@@ -1150,6 +1212,8 @@ preflight() {
   STEP='PREFLIGHT'
   PF_V="$v"; PF_COMMIT="$commit"; PF_REFUSED=0; PF_WAITS=0; PF_EXTRACTED=0; PF_RESULT=''; PF_CONF=''
   PF_PULL_DEADLINE=0
+  # Replaced at the end, so a run that stops leaves no older outcome to read as this one's.
+  pf_write_result unfinished
   rm -rf -- "$STATE_DIR"/.preflight.*
   PF_DIR="$(mktemp -d "$STATE_DIR/.preflight.XXXXXXXX")"
   PF_TREE="$PF_DIR/tree"
@@ -1182,26 +1246,56 @@ preflight() {
     PF_RESULT=passed
     success "$COMPONENT: v$v passed the preflight"
   fi
-  printf 'v%s %s %s\n' "$v" "$PF_RESULT" "$(date +'%Y-%m-%d %H:%M:%S')" > "$STATE_DIR/.preflight-result.new"
-  mv -f "$STATE_DIR/.preflight-result.new" "$STATE_DIR/preflight-result"
+  pf_write_result "$PF_RESULT"
   pf_cleanup
+}
+
+# Record OUTCOME of the preflight of PF_V, with the time, for --status.
+pf_write_result() {
+  printf 'v%s %s %s\n' "$PF_V" "$1" "$(date +'%Y-%m-%d %H:%M:%S')" > "$STATE_DIR/.preflight-result.new"
+  mv -f "$STATE_DIR/.preflight-result.new" "$STATE_DIR/preflight-result"
 }
 
 # =======================================================
 #                        MODES
 # =======================================================
 
-# --status: print, change nothing, take no lock and write no log. Without root it cannot read the
-# state folder, and says so instead of reporting nothing recorded.
+# Print TEXT as one line of printable ASCII, a tab as a space, so a damaged file cannot drive the
+# terminal.
+plain() {
+  local s="${1//$'\t'/ }"
+  printf '%s\n' "${s//[^ -~]/?}"
+}
+
+# Print each line of FILE, if there is one, after PREFIX as plain text.
+plain_lines() {
+  local prefix="$1" line
+  [[ -f "$2" ]] || return 0
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    plain "$prefix$line"
+  done < "$2"
+}
+
+# --status: print, change nothing, take no lock and write no log. Without root it may not read
+# the state or settings folder, or a file in them, and says so instead of leaving lines out.
 status() {
-  local version line
-  if [[ -d "$STATE_DIR" && ! ( -r "$STATE_DIR" && -x "$STATE_DIR" ) ]]; then
-    echo "update-release.sh --status: cannot read $STATE_DIR; run it with sudo" >&2
-    return 1
-  fi
+  local version line path
+  for path in "$STATE_DIR" "$ETC_DIR"; do
+    if [[ -d "$path" && ! ( -r "$path" && -x "$path" ) ]]; then
+      echo "update-release.sh --status: cannot read $path; run it with sudo" >&2
+      return 1
+    fi
+  done
+  for path in "$STATE_DIR/$COMPONENT.state" "$ETC_DIR/skip" "$STATE_DIR/failed" "$STATE_DIR/notices" \
+              "$STATE_DIR/preflight-result"; do
+    if [[ -e "$path" && ! -r "$path" ]]; then
+      echo "update-release.sh --status: cannot read $path; run it with sudo" >&2
+      return 1
+    fi
+  done
   version="$(state_get version)"
   if [[ -n "$version" ]]; then
-    echo "$COMPONENT: v$version installed (commit $(state_get commit | cut -c1-12), recorded $(state_get recorded))"
+    plain "$COMPONENT: v$version installed (commit $(state_get commit | cut -c1-12), recorded $(state_get recorded))"
   else
     echo "$COMPONENT: no version recorded"
   fi
@@ -1210,19 +1304,19 @@ status() {
     if skip_line_ok "$line"; then
       echo "skip: $line"
     else
-      echo "skip line that names no release, so nothing is installed: $line"
+      plain "skip line that names no release, so nothing is installed: $line"
     fi
   done < <(policy_lines "$ETC_DIR/skip")
-  if [[ -f "$STATE_DIR/failed" ]]; then sed 's/^/failed: /' "$STATE_DIR/failed"; fi
-  if [[ -f "$STATE_DIR/notices" ]]; then sed 's/^/notice since /' "$STATE_DIR/notices"; fi
-  if [[ -f "$STATE_DIR/preflight-result" ]]; then sed 's/^/preflight: /' "$STATE_DIR/preflight-result"; fi
+  plain_lines 'failed: ' "$STATE_DIR/failed"
+  plain_lines 'notice since ' "$STATE_DIR/notices"
+  plain_lines 'preflight: ' "$STATE_DIR/preflight-result"
   return 0
 }
 
 # Stop unless the installed updater is the copy of host/update-release.sh at the installed commit.
 check_installed_copy() {
   local commit="$1" version="$2"
-  if ! cmp -s <(git_r -C "$STACK_DIR" show "$commit:host/update-release.sh" 2>/dev/null) "$INSTALLED_COPY"; then
+  if ! installed_copy_matches "$commit"; then
     error "$COMPONENT: the installed updater $INSTALLED_COPY differs from v$version's host/update-release.sh; reinstall it from a verified release (docs/releases.md)"
     return 1
   fi
@@ -1292,6 +1386,13 @@ preflight_cmd() {
   esac
 }
 
+# End a nightly run that stops early, after the [ERROR] or [WARN] that says why. Its notices are
+# saved with the ones it never reached, so no night count starts over.
+stop_run() {
+  save_notices keep
+  exit 1
+}
+
 # The nightly check: find the newest sealed release the policy allows, check it, test it against
 # this host, report it. The hold file, or a skip line that names no release, holds everything:
 # nothing is checked or chosen. A refused or waiting release gets no completion line.
@@ -1304,10 +1405,10 @@ nightly() {
     error "$COMPONENT: no version recorded; the bootstrap records one with --record vX.Y.Z"
     exit 1
   fi
-  check_installed_copy "$commit" "$installed" || exit 1
-  list_remote || exit 1
-  check_seen || exit 1
-  check_installed_tags "$installed" "$commit" || exit 1
+  check_installed_copy "$commit" "$installed" || stop_run
+  list_remote || stop_run
+  check_seen || stop_run
+  check_installed_tags "$installed" "$commit" || stop_run
   STEP='POLICY'
   if [[ -e "$ETC_DIR/hold" ]]; then
     held=1
@@ -1352,13 +1453,13 @@ nightly() {
 
   if [[ -z "$held" ]]; then
     if [[ -n "$pending" ]]; then
-      check_release "$pending" || exit 1
+      check_release "$pending" || stop_run
       STEP='POLICY'
       notice "major $COMPONENT v$pending" "$PENDING_NIGHTS" \
         "$COMPONENT: v$pending is a major release and needs manual steps; staying on v$installed. Read its Migration notes in CHANGELOG.md"
     fi
     if [[ -n "$chosen" ]]; then
-      check_release "$chosen" || exit 1
+      check_release "$chosen" || stop_run
       if (( NIGHTLY_PREFLIGHT )); then
         preflight "$chosen" "$VERIFIED_COMMIT" "$installed" "$commit"
         if [[ "$PF_RESULT" != passed ]]; then
