@@ -64,6 +64,56 @@ else
 fi
 chmod 700 "$STATE"
 
+begin '--status without read access to the settings folder'
+seed_installed
+touch "$ETC/hold"
+chmod 000 "$ETC"
+if [[ -r "$ETC" ]]; then
+  skipped 'this user reads the folder anyway'
+else
+  run_ur --status
+  expect_rc 1
+  expect_out "cannot read $ETC"
+  end
+fi
+chmod 755 "$ETC"
+
+begin '--status without read access to the skip file'
+seed_installed
+printf 'jelly-stack v1.1.0\n' > "$ETC/skip"
+chmod 000 "$ETC/skip"
+if [[ -r "$ETC/skip" ]]; then
+  skipped 'this user reads the file anyway'
+else
+  run_ur --status
+  expect_rc 1
+  expect_out "cannot read $ETC/skip"
+  end
+fi
+chmod 644 "$ETC/skip"
+
+begin '--status prints a skip line as plain text'
+seed_installed
+printf 'jelly-stack v1.1.0\033[2J\a\n' > "$ETC/skip"
+run_ur --status
+expect_rc 0
+expect_out 'names no release'
+! grep -q $'[\033\a]' "$SCRATCH/out" || fail 'a control character of the skip file reached the terminal'
+end
+
+begin '--status prints the failed, notice and preflight lines as plain text'
+seed_installed
+printf 'jelly-stack v1.2.0 2000-01-01 GATE\033]0;title\a\n' > "$STATE/failed"
+printf '2000-01-01\thold\033[31m\n' > "$STATE/notices"
+printf 'v1.1.0 passed 2000-01-01 00:00:00\033[1A\n' > "$STATE/preflight-result"
+run_ur --status
+expect_rc 0
+! grep -q $'[\033\a]' "$SCRATCH/out" || fail 'a control character of a state file reached the terminal'
+expect_out 'failed: jelly-stack v1.2.0 2000-01-01 GATE'
+expect_out 'notice since 2000-01-01 hold'
+expect_out 'preflight: v1.1.0 passed 2000-01-01 00:00:00'
+end
+
 begin '--record v1.0.0 at a clean checkout'
 g -C "$STACK" tag -d v1.0.0 seal/v1.0.0 >/dev/null
 run_ur --record v1.0.0
@@ -694,6 +744,98 @@ run_ur
 expect_rc 1
 expect_error 'could not fetch v1.1.0, and the cause lasts'
 expect_incomplete
+end
+
+# A failure whose text no list knows, as a later git or ssh may word it.
+unknown_failure() {
+  echo "$1" > "$SCRATCH/ssh-fail"
+  printf 'ssh: a wording no list knows\n' > "$SCRATCH/ssh-fail-text"
+}
+
+begin 'a failure no list knows, and the port does not answer: a lost night'
+seed_installed
+unknown_failure 1
+run_ur
+expect_rc 1
+expect_warn 'could not reach the repository'
+expect_no_error
+expect_incomplete
+grep -qx 'github.com 22' "$SCRATCH/probe.log" 2>/dev/null || fail 'the run did not knock on port 22 of github.com'
+! grep -q 'git fails' "$STATE/notices" 2>/dev/null || fail 'a lost night was recorded as a fault'
+end
+
+begin 'a failure no list knows while the port answers: a warning on the first night, kept'
+seed_installed
+unknown_failure 1
+touch "$SCRATCH/port-answers"
+run_ur
+expect_rc 1
+expect_warn 'GitHub answers, but git could not list the repository'
+expect_no_error
+expect_incomplete
+grep -qxF "$(date +%F)"$'\t''git fails jelly-stack' "$STATE/notices" 2>/dev/null \
+  || fail 'the run did not record the night of the fault'
+end
+
+begin 'a failure no list knows while the port answers: an error from the second night'
+seed_installed
+printf '%s\tgit fails jelly-stack\n' "$(date -d '1 day ago' +%F)" > "$STATE/notices"
+unknown_failure 1
+touch "$SCRATCH/port-answers"
+run_ur
+expect_rc 1
+expect_error 'GitHub answers, but git could not list the repository'
+grep -qxF "$(date -d '1 day ago' +%F)"$'\t''git fails jelly-stack' "$STATE/notices" 2>/dev/null \
+  || fail 'the first night of the fault was lost'
+end
+
+begin 'a fetch that fails while the port answers: a warning on the first night, kept'
+release 1.1.0; push_case
+seed_installed
+unknown_failure 2
+touch "$SCRATCH/port-answers"
+run_ur
+expect_rc 1
+expect_warn 'GitHub answers, but git could not fetch v1.1.0'
+expect_no_error
+expect_incomplete
+grep -qxF "$(date +%F)"$'\t''git fails jelly-stack' "$STATE/notices" 2>/dev/null \
+  || fail 'the run did not record the night of the fault'
+end
+
+begin 'a run that stops early keeps the nights of the notices it never reached'
+seed_installed
+printf '%s\thold\n%s\tunsealed jelly-stack v1.1.0\n' "$(date -d '3 days ago' +%F)" "$(date -d '1 day ago' +%F)" \
+  > "$STATE/notices"
+unknown_failure 1
+touch "$SCRATCH/port-answers"
+run_ur
+expect_rc 1
+grep -qxF "$(date -d '3 days ago' +%F)"$'\t''hold' "$STATE/notices" 2>/dev/null || fail 'the hold lost its first night'
+grep -qxF "$(date -d '1 day ago' +%F)"$'\t''unsealed jelly-stack v1.1.0' "$STATE/notices" 2>/dev/null \
+  || fail 'the unsealed release lost its first night'
+grep -qxF "$(date +%F)"$'\t''git fails jelly-stack' "$STATE/notices" 2>/dev/null \
+  || fail 'the run did not record the night of the fault'
+end
+
+begin 'a known message is an error at once, with no knock'
+seed_installed
+echo 1 > "$SCRATCH/ssh-fail"
+printf 'Host key verification failed.\n' > "$SCRATCH/ssh-fail-text"
+touch "$SCRATCH/port-answers"
+run_ur
+expect_rc 1
+expect_error 'refused this host'
+[[ ! -e "$SCRATCH/probe.log" ]] || fail 'the run knocked although the message settles it'
+end
+
+begin 'a night that reaches the repository again ends the fault'
+seed_installed
+printf '%s\tgit fails jelly-stack\n' "$(date -d '1 day ago' +%F)" > "$STATE/notices"
+run_ur
+expect_rc 0
+expect_complete
+! grep -q 'git fails' "$STATE/notices" 2>/dev/null || fail 'the fault outlived a night that worked'
 end
 
 begin 'stopped: an installed updater that differs from its release'

@@ -107,7 +107,21 @@ cat > "$SCRATCH/fsmonitor" <<'EOF'
 #!/bin/sh
 touch "$JSU_T/fsmonitor-ran"
 EOF
-chmod +x "$BIN/ssh" "$BIN/curl" "$BIN/flock" "$SCRATCH/fake-keygen" "$SCRATCH/fsmonitor"
+# bash: the real one, except for the updater's knock on GitHub's port, which never reaches the
+# network here. The knock logs its host and port, and the port answers when port-answers exists.
+REAL_BASH="$(command -v bash)"
+{
+  printf '#!%s\nREAL=%q\n' "$REAL_BASH" "$REAL_BASH"
+  cat <<'EOF'
+if [[ "${1:-}" == -c && "${3:-}" == port-probe ]]; then
+  printf '%s %s\n' "${4:-}" "${5:-}" >> "$JSU_T/probe.log"
+  [[ -e "$JSU_T/port-answers" ]]
+  exit
+fi
+exec "$REAL" "$@"
+EOF
+} > "$BIN/bash"
+chmod +x "$BIN/ssh" "$BIN/curl" "$BIN/flock" "$BIN/bash" "$SCRATCH/fake-keygen" "$SCRATCH/fsmonitor"
 # A folder a caller could put first on PATH, with that verifier under the name git runs.
 mkdir -p "$SCRATCH/caller-bin"
 cp "$SCRATCH/fake-keygen" "$SCRATCH/caller-bin/ssh-keygen"
@@ -214,7 +228,8 @@ begin() {
   CASE_OK=1
   rm -rf -- "$R" "$REMOTE" "$SCRATCH/remote2.git" "$SCRATCH"/remote-path-* "$SCRATCH/ssh.log" \
     "$SCRATCH/ssh-calls" "$SCRATCH/ssh-fail" "$SCRATCH/ssh-fail-text" "$SCRATCH/curl-called" \
-    "$SCRATCH/lock-held" "$SCRATCH/fsmonitor-ran" "$SCRATCH/out"
+    "$SCRATCH/lock-held" "$SCRATCH/fsmonitor-ran" "$SCRATCH/out" "$SCRATCH/probe.log" \
+    "$SCRATCH/port-answers"
   g -C "$WORK" checkout -q main 2>/dev/null
   g -C "$WORK" reset -q --hard "$V100"
   g -C "$WORK" tag -l | while read -r t; do g -C "$WORK" tag -d "$t" >/dev/null; done

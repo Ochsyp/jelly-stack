@@ -118,8 +118,9 @@ afterwards, also after a timeout or a stop signal. Only an image whose name the 
 is pulled. No script from the release runs: check 18 uses the installed release's checker, and
 only the bootstrap uses the release's own.
 
-The run waits instead of refusing when a container that Squid or nginx names is stopped, when a
-changed image cannot be pulled, or when Docker or a check does not answer. All pulls of one run
+The run waits instead of refusing when a container that Squid or nginx names is stopped, or Docker
+cannot say whether it runs, when a changed image cannot be pulled, when Docker or a check does not
+answer, or when a signal, such as a restart of Docker, ends a check. All pulls of one run
 share a limit of 15 minutes.
 
 Tool messages can quote domains or `.env` values, so they never reach the log or Discord. They go
@@ -150,7 +151,7 @@ code that checks it.
 | `/var/lib/jelly-stack/seen-tags` | Every verified tag and the object it names |
 | `/var/lib/jelly-stack/notices` | The night each open warning was first raised |
 | `/var/lib/jelly-stack/failed`, `history` | Failed installs, and every record and install |
-| `/var/lib/jelly-stack/preflight-result` | The last preflight: version, outcome and time |
+| `/var/lib/jelly-stack/preflight-result` | The last preflight: version, outcome and time; `unfinished` while one runs or after one stopped |
 | `/var/lib/jelly-stack/preflight-detail` | The last preflight's problems and tool output; root only |
 | `/var/log/update-release.log` | The log |
 
@@ -158,6 +159,9 @@ code that checks it.
 
 The log goes to Loki as `job="jelly-stack-cron", script="update-release"`. Every `[ERROR]` pages
 through `jelly-stack-cron-error`. A night without network is a `[WARN]`, but a changed host key,
-a refused deploy key or a stale ref lock in the checkout is an `[ERROR]` at once.
+a refused deploy key or a stale ref lock in the checkout is an `[ERROR]` at once. When git fails
+with a message the updater does not know, it knocks on GitHub's port (22 over SSH, 443 over
+HTTPS) and sends nothing. No answer counts as a night without network. An answer means git fails
+while the network works: a `[WARN]` on the first night, an `[ERROR]` from the second.
 `jelly-stack-release-check-stale` warns when no check has completed for 50 hours, two nights, so
 one night lost to the network does not page.
