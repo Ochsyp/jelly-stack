@@ -6,17 +6,19 @@
 # Keeps the stack on the releases the owner sealed. Each night it lists the repository's tags,
 # takes the newest release vX.Y.Z that has a seal, an annotated tag seal/vX.Y.Z signed with the
 # owner's release key, and checks that seal against /etc/jelly-stack/allowed_signers, a file
-# only root on this host writes. Nothing in the repository is trusted for that. This version
-# reports what it would install; the checks before an install and the install itself come in
-# later versions of this file.
+# only root on this host writes. Nothing in the repository is trusted for that. A release that
+# passes is then tested against this host on a scratch copy. This version reports what it would
+# install; the install itself comes in a later version of this file.
 #
-#   update-release.sh                   the nightly check, from cron at 04:57
-#   update-release.sh --check           the same, run by hand
-#   update-release.sh --status          what is installed, held, skipped or failed; changes nothing
-#   update-release.sh --record vX.Y.Z   the bootstrap: check vX.Y.Z's seal and record it as installed
+#   update-release.sh                      the nightly check, from cron at 04:57
+#   update-release.sh --check              the same, run by hand
+#   update-release.sh --preflight vX.Y.Z   test a sealed release against this host; installs nothing
+#   update-release.sh --status             what is installed, held, skipped or failed; changes nothing
+#   update-release.sh --record vX.Y.Z      the bootstrap: check vX.Y.Z's seal and record it as installed
 #
 # Exit status: 0 done, 1 a check failed or the run stopped, 64 a usage error, 75 another run
-# holds the lock. docs/releases.md describes the trust model and the files below.
+# holds the lock or the preflight waits for the host. docs/releases.md describes the trust model
+# and the files below.
 # -------------------------------------------------------
 
 # =======================================================
@@ -60,6 +62,24 @@ NETWORK_TIMEOUT=300
 # or the access changed, or the checkout cannot take a ref. Such a failure logs an [ERROR]. Any
 # other failed network call logs a [WARN], and the stale rule pages when that lasts.
 LASTING_FAILURE_RE='Host key verification failed|IDENTIFICATION HAS CHANGED|Permission denied|UNPROTECTED PRIVATE KEY|Load key|[Rr]epository not found|[Aa]uthentication failed|[Cc]ertificate|cannot lock ref|No space left'
+# The nightly run tests a chosen release. scripts/ci/update-release-test.sh sets this to 0 in its
+# copy, whose cases are about which release is chosen.
+NIGHTLY_PREFLIGHT=1
+# What an install needs free, in KiB: room for the new tree and for images.
+PF_STACK_MIN_KB=$(( 2 * 1024 * 1024 ))
+PF_DOCKER_MIN_KB=$(( 5 * 1024 * 1024 ))
+# The first Compose with `up --pull never`, which the install uses.
+PF_MIN_COMPOSE=2.8.0
+# Seconds a config check, an image pull and a question to Docker may take. Promtail's dry run
+# never exits when it works, so a container still up after PF_PROMTAIL_SECONDS has passed.
+PF_TOOL_TIMEOUT=120
+PF_PULL_TIMEOUT=900
+PF_QUERY_TIMEOUT=30
+PF_PROMTAIL_SECONDS=15
+# Seconds a timed-out call gets to end on TERM before KILL, so no call can outlast its limit.
+PF_KILL_AFTER=10
+# How many refusals reach the log and Discord; the detail file keeps all of them.
+PF_MAX_LINES=20
 
 RED="\e[31m"; GREEN="\e[32m"; YELLOW="\e[33m"; BLUE="\e[34m"; END="\e[0m"
 
@@ -469,6 +489,705 @@ save_notices() {
 }
 
 # =======================================================
+#                      PREFLIGHT
+# =======================================================
+
+# Tests one verified release against this host on a scratch copy while the stack keeps running.
+# A refusal is a fault of the release or the host, and pages. A wait means the host is busy, and
+# the stale rule pages when it lasts. Neither goes on the failed list, so each night tries again.
+# No script from the release runs here. Tool messages can quote domains or .env values, so they
+# go only to the root-only detail file, and Compose's model, which holds every secret, only
+# through a pipe.
+
+PF_V=''; PF_COMMIT=''; PF_DIR=''; PF_TREE=''; PF_CONF=''; PF_CHILD=''; PF_DOCKER_ROOT=''
+PF_RESULT=''; PF_IMAGE=''; PF_REFUSED=0; PF_WAITS=0; PF_EXTRACTED=0; PF_HOST_BAD=0
+PF_PULL_DEADLINE=0
+PF_ARGS=(); PF_HOSTS=()
+
+pf_refuse() {
+  PF_REFUSED=$(( PF_REFUSED + 1 ))
+  printf 'refused: %s\n' "$*" >> "$PF_DIR/detail"
+  if (( PF_REFUSED <= PF_MAX_LINES )); then
+    error "$COMPONENT: preflight refused v$PF_V: $*"
+  fi
+}
+
+pf_wait() {
+  PF_WAITS=$(( PF_WAITS + 1 ))
+  printf 'waits: %s\n' "$*" >> "$PF_DIR/detail"
+  warn "$COMPONENT: preflight of v$PF_V waits: $*"
+}
+
+# Docker with an empty environment: Compose prefers a shell variable to .env, and DOCKER_HOST
+# would point it elsewhere. HOME stays root's for the registry login.
+pf_docker() {
+  local secs="$1"
+  shift
+  timeout -k "$PF_KILL_AFTER" "$secs" env -i PATH="$PATH" HOME=/root LC_ALL=C docker "$@"
+}
+
+# A Docker call that can take long, its output in the detail file. It runs in the background so
+# a stop signal ends the wait at once instead of after the timeout.
+pf_long() {
+  local secs="$1" rc=0
+  shift
+  timeout -k "$PF_KILL_AFTER" "$secs" env -i PATH="$PATH" HOME=/root LC_ALL=C docker "$@" \
+    >> "$PF_DIR/detail" 2>&1 < /dev/null &
+  PF_CHILD=$!
+  wait "$PF_CHILD" || rc=$?
+  PF_CHILD=''
+  return "$rc"
+}
+
+# True when status $1 is that of a call `timeout` ended, by TERM or by the KILL after it.
+pf_timed_out() {
+  (( $1 == 124 || $1 == 137 ))
+}
+
+# Remove every throwaway container. Killing `docker run` leaves its container running.
+pf_sweep() {
+  local name
+  for name in $(pf_docker "$PF_QUERY_TIMEOUT" ps -a --filter name=jsu-check- --format '{{.Names}}' 2>/dev/null | grep '^jsu-check-' || true); do
+    pf_docker "$PF_QUERY_TIMEOUT" rm -f "$name" > /dev/null 2>&1 || true
+  done
+}
+
+# Runs on every way out: keeps the last 64 KiB of tool output for root and removes the scratch.
+pf_cleanup() {
+  trap - EXIT INT TERM HUP
+  if [[ -n "$PF_CHILD" ]]; then kill "$PF_CHILD" 2>/dev/null || true; fi
+  pf_sweep
+  if [[ -n "$PF_DIR" && -d "$PF_DIR" ]]; then
+    if [[ -f "$PF_DIR/detail" ]]; then
+      ( umask 077; tail -c 65536 "$PF_DIR/detail" > "$STATE_DIR/.preflight-detail.new" ) 2>/dev/null &&
+        mv -f "$STATE_DIR/.preflight-detail.new" "$STATE_DIR/preflight-detail" 2>/dev/null || true
+    fi
+    rm -rf -- "$PF_DIR"
+  fi
+  PF_DIR=''
+}
+
+# Check 1: extract the release with read-tree and checkout-index, which unlike git archive honour
+# no export-ignore. A link or submodule is refused first, so nothing below follows one.
+pf_extract() {
+  local entry mode path count=0 have
+  while IFS= read -r -d '' entry; do
+    mode="${entry%% *}"
+    path="${entry#*$'\t'}"
+    count=$(( count + 1 ))
+    case "$mode" in
+      120000) pf_refuse "$(clean "$path") is a symlink" ;;
+      160000) pf_refuse "$(clean "$path") is a submodule" ;;
+    esac
+  done < <(git_r -C "$STACK_DIR" ls-tree -r --full-tree -z "$PF_COMMIT")
+  if (( count == 0 )); then pf_refuse "its file list cannot be read"; fi
+  if (( PF_REFUSED )); then return 0; fi
+  mkdir "$PF_TREE"
+  if ! GIT_INDEX_FILE="$PF_DIR/index" git_r -C "$STACK_DIR" read-tree "$PF_COMMIT" >> "$PF_DIR/detail" 2>&1 ||
+     ! GIT_INDEX_FILE="$PF_DIR/index" git_r -C "$STACK_DIR" checkout-index -a -f --prefix="$PF_TREE/" >> "$PF_DIR/detail" 2>&1; then
+    pf_refuse "its files cannot be extracted"
+    return 0
+  fi
+  have="$(find "$PF_TREE" -type f | wc -l)"
+  if (( have != count )); then
+    pf_refuse "$have of its $count files were extracted"
+    return 0
+  fi
+  PF_EXTRACTED=1
+}
+
+# Check 2.
+pf_check_scripts() {
+  local f
+  while IFS= read -r -d '' f; do
+    if ! bash -n "$f" >> "$PF_DIR/detail" 2>&1; then
+      pf_refuse "$(clean "${f#"$PF_TREE"/}") fails bash -n"
+    fi
+  done < <(find "$PF_TREE" -type f -name '*.sh' -print0)
+}
+
+# Print a problem unless the file $2 (a path in the candidate) is tracked with its executable
+# bit: cron and systemd run it directly. $1 names who runs it. crond_problems calls this.
+script_problem() {
+  local who="$1" rel="$2" mode
+  mode="$(git_r -C "$STACK_DIR" ls-tree "$PF_COMMIT" -- "$rel" 2>/dev/null | awk '{ print $1 }')" || mode=""
+  if [[ -z "$mode" ]]; then
+    echo "$who runs $rel, which is not tracked"
+  elif [[ "$mode" != 100755 ]]; then
+    echo "$who runs $rel, which is stored $mode, not 100755"
+  fi
+}
+
+# Print one line per problem in the cron.d file $1. Debian's cron reads /etc/cron.d/NAME only
+# when NAME holds nothing but letters, digits, - and _, and it ignores the whole file when the
+# last line has no newline or a schedule is one it rejects. Each job names the user it runs as,
+# and a % that no single backslash escapes turns into a newline that cuts the command there. A
+# job that runs an installed copy in /usr/local/lib/jelly-stack/ needs the host/ script that
+# names that path as its INSTALLED_COPY.
+crond_problems() {
+  local file="$1" name rel path
+  name="$(basename "$file")"
+  [[ "$name" =~ ^[A-Za-z0-9_-]+$ ]] \
+    || echo "$name: cron skips a file whose name holds anything but letters, digits, - and _"
+  [[ -s "$file" && -z "$(tail -c 1 "$file")" ]] \
+    || echo "$name: empty, or no newline at the end, where cron ignores the whole file"
+  awk -v name="$name" '
+    # True when s is a number from lo to hi, or one of the names.
+    function num(s, lo, hi, names) {
+      if (s ~ /^[0-9]+$/) return s + 0 >= lo && s + 0 <= hi
+      return names != "" && index(names, " " tolower(s) " ") > 0
+    }
+    # True when the schedule field f is a list of values, ranges and steps cron accepts for lo
+    # to hi. A step needs * or a range before it, and a step of 0 is refused.
+    function field_ok(f, lo, hi, names,    n, items, i, r, s, ab) {
+      n = split(f, items, ",")
+      for (i = 1; i <= n; i++) {
+        r = items[i]; s = ""
+        if (index(r, "/")) {
+          s = substr(r, index(r, "/") + 1); r = substr(r, 1, index(r, "/") - 1)
+          if (s !~ /^[0-9]+$/ || s + 0 == 0) return 0
+        }
+        if (r == "*") continue
+        if (split(r, ab, "-") == 2) {
+          if (!num(ab[1], lo, hi, names) || !num(ab[2], lo, hi, names)) return 0
+          continue
+        }
+        if (s != "" || !num(r, lo, hi, names)) return 0
+      }
+      return n > 0
+    }
+    /^[[:space:]]*(#|$)/ { next }
+    /^[[:space:]]*[A-Za-z_][A-Za-z0-9_]*[[:space:]]*=/ { next }
+    {
+      head = ($1 ~ /^@/) ? 1 : 5
+      if (NF < head + 2) { print name ":" FNR ": a job needs its schedule, the user root and a command"; next }
+      if (head == 1 && $1 !~ /^@(reboot|yearly|annually|monthly|weekly|daily|midnight|hourly)$/ ||
+          head == 5 && !(field_ok($1, 0, 59, "") && field_ok($2, 0, 23, "") && field_ok($3, 1, 31, "") &&
+                         field_ok($4, 1, 12, " jan feb mar apr may jun jul aug sep oct nov dec ") &&
+                         field_ok($5, 0, 7, " sun mon tue wed thu fri sat ")))
+        print name ":" FNR ": a schedule cron rejects, and with it the whole file"
+      if ($(head + 1) != "root") print name ":" FNR ": runs as " $(head + 1) ", not root"
+      cmd = $0
+      for (i = 0; i <= head; i++) sub(/^[[:space:]]*[^[:space:]]+/, "", cmd)
+      # cron takes a backslash as escaping the next character only, so a % after an even run of
+      # backslashes is still bare.
+      if (cmd ~ /(^|[^\\])(\\\\)*%/) print name ":" FNR ": a bare % ends the command there; write \\%"
+    }' "$file"
+  while read -r rel; do
+    script_problem "$name" "$rel"
+  done < <(grep -v '^[[:space:]]*#' "$file" | grep -oE '/srv/jelly-stack/[A-Za-z0-9_./-]+\.sh' \
+             | sed 's|^/srv/jelly-stack/||' | sort -u)
+  while read -r path; do
+    rel="host/${path##*/}"
+    if [[ "$(sed -n 's/^INSTALLED_COPY="\(.*\)"$/\1/p' "$rel" 2>/dev/null)" != "$path" ]]; then
+      echo "$name runs $path, but no $rel names it as its INSTALLED_COPY"
+    else
+      script_problem "$name" "$rel"
+    fi
+  done < <(grep -v '^[[:space:]]*#' "$file" | grep -oE '/usr/local/lib/jelly-stack/[A-Za-z0-9_.-]+' | sort -u)
+}
+
+# Check 3. crond_problems reads paths from the top of the tree, and runs with the error handling
+# off because its searches may find nothing.
+pf_check_cron() {
+  local f line found=0 out
+  for f in "$PF_TREE"/host/cron.d/*; do
+    [[ -f "$f" ]] || continue
+    found=1
+    out="$( trap - ERR; set +e; cd "$PF_TREE" && crond_problems "host/cron.d/${f##*/}" )" || true
+    while IFS= read -r line; do
+      if [[ -n "$line" ]]; then pf_refuse "cron: $line"; fi
+    done <<< "$out"
+  done
+  if (( ! found )); then pf_refuse "it has no cron file in host/cron.d"; fi
+}
+
+# Check 4, on copies that point at the candidate, because verify needs ExecStart to exist.
+pf_check_units() {
+  local f unit dir="$PF_DIR/units"
+  if ! command -v systemd-analyze > /dev/null; then
+    pf_refuse "systemd-analyze is missing"
+    return 0
+  fi
+  mkdir "$dir"
+  for f in "$PF_TREE"/host/*.service; do
+    [[ -f "$f" ]] || continue
+    unit="$dir/${f##*/}"
+    sed "s|/srv/jelly-stack/|$PF_TREE/|g" "$f" > "$unit"
+    if ! timeout -k "$PF_KILL_AFTER" "$PF_TOOL_TIMEOUT" systemd-analyze verify --recursive-errors=one "$unit" \
+         >> "$PF_DIR/detail" 2>&1; then
+      pf_refuse "systemd-analyze rejects $(clean "${f##*/}")"
+    fi
+  done
+}
+
+# KEY's value in the host's .env, read and never sourced.
+pf_env_value() {
+  sed -n "s/^$1=//p" "$STACK_DIR/.env" 2>/dev/null | tail -n 1 | tr -d '\r' || true
+}
+
+# Check 5. Names keys and never a value.
+pf_check_env() {
+  local key
+  if [[ ! -f "$PF_TREE/.env.example" ]]; then
+    pf_refuse "it has no .env.example"
+    return 0
+  fi
+  if [[ ! -f "$STACK_DIR/.env" ]]; then
+    pf_refuse ".env is missing"
+    return 0
+  fi
+  for key in $(sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' "$PF_TREE/.env.example"); do
+    if ! grep -q "^$key=" "$STACK_DIR/.env"; then
+      pf_refuse ".env has no key $key"
+    elif grep -qE "^$key=[[:space:]]*$" "$STACK_DIR/.env"; then
+      warn "$COMPONENT: preflight of v$PF_V: .env has an empty value for $key"
+    fi
+  done
+  PF_CONF="$(pf_env_value DOCKERCONFDIR)"
+  PF_CONF="${PF_CONF%/}"
+  if [[ "$PF_CONF" != "$STACK_DIR" ]]; then
+    pf_refuse "DOCKERCONFDIR in .env is not $STACK_DIR"
+  fi
+}
+
+# Check 6. A tracked X.example outside host/ stands for a host-only file X, so a release that adds
+# one is covered, unless the release tracks X itself. The live copy goes into the scratch tree for
+# the config checks.
+pf_check_host_files() {
+  local f rel
+  while IFS= read -r -d '' f; do
+    rel="${f#"$PF_TREE"/}"
+    rel="${rel%.example}"
+    [[ "$rel" != .env && "$rel" != host/* && ! -e "$PF_TREE/$rel" ]] || continue
+    if [[ ! -f "$STACK_DIR/$rel" ]]; then
+      pf_refuse "the host-only file $(clean "$rel") is missing"
+    elif ! cp -- "$STACK_DIR/$rel" "$PF_TREE/$rel" 2>> "$PF_DIR/detail"; then
+      pf_refuse "the host-only file $(clean "$rel") cannot be read"
+    fi
+  done < <(find "$PF_TREE" -type f -name '*.example' -print0)
+}
+
+# Check 7. A line is a path that may start with one of the two folder variables of .env.
+pf_check_required() {
+  local line path storage
+  if [[ ! -f "$PF_TREE/host/required-paths" ]]; then
+    pf_refuse "it has no host/required-paths"
+    return 0
+  fi
+  [[ -f "$STACK_DIR/.env" ]] || return 0
+  storage="$(pf_env_value DOCKERSTORAGEDIR)"
+  storage="${storage%/}"
+  while IFS= read -r line; do
+    path="${line//'${DOCKERSTORAGEDIR}'/$storage}"
+    path="${path//'${DOCKERCONFDIR}'/$PF_CONF}"
+    if [[ "$path" != /* || "$path" == *'$'* || "$path/" == */../* ]]; then
+      pf_refuse "host/required-paths has a line that is no absolute path: $(clean "$line")"
+    elif [[ ! -e "$path" ]]; then
+      pf_refuse "required path is missing: $(clean "$line")"
+    fi
+  done < <(policy_lines "$PF_TREE/host/required-paths")
+}
+
+# Print the free KiB on the disk that holds $1.
+pf_free_kb() {
+  df -Pk -- "$1" 2>/dev/null | awk 'NR == 2 { print $4 }' || true
+}
+
+# Check 8, and whether Docker answers at all.
+pf_check_space() {
+  local free
+  PF_DOCKER_ROOT="$(pf_docker "$PF_QUERY_TIMEOUT" info --format '{{.DockerRootDir}}' 2>> "$PF_DIR/detail")" || PF_DOCKER_ROOT=""
+  if [[ "$PF_DOCKER_ROOT" != /* ]]; then
+    PF_DOCKER_ROOT=''
+    pf_wait "Docker does not answer"
+  fi
+  free="$(pf_free_kb "$STACK_DIR")"
+  if [[ ! "$free" =~ ^[0-9]+$ ]]; then
+    pf_refuse "the free space on the stack's disk cannot be read"
+  elif (( free < PF_STACK_MIN_KB )); then
+    pf_refuse "only $(( free / 1024 )) MiB free on the stack's disk; it needs $(( PF_STACK_MIN_KB / 1048576 )) GiB"
+  fi
+  [[ -n "$PF_DOCKER_ROOT" ]] || return 0
+  free="$(pf_free_kb "$PF_DOCKER_ROOT")"
+  if [[ ! "$free" =~ ^[0-9]+$ ]]; then
+    pf_refuse "the free space on Docker's disk cannot be read"
+  elif (( free < PF_DOCKER_MIN_KB )); then
+    pf_refuse "only $(( free / 1024 )) MiB free on Docker's disk; it needs $(( PF_DOCKER_MIN_KB / 1048576 )) GiB"
+  fi
+}
+
+# Check 9.
+pf_check_tools() {
+  local out version
+  out="$(pf_docker "$PF_QUERY_TIMEOUT" compose version --short 2>> "$PF_DIR/detail")" || out=""
+  out="${out#v}"
+  if [[ "$out" =~ ^($SEMVER) ]]; then
+    version="${BASH_REMATCH[1]}"
+    if newer "$PF_MIN_COMPOSE" "$version"; then
+      pf_refuse "Compose $version is older than $PF_MIN_COMPOSE"
+    fi
+  else
+    pf_refuse "Docker Compose is missing, or its version cannot be read"
+  fi
+  if ! python3 -I -c pass > /dev/null 2>&1; then
+    pf_refuse "python3 is missing"
+  fi
+}
+
+# True when the release adding PATH would land on something the host already has that the
+# installed commit does not track: the path itself, or a link or file where it needs a folder.
+pf_collides() {
+  local p="$1" installed_commit="$2"
+  if [[ -e "$STACK_DIR/$p" || -L "$STACK_DIR/$p" ]]; then return 0; fi
+  while [[ "$p" == */* ]]; do
+    p="${p%/*}"
+    if [[ -L "$STACK_DIR/$p" || ( -e "$STACK_DIR/$p" && ! -d "$STACK_DIR/$p" ) ]] &&
+       ! git_r -C "$STACK_DIR" cat-file -e "$installed_commit:$p" 2>/dev/null; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+# Checks 10 to 14, against what is installed; the bootstrap has nothing installed yet. A path the
+# release deletes and now ignores counts, because the checkout would delete the host's file.
+pf_check_installed() {
+  local installed="$1" commit="$2" head changed status path
+  local -a deleted=()
+  if ! cmp -s <(git_r -C "$STACK_DIR" show "$commit:host/update-release.sh" 2>/dev/null) "$INSTALLED_COPY"; then
+    pf_refuse "the installed updater differs from v$installed's host/update-release.sh"
+  fi
+  head="$(git_r -C "$STACK_DIR" rev-parse HEAD 2>/dev/null)" || head=""
+  if [[ "$head" != "$commit" ]]; then
+    pf_refuse "HEAD of $STACK_DIR is ${head:0:12}, not the recorded ${commit:0:12}"
+  fi
+  changed="$(git_r --no-optional-locks -C "$STACK_DIR" status --porcelain --untracked-files=no 2>> "$PF_DIR/detail")" || changed="unreadable"
+  if [[ -n "$changed" ]]; then
+    pf_refuse "tracked files changed on the host: $(clean "$(cut -c4- <<< "$changed" | tr '\n' ' ')")"
+  fi
+  while IFS= read -r -d '' status && IFS= read -r -d '' path; do
+    if [[ "$status" == A ]]; then
+      if pf_collides "$path" "$commit"; then
+        pf_refuse "the release adds $(clean "$path"), which already exists on the host; it stays untouched"
+      fi
+    elif [[ "$status" == D ]]; then
+      deleted+=("$path")
+    fi
+  done < <(git_r -C "$STACK_DIR" diff --no-ext-diff --name-status --no-renames -z "$commit" "$PF_COMMIT")
+  if (( ${#deleted[@]} )); then
+    while IFS= read -r path; do
+      pf_refuse "$(clean "$path") would become ignored, and the install would delete it"
+    done < <(printf '%s\n' "${deleted[@]}" | git_r -C "$PF_TREE" --git-dir="$STACK_DIR/.git" --work-tree="$PF_TREE" \
+               check-ignore --no-index --stdin 2>/dev/null || true)
+  fi
+}
+
+# Compose on the files in folder $1 with the host's .env and every profile.
+pf_compose() {
+  local dir="$1"
+  shift
+  pf_docker "$PF_TOOL_TIMEOUT" compose -p jelly-stack --project-directory "$dir" \
+    -f "$dir/docker-compose.yml" --env-file "$STACK_DIR/.env" --profile '*' "$@"
+}
+
+# Write the parser of Compose's model. It prints services and bind mounts, never an environment,
+# and fails on a model with no services or no mounts, so a format it cannot read never passes.
+pf_write_parser() {
+  cat > "$PF_DIR/model.py" <<'PY'
+import json, posixpath, re, sys
+
+sys.stdout.reconfigure(newline="\n")
+NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*\Z")
+
+
+def plain(s):
+    return isinstance(s, str) and s != "" and not any(ord(c) < 32 or ord(c) == 127 for c in s)
+
+
+model = json.load(sys.stdin)
+services = model.get("services") or {}
+mounts = 0
+for name, svc in services.items():
+    image = svc.get("image") or "-"
+    container = svc.get("container_name") or name
+    if not (NAME.match(name) and NAME.match(container) and plain(image)):
+        sys.exit(2)
+    print("S", name, container, image, sep="\t")
+    for v in svc.get("volumes") or []:
+        if v.get("type") == "bind":
+            if not (plain(v.get("source")) and plain(v.get("target"))):
+                sys.exit(2)
+            print("B", name, posixpath.normpath(v["source"]), posixpath.normpath(v["target"]), sep="\t")
+            mounts += 1
+sys.exit(0 if services and mounts else 2)
+PY
+}
+
+# Check 17: a bind source must exist on the host or in the release.
+pf_check_mounts() {
+  local kind svc src dst rel
+  while IFS=$'\t' read -r kind svc src dst; do
+    [[ "$kind" == B ]] || continue
+    rel="${src#"$PF_CONF"/}"
+    if [[ "$rel" != "$src" && -e "$PF_TREE/$rel" ]] || [[ -e "$src" ]]; then continue; fi
+    pf_refuse "$svc mounts $(clean "$rel"), which exists neither on the host nor in the release"
+  done < "$PF_DIR/model"
+}
+
+# Pipe Compose's model into the Python file $1, with its output in file $2. Returns 124 when
+# Compose timed out: pipefail alone would report the parser's failure on the cut-off model.
+pf_model_into() {
+  local script="$1" out="$2"
+  if pf_compose "$PF_TREE" config --format json 2>> "$PF_DIR/detail" |
+     python3 -I "$script" >> "$out" 2>> "$PF_DIR/detail"; then
+    return 0
+  else
+    local -a status=("${PIPESTATUS[@]}")
+    if pf_timed_out "${status[0]}"; then return 124; fi
+    return 1
+  fi
+}
+
+# Checks 15 to 18. The mask checker comes from the installed release, so a release cannot weaken
+# its own check; only the bootstrap, with nothing installed, uses the release's.
+pf_check_compose() {
+  local installed_commit="$1" rc=0
+  pf_compose "$PF_TREE" config -q >> "$PF_DIR/detail" 2>&1 || rc=$?
+  if pf_timed_out "$rc"; then pf_wait "Compose did not answer"; return 0; fi
+  if (( rc != 0 )); then
+    pf_refuse "Compose cannot load the release with this host's .env"
+    return 0
+  fi
+  if [[ -n "$installed_commit" ]]; then
+    pf_compose "$STACK_DIR" config -q >> "$PF_DIR/detail" 2>&1 || rc=$?
+    if pf_timed_out "$rc"; then pf_wait "Compose did not answer"; return 0; fi
+    if (( rc != 0 )); then
+      pf_refuse "Compose cannot load the installed Compose files, which a rollback needs"
+      return 0
+    fi
+  fi
+  pf_write_parser
+  pf_model_into "$PF_DIR/model.py" "$PF_DIR/model" || rc=$?
+  if pf_timed_out "$rc"; then pf_wait "Compose did not answer"; return 0; fi
+  if (( rc != 0 )); then
+    pf_refuse "Compose's model has no services or no mounts, or cannot be read"
+    return 0
+  fi
+  pf_check_mounts
+  if ! git_r -C "$STACK_DIR" show "${installed_commit:-$PF_COMMIT}:scripts/ci/check-image-mask.py" \
+       > "$PF_DIR/mask.py" 2>> "$PF_DIR/detail"; then
+    pf_refuse "the backup image mask cannot be checked: no check-image-mask.py"
+    return 0
+  fi
+  pf_model_into "$PF_DIR/mask.py" "$PF_DIR/detail" || rc=$?
+  if pf_timed_out "$rc"; then pf_wait "Compose did not answer"; return 0; fi
+  if (( rc != 0 )); then
+    pf_refuse "a service could reach the backup image without its empty read-only mask"
+  fi
+}
+
+# Fill PF_ARGS with SERVICE's config mounts, read-only at their targets: what the scratch tree
+# holds, and what only the host holds in the folder of the tool's main file CONFIG, such as
+# nginx's certificates, because the tool would read its image's defaults there. CONFIG itself
+# must come from the release, and live data elsewhere never goes in.
+pf_mounts() {
+  local service="$1" config="$2" kind svc src dst rel
+  PF_ARGS=()
+  while IFS=$'\t' read -r kind svc src dst; do
+    [[ "$kind" == B && "$svc" == "$service" ]] || continue
+    rel="${src#"$PF_CONF"/}"
+    if [[ "$rel" != "$src" && -e "$PF_TREE/$rel" ]]; then
+      PF_ARGS+=(--mount "type=bind,source=$PF_TREE/$rel,target=$dst,readonly")
+    elif [[ "$dst" == "${config%/*}"/* && "$dst" != "$config" ]]; then
+      PF_ARGS+=(--mount "type=bind,source=$src,target=$dst,readonly")
+    fi
+  done < "$PF_DIR/model"
+}
+
+# Pull IMAGE into PF_IMAGE within what is left of the run's one pull budget, or wait. A pull that
+# ran out of time uses up the budget, so a stuck registry costs the limit once.
+pf_pull() {
+  local image="$1" left rc=0
+  if (( PF_PULL_DEADLINE == 0 )); then PF_PULL_DEADLINE=$(( SECONDS + PF_PULL_TIMEOUT )); fi
+  left=$(( PF_PULL_DEADLINE - SECONDS ))
+  if (( left > 0 )); then
+    pf_long "$left" pull "$image" || rc=$?
+    if (( rc == 0 )); then
+      PF_IMAGE="$image"
+      return 0
+    fi
+    if pf_timed_out "$rc"; then PF_PULL_DEADLINE=-1; fi
+  fi
+  pf_wait "could not pull $(clean "$image") within $PF_PULL_TIMEOUT seconds"
+}
+
+# Set PF_IMAGE to what SERVICE's check runs in: the image its container runs while the name is
+# unchanged, else the local image of that name, else a pull. A failed pull waits.
+pf_image() {
+  local service="$1" line container image cfg
+  PF_IMAGE=''
+  line="$(awk -F '\t' -v s="$service" '$1 == "S" && $2 == s { print $3 "\t" $4; exit }' "$PF_DIR/model")"
+  if [[ -z "$line" ]]; then
+    pf_refuse "the release has no service $service to check"
+    return 0
+  fi
+  container="${line%%$'\t'*}"
+  image="${line#*$'\t'}"
+  if [[ ! "$image" =~ ^[A-Za-z0-9][A-Za-z0-9._/:@-]*$ ]]; then
+    pf_refuse "service $service has no usable image name"
+    return 0
+  fi
+  cfg="$(pf_docker "$PF_QUERY_TIMEOUT" inspect -f '{{.Config.Image}}' "$container" 2>/dev/null)" || cfg=""
+  if [[ "$cfg" == "$image" ]]; then
+    PF_IMAGE="$(pf_docker "$PF_QUERY_TIMEOUT" inspect -f '{{.Image}}' "$container" 2>/dev/null)" || PF_IMAGE=""
+    if [[ -n "$PF_IMAGE" ]]; then return 0; fi
+  fi
+  if pf_docker "$PF_QUERY_TIMEOUT" image inspect "$image" > /dev/null 2>&1; then
+    PF_IMAGE="$image"
+    return 0
+  fi
+  pf_pull "$image"
+}
+
+# NAME, which config FILE resolves when it loads, as a stub address for the check. A stopped
+# container waits, because the real load would fail too. One that does not exist is fine only
+# when this release adds its service.
+pf_host() {
+  local name="$1" file="$2" state
+  state="$(pf_docker "$PF_QUERY_TIMEOUT" inspect -f '{{.State.Running}}' "$name" 2>/dev/null)" || state=""
+  if [[ "$state" == true ]]; then
+    PF_HOSTS+=(--add-host "$name:127.0.0.1")
+  elif [[ "$state" == false ]]; then
+    pf_wait "container $name is not running"
+    PF_HOST_BAD=1
+  elif awk -F '\t' -v n="$name" '$1 == "S" && ($2 == n || $3 == n) { f = 1 } END { exit !f }' "$PF_DIR/model"; then
+    PF_HOSTS+=(--add-host "$name:127.0.0.1")
+  else
+    pf_refuse "$file names $name, which no service provides"
+    PF_HOST_BAD=1
+  fi
+}
+
+# Run one check in a throwaway container: no network, nothing to Docker's log, which Promtail
+# ships, and no pull. A stop ends the client and never goes to the container's PID 1, which can
+# ignore it; the sweep removes the container. MODE is `exits` for a tool that ends, `stays` for
+# one that runs on when it works. CONFIG is the path the tool reads: without the release's file
+# there, nginx and Squid would pass on the default in their image. Docker's own options come
+# before --, the tool's arguments after it.
+pf_tool() {
+  local tool="$1" service="$2" mode="$3" config="$4" rc=0 secs="$PF_TOOL_TIMEOUT" state
+  local waits="$PF_WAITS" refused="$PF_REFUSED" name="jsu-check-$$-$1"
+  local -a opts=()
+  shift 4
+  while [[ "$1" != -- ]]; do
+    opts+=("$1")
+    shift
+  done
+  shift
+  pf_mounts "$service" "$config"
+  if [[ "${PF_ARGS[*]}" != *",target=$config,readonly"* ]]; then
+    pf_refuse "$tool cannot be checked: $config is not mounted from the release"
+    PF_HOSTS=()
+    PF_HOST_BAD=0
+    return 0
+  fi
+  pf_image "$service"
+  if (( PF_HOST_BAD || PF_WAITS > waits || PF_REFUSED > refused )) || [[ -z "$PF_IMAGE" ]]; then
+    PF_HOSTS=()
+    PF_HOST_BAD=0
+    return 0
+  fi
+  if [[ "$mode" == stays ]]; then secs="$PF_PROMTAIL_SECONDS"; fi
+  pf_long "$secs" run --rm --name "$name" --network none --pull never --log-driver none --sig-proxy=false \
+    --security-opt no-new-privileges "${PF_HOSTS[@]}" "${PF_ARGS[@]}" "${opts[@]}" "$PF_IMAGE" "$@" || rc=$?
+  PF_HOSTS=()
+  # The timeout alone proves nothing: Docker may still have been creating the container.
+  if [[ "$mode:$rc" == stays:124 ]]; then
+    state="$(pf_docker "$PF_QUERY_TIMEOUT" inspect -f '{{.State.Running}}' "$name" 2>/dev/null)" || state=""
+    if [[ "$state" != true ]]; then
+      pf_wait "the $tool check never started"
+      return 0
+    fi
+  fi
+  case "$mode:$rc" in
+    exits:0|stays:124) ;;
+    *:124|*:137) pf_wait "the $tool check did not finish within $secs seconds" ;;
+    *:125) pf_wait "Docker could not start the $tool check" ;;
+    *) pf_refuse "$tool rejects the release's config; see $STATE_DIR/preflight-detail" ;;
+  esac
+}
+
+# Checks 19 to 24. nginx and Squid resolve container names while they load, so each gets them.
+pf_check_configs() {
+  local name
+  PF_HOSTS=()
+  PF_HOST_BAD=0
+  for name in $(awk '$1 == "server" && $2 ~ /^[A-Za-z][A-Za-z0-9_.-]*:[0-9]+;$/ { sub(/:.*/, "", $2); print $2 }' \
+                  "$PF_TREE"/nginx/nginx.conf "$PF_TREE"/nginx/conf.d/*.conf 2>/dev/null | sort -u || true); do
+    pf_host "$name" nginx.conf
+  done
+  pf_tool nginx nginx exits /etc/nginx/nginx.conf --entrypoint nginx -- -t
+  for name in $(awk '$1 == "acl" && $3 == "src" { for (i = 4; i <= NF; i++) { if ($i ~ /^#/) break; if ($i ~ /^[A-Za-z][A-Za-z0-9_.-]*$/) print $i } }' \
+                  "$PF_TREE/squid/squid.conf" 2>/dev/null | sort -u || true); do
+    pf_host "$name" squid.conf
+  done
+  pf_tool squid squid exits /etc/squid/squid.conf --entrypoint squid -- -k parse -f /etc/squid/squid.conf
+  pf_tool promtool prometheus exits /etc/prometheus/prometheus.yml --entrypoint promtool -- \
+    check config /etc/prometheus/prometheus.yml
+  pf_tool loki loki exits /etc/loki/loki-config.yml -- -config.file=/etc/loki/loki-config.yml -verify-config
+  pf_tool blackbox blackbox-exporter exits /etc/blackbox-exporter/config.yml -- \
+    --config.file=/etc/blackbox-exporter/config.yml --config.check
+  pf_tool promtail promtail stays /etc/promtail/promtail-config.yml --tmpfs /positions -- \
+    -config.file=/etc/promtail/promtail-config.yml -dry-run
+}
+
+# Test verified release V at COMMIT and set PF_RESULT to passed, refused or waits. INSTALLED and
+# INSTALLED_COMMIT are empty at the bootstrap. File and host checks all run, so one night shows
+# every problem; the Docker checks need them to pass. Call it plainly, so errexit holds inside.
+preflight() {
+  local v="$1" commit="$2" installed="$3" installed_commit="$4"
+  STEP='PREFLIGHT'
+  PF_V="$v"; PF_COMMIT="$commit"; PF_REFUSED=0; PF_WAITS=0; PF_EXTRACTED=0; PF_RESULT=''; PF_CONF=''
+  PF_PULL_DEADLINE=0
+  rm -rf -- "$STATE_DIR"/.preflight.*
+  PF_DIR="$(mktemp -d "$STATE_DIR/.preflight.XXXXXXXX")"
+  PF_TREE="$PF_DIR/tree"
+  trap pf_cleanup EXIT
+  trap 'exit 143' INT TERM HUP
+  ( umask 077; : > "$PF_DIR/detail" )
+  pf_sweep
+  pf_extract
+  if (( PF_EXTRACTED )); then
+    pf_check_scripts
+    pf_check_cron
+    pf_check_units
+    pf_check_env
+    pf_check_host_files
+    pf_check_required
+    pf_check_space
+    pf_check_tools
+    if [[ -n "$installed" ]]; then pf_check_installed "$installed" "$installed_commit"; fi
+    if (( PF_REFUSED == 0 && PF_WAITS == 0 )); then pf_check_compose "$installed_commit"; fi
+    if (( PF_REFUSED == 0 && PF_WAITS == 0 )); then pf_check_configs; fi
+  fi
+  if (( PF_REFUSED > PF_MAX_LINES )); then
+    error "$COMPONENT: preflight refused v$v: $(( PF_REFUSED - PF_MAX_LINES )) more problems; see $STATE_DIR/preflight-detail"
+  fi
+  if (( PF_REFUSED )); then
+    PF_RESULT=refused
+  elif (( PF_WAITS )); then
+    PF_RESULT=waits
+  else
+    PF_RESULT=passed
+    success "$COMPONENT: v$v passed the preflight"
+  fi
+  printf 'v%s %s %s\n' "$v" "$PF_RESULT" "$(date +'%Y-%m-%d %H:%M:%S')" > "$STATE_DIR/.preflight-result.new"
+  mv -f "$STATE_DIR/.preflight-result.new" "$STATE_DIR/preflight-result"
+  pf_cleanup
+}
+
+# =======================================================
 #                        MODES
 # =======================================================
 
@@ -496,6 +1215,7 @@ status() {
   done < <(policy_lines "$ETC_DIR/skip")
   if [[ -f "$STATE_DIR/failed" ]]; then sed 's/^/failed: /' "$STATE_DIR/failed"; fi
   if [[ -f "$STATE_DIR/notices" ]]; then sed 's/^/notice since /' "$STATE_DIR/notices"; fi
+  if [[ -f "$STATE_DIR/preflight-result" ]]; then sed 's/^/preflight: /' "$STATE_DIR/preflight-result"; fi
   return 0
 }
 
@@ -546,8 +1266,35 @@ record() {
   success "$COMPONENT: recorded v$v as installed (commit ${VERIFIED_COMMIT:0:12})"
 }
 
-# The nightly check: find the newest sealed release the policy allows, check it, report it. The
-# hold file, or a skip line that names no release, holds everything: nothing is checked or chosen.
+# --preflight vX.Y.Z: check the seal, then test the release against this host. With nothing
+# recorded, at the bootstrap, it tests only the release and the host. Exits 75 when it waits.
+preflight_cmd() {
+  local v="${1#v}" installed commit
+  STEP='PREFLIGHT'
+  installed="$(state_get version)"
+  commit="$(state_get commit)"
+  if [[ -n "$installed" && ! "$commit" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]]; then
+    error "$COMPONENT: $STATE_DIR/$COMPONENT.state records v$installed without a commit; stopping"
+    exit 1
+  fi
+  list_remote || exit 1
+  check_seen || exit 1
+  if [[ -z "${RELEASES[$v]:-}" || -z "${SEALS[$v]:-}" ]]; then
+    error "$COMPONENT: the repository has no sealed release v$v"
+    exit 1
+  fi
+  check_release "$v" || exit 1
+  preflight "$v" "$VERIFIED_COMMIT" "$installed" "$commit"
+  case "$PF_RESULT" in
+    passed) ;;
+    waits) exit 75 ;;
+    *) exit 1 ;;
+  esac
+}
+
+# The nightly check: find the newest sealed release the policy allows, check it, test it against
+# this host, report it. The hold file, or a skip line that names no release, holds everything:
+# nothing is checked or chosen. A refused or waiting release gets no completion line.
 nightly() {
   local installed commit major v line newest="" chosen="" pending="" ready="" held=""
   STEP='CHECK'
@@ -612,6 +1359,14 @@ nightly() {
     fi
     if [[ -n "$chosen" ]]; then
       check_release "$chosen" || exit 1
+      if (( NIGHTLY_PREFLIGHT )); then
+        preflight "$chosen" "$VERIFIED_COMMIT" "$installed" "$commit"
+        if [[ "$PF_RESULT" != passed ]]; then
+          save_notices
+          if [[ "$PF_RESULT" == waits ]]; then exit 75; fi
+          exit 1
+        fi
+      fi
       STEP='POLICY'
       ready="$chosen"
       info "$COMPONENT: would install v$chosen (this version of the updater reports only)"
@@ -632,14 +1387,18 @@ main() {
     '') mode=check ;;
     --check) mode=check ;;
     --status) mode=status ;;
-    --record)
-      mode=record
+    --record|--preflight)
+      mode="${1#--}"
       [[ "${2:-}" =~ ^v$SEMVER$ ]] || usage 64
       ;;
     -h|--help) usage 0 ;;
     *) usage 64 ;;
   esac
-  if [[ "$mode" == record ]]; then (( $# == 2 )) || usage 64; else (( $# <= 1 )) || usage 64; fi
+  if [[ "$mode" == record || "$mode" == preflight ]]; then
+    (( $# == 2 )) || usage 64
+  else
+    (( $# <= 1 )) || usage 64
+  fi
 
   if [[ "$mode" == status ]]; then
     status || exit 1
@@ -654,11 +1413,11 @@ main() {
   check_setup || exit 1
   # Called plainly, not in a condition, so errexit and the ERR trap stay in force inside them. The
   # checks they call with "|| exit 1" run without both, so those test every step themselves.
-  if [[ "$mode" == record ]]; then
-    record "$2"
-  else
-    nightly
-  fi
+  case "$mode" in
+    record) record "$2" ;;
+    preflight) preflight_cmd "$2" ;;
+    *) nightly ;;
+  esac
 }
 
 main "$@"; exit

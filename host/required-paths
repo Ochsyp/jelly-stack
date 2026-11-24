@@ -1,0 +1,6 @@
+# Paths a release needs on the host. The preflight refuses a release while one is missing.
+# A line may start with ${DOCKERSTORAGEDIR} or ${DOCKERCONFDIR} from .env.
+
+# image-backup's folder: every container that mounts the media disk masks it, and Docker would
+# otherwise create it.
+${DOCKERSTORAGEDIR}/media/.image-backup

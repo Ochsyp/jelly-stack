@@ -5,7 +5,9 @@
 name: validate
 
 on:
+  # A push to a pull request's branch runs through pull_request alone, so it runs once.
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
@@ -144,16 +146,28 @@ jobs:
       - name: Grafana provisioning smoke test
         run: bash scripts/ci/grafana-smoke.sh
 
-  # The updater harness once more inside Debian 12, as root, for bookworm's git 2.39.5 and the
-  # ssh-keygen of OpenSSH 9.2p1 that check seals on the Pi; the lint job runs it with the
+  # The updater harnesses once more inside Debian 12, as root, for bookworm's git 2.39.5 and the
+  # ssh-keygen of OpenSSH 9.2p1 that check seals on the Pi; the lint job runs them with the
   # runner's newer ones. A stub stands in for the ssh client. The image is pinned by digest.
   updater:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Updater harness on Debian 12
+      - name: Updater harnesses on Debian 12
         run: |
-          docker run --rm -v "$PWD:/repo:ro" -w /repo             debian:12@sha256:268fb24c39bca92d326dd83ea3abebe4a3f7751c804ffef23bb6d857dd343ff8             bash -c 'apt-get update -qq && apt-get install -y -qq --no-install-recommends git openssh-client >/dev/null && git --version && bash scripts/ci/update-release-test.sh'
+          docker run --rm -v "$PWD:/repo:ro" -w /repo             debian:12@sha256:268fb24c39bca92d326dd83ea3abebe4a3f7751c804ffef23bb6d857dd343ff8             bash -c 'apt-get update -qq && apt-get install -y -qq --no-install-recommends git openssh-client python3 >/dev/null && git --version && bash scripts/ci/update-release-test.sh && bash scripts/ci/preflight-test.sh'
+
+  # The preflight with the real Compose, systemd-analyze and service images, which the stub in
+  # preflight-test.sh cannot vouch for. Root, because it reads what Compose binds on the host.
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Preflight on real Docker
+        run: sudo env "PATH=$PATH" bash scripts/ci/preflight-real.sh

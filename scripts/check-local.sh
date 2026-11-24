@@ -4,9 +4,10 @@
 # Local config checks
 #
 # Runs every config check that needs no container: shell syntax, JSON, cross-file
-# consistency, the firewall harness and the updater harness, plus ShellCheck, yamllint,
-# Compose, promtool, Loki and actionlint when they are on PATH. CI runs it too, beside the
-# checks this machine cannot run (nginx, Squid, Promtail, blackbox, LogQL, systemd and Grafana).
+# consistency, the firewall harness and the updater and preflight harnesses, plus ShellCheck,
+# yamllint, Compose, promtool, Loki and actionlint when they are on PATH. CI runs it too, beside
+# the checks this machine cannot run (nginx, Squid, Promtail, blackbox, LogQL, systemd, Grafana
+# and the preflight on real Docker).
 # Exits 1 on a failure.
 # -------------------------------------------------------
 
@@ -92,6 +93,8 @@ check "consistency" bash scripts/check-consistency.sh
 check "firewall harness" bash scripts/ci/firewall-test.sh
 # update-release.sh against a throwaway release repository and a stub ssh: no network, no root.
 check "updater harness" bash scripts/ci/update-release-test.sh
+# The updater's preflight against a stub Docker; preflight-real.sh runs it on real Docker in CI.
+check "preflight harness" bash scripts/ci/preflight-test.sh
 
 optional shellcheck "ShellCheck" shellcheck -x -S warning "${SCRIPTS[@]}"
 optional yamllint "yamllint" yamllint -f parsable "${YAMLS[@]}"
@@ -118,7 +121,7 @@ echo
 if (( ${#SKIPPED[@]} )); then
   echo "Skipped, tool not on PATH: ${SKIPPED[*]}"
 fi
-echo "CI only: nginx -t, squid -k parse, promtail -dry-run, blackbox --config.check, LogQL format_query, systemd-analyze verify, Grafana smoke test."
+echo "CI only: nginx -t, squid -k parse, promtail -dry-run, blackbox --config.check, LogQL format_query, systemd-analyze verify, Grafana smoke test, preflight on real Docker."
 if (( FAILURES )); then
   echo "$FAILURES check(s) failed."
   exit 1

@@ -89,6 +89,17 @@ what `main` holds once it is deployed. Each entry names the steps the host needs
   updater's completion line (phase 25).
 - `docs/releases.md`: how a release reaches the host, what the host checks, the commands and the
   files (phase 25).
+- The updater's preflight, `update-release.sh --preflight vX.Y.Z`, also part of the nightly check.
+  It tests a sealed release against the host on a scratch copy, in 24 checks over the release's
+  files, what the host must have, Compose and each service config in a throwaway container
+  without a network. A release is passed, refused with one `[ERROR]` per problem, or left waiting
+  with a `[WARN]` while the host is busy; a refused one is tested again each night. Tool messages
+  stay in the root-only `/var/lib/jelly-stack/preflight-detail`. `host/required-paths` lists the
+  paths a release needs. Nothing is installed yet, and the host gets this at the bootstrap
+  (phase 25).
+- `scripts/ci/preflight-test.sh` tests the preflight against a stub Docker, and runs in
+  `check-local.sh` and the Debian 12 job. A new CI job runs `scripts/ci/preflight-real.sh`, the
+  preflight with the real Compose, systemd-analyze and service images (phase 25).
 
 ### Changed
 
@@ -174,6 +185,9 @@ Compared with the files the host runs now:
 - `host/cron.d/jelly-stack` runs the installed updater at 04:57. Promtail ships its log as
   `script: update-release`, and the cron pipeline now redacts credentials before the level, as
   the container pipeline does (phase 25).
+- `validate.yml` starts on a push to `main` and on pull requests, so a push to a pull request's
+  branch runs the checks once instead of twice. A branch without a pull request and a release tag
+  no longer start it; `secret-scan.yml` still scans every push.
 
 ### Removed
 
