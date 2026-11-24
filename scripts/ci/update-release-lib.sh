@@ -3,10 +3,12 @@
 # -------------------------------------------------------
 # Test bed of the release updater's harnesses
 #
-# Sourced by update-release-test.sh and preflight-test.sh. It builds a throwaway release
-# repository, the stubs, a scratch root the updater's fixed paths point into, and the helpers
-# the cases call. A harness may set, before sourcing it:
+# Sourced by update-release-test.sh, and through preflight-lib.sh by preflight-test.sh and
+# apply-test.sh. It builds a throwaway release repository, the stubs, a scratch root the
+# updater's fixed paths point into, and the helpers the cases call. A harness may set, before
+# sourcing it:
 #   JSU_NIGHTLY_PREFLIGHT=0   its copy of the updater skips the nightly preflight
+#   JSU_NIGHTLY_APPLY=0       its copy stops at "would install" instead of installing
 #   JSU_EXTRA_TOOLS           more tools the updater's PATH must find
 #   fixture_extra()           adds files to the first release in $WORK and stages them
 # -------------------------------------------------------
@@ -88,11 +90,63 @@ cat > "$BIN/curl" <<'EOF'
 echo "$*" >> "$JSU_T/curl-called"
 exit 1
 EOF
-# flock: the run lock is free unless a file lock-held exists.
+# flock: logs its arguments. The updater holds each lock on its own descriptor: 9 the run lock,
+# 8 the stack's update lock, 7 image-backup's lock. Each is free unless its file exists:
+# lock-held, docker-lock-held, backup-lock-held.
 cat > "$BIN/flock" <<'EOF'
 #!/bin/bash
-[[ -e "$JSU_T/lock-held" ]] && exit 1
+printf '%s\n' "$*" >> "$JSU_T/flock.log"
+case "${!#}" in
+  9) [[ -e "$JSU_T/lock-held" ]] && exit 1 ;;
+  8) [[ -e "$JSU_T/docker-lock-held" ]] && exit 1 ;;
+  7) [[ -e "$JSU_T/backup-lock-held" ]] && exit 1 ;;
+esac
+# A case's script on-docker-lock runs once the update lock is taken: what changes while the run
+# waited for it.
+if [[ "${!#}" == 8 && -e "$JSU_T/on-docker-lock" ]]; then bash "$JSU_T/on-docker-lock"; fi
 exit 0
+EOF
+# date: the real one, except the clock the install deadline reads, 05:00 unless the file clock
+# holds another HHMM.
+REAL_DATE="$(command -v date)"
+{
+  printf '#!/bin/bash\nREAL=%q\n' "$REAL_DATE"
+  cat <<'EOF'
+if [[ "$*" == +%H%M ]]; then
+  cat "$JSU_T/clock" 2>/dev/null || echo 0500
+  exit 0
+fi
+exec "$REAL" "$@"
+EOF
+} > "$BIN/date"
+# sleep: returns at once, so the health gate's waits cost no time; logs what it was asked.
+cat > "$BIN/sleep" <<'EOF'
+#!/bin/bash
+echo "$*" >> "$JSU_T/sleep.log"
+EOF
+# systemctl: logs its arguments; fails when systemctl-fails exists.
+cat > "$BIN/systemctl" <<'EOF'
+#!/bin/bash
+printf '%s\n' "$*" >> "$JSU_T/systemctl.log"
+[[ ! -e "$JSU_T/systemctl-fails" ]]
+EOF
+# systemd-run: logs its arguments, then runs the command after its options the way a transient
+# unit would, with INVOCATION_ID set.
+cat > "$BIN/systemd-run" <<'EOF'
+#!/bin/bash
+printf '%s\n' "$*" >> "$JSU_T/systemd-run.log"
+while [[ "${1:-}" == -* ]]; do shift; done
+INVOCATION_ID=stub-unit exec bash "$@"
+EOF
+# iptables: DOCKER-USER with the catch-all DROP for the three test subnets. A file drop-missing
+# leaves one out of the next listing only.
+cat > "$BIN/iptables" <<'EOF'
+#!/bin/bash
+printf '%s\n' "$*" >> "$JSU_T/iptables.log"
+echo '-N DOCKER-USER'
+echo '-A DOCKER-USER -s 192.0.2.0/26 -j DROP'
+if [[ -e "$JSU_T/drop-missing" ]]; then rm -f "$JSU_T/drop-missing"; else echo '-A DOCKER-USER -s 192.0.2.64/26 -j DROP'; fi
+echo '-A DOCKER-USER -s 192.0.2.128/26 -j DROP'
 EOF
 # A verifier that calls every signature good, for the cases that try to swap it in.
 cat > "$SCRATCH/fake-keygen" <<'EOF'
@@ -121,7 +175,8 @@ fi
 exec "$REAL" "$@"
 EOF
 } > "$BIN/bash"
-chmod +x "$BIN/ssh" "$BIN/curl" "$BIN/flock" "$BIN/bash" "$SCRATCH/fake-keygen" "$SCRATCH/fsmonitor"
+chmod +x "$BIN/ssh" "$BIN/curl" "$BIN/flock" "$BIN/bash" "$BIN/date" "$BIN/sleep" "$BIN/systemctl" \
+  "$BIN/systemd-run" "$BIN/iptables" "$SCRATCH/fake-keygen" "$SCRATCH/fsmonitor"
 # A folder a caller could put first on PATH, with that verifier under the name git runs.
 mkdir -p "$SCRATCH/caller-bin"
 cp "$SCRATCH/fake-keygen" "$SCRATCH/caller-bin/ssh-keygen"
@@ -140,12 +195,18 @@ for tool in git ssh-keygen timeout awk sed grep date cmp find tr cut sort ${JSU_
   [[ ":$TOOL_PATH:" == *":$dir:"* ]] || TOOL_PATH="$TOOL_PATH:$dir"
 done
 
-# The script with its seven fixed lines moved into the scratch folder. Matched as whole lines,
-# so a changed line fails here instead of letting a run touch the real paths. With
-# JSU_NIGHTLY_PREFLIGHT=0 an eighth line turns the nightly preflight off.
+# The script with its eleven fixed lines moved into the scratch folder. Matched as whole lines,
+# so a changed line fails here instead of letting a run touch the real paths. JSU_NIGHTLY_PREFLIGHT
+# and JSU_NIGHTLY_APPLY at 0 each turn one more line off.
 make_copy() {
-  awk -v bin="$BIN" -v r="$R" -v tools="$TOOL_PATH" -v off="${JSU_NIGHTLY_PREFLIGHT:-1}" '
+  awk -v bin="$BIN" -v r="$R" -v tools="$TOOL_PATH" -v off="${JSU_NIGHTLY_PREFLIGHT:-1}" \
+      -v aoff="${JSU_NIGHTLY_APPLY:-1}" '
     off == "0" && $0 == "NIGHTLY_PREFLIGHT=1" { print "NIGHTLY_PREFLIGHT=0"; o++; next }
+    aoff == "0" && $0 == "NIGHTLY_APPLY=1" { print "NIGHTLY_APPLY=0"; a++; next }
+    $0 == "DOCKER_LOCK=\"/var/lock/jelly-stack-docker.lock\"" { print "DOCKER_LOCK=\"" r "/var/lock/jelly-stack-docker.lock\""; n++; next }
+    $0 == "BACKUP_LOCK=\"/run/image-backup.lock\"" { print "BACKUP_LOCK=\"" r "/run/image-backup.lock\""; n++; next }
+    $0 == "CRON_DIR=\"/etc/cron.d\"" { print "CRON_DIR=\"" r "/etc/cron.d\""; n++; next }
+    $0 == "UNIT_DIR=\"/etc/systemd/system\"" { print "UNIT_DIR=\"" r "/etc/systemd/system\""; n++; next }
     $0 == "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" { print "PATH=" bin ":" tools; n++; next }
     $0 == "LOGFILE=\"/var/log/update-release.log\"" { print "LOGFILE=\"" r "/var/log/update-release.log\""; n++; next }
     $0 == "ETC_DIR=\"/etc/jelly-stack\"" { print "ETC_DIR=\"" r "/etc/jelly-stack\""; n++; next }
@@ -155,8 +216,9 @@ make_copy() {
     $0 == "RUN_LOCK=\"/run/jelly-stack-update-release.lock\"" { print "RUN_LOCK=\"" r "/run/update-release.lock\""; n++; next }
     { print }
     END {
-      if (n != 7) { print "replaced " n + 0 " of the 7 fixed lines" > "/dev/stderr"; exit 1 }
+      if (n != 11) { print "replaced " n + 0 " of the 11 fixed lines" > "/dev/stderr"; exit 1 }
       if (off == "0" && o != 1) { print "no NIGHTLY_PREFLIGHT=1 line to turn off" > "/dev/stderr"; exit 1 }
+      if (aoff == "0" && a != 1) { print "no NIGHTLY_APPLY=1 line to turn off" > "/dev/stderr"; exit 1 }
     }' "$SCRIPT" > "$COPY"
 }
 
@@ -229,14 +291,18 @@ begin() {
   rm -rf -- "$R" "$REMOTE" "$SCRATCH/remote2.git" "$SCRATCH"/remote-path-* "$SCRATCH/ssh.log" \
     "$SCRATCH/ssh-calls" "$SCRATCH/ssh-fail" "$SCRATCH/ssh-fail-text" "$SCRATCH/curl-called" \
     "$SCRATCH/lock-held" "$SCRATCH/fsmonitor-ran" "$SCRATCH/out" "$SCRATCH/probe.log" \
-    "$SCRATCH/port-answers"
+    "$SCRATCH/port-answers" "$SCRATCH/flock.log" "$SCRATCH/docker-lock-held" \
+    "$SCRATCH/backup-lock-held" "$SCRATCH/clock" "$SCRATCH/sleep.log" "$SCRATCH/systemctl.log" \
+    "$SCRATCH/systemctl-fails" "$SCRATCH/systemd-run.log" "$SCRATCH/iptables.log" \
+    "$SCRATCH/drop-missing" "$SCRATCH/on-docker-lock" "$BIN/git"
   g -C "$WORK" checkout -q main 2>/dev/null
   g -C "$WORK" reset -q --hard "$V100"
   g -C "$WORK" tag -l | while read -r t; do g -C "$WORK" tag -d "$t" >/dev/null; done
   g -C "$WORK" fetch -q "$BASE" 'refs/tags/*:refs/tags/*'
   cp -r "$BASE" "$REMOTE"
   printf '%s\n' "$REMOTE" > "$SCRATCH/remote-path"
-  mkdir -p "$ETC" "$STATE" "$R/var/log" "$R/run" "$(dirname "$INSTALLED")" "$(dirname "$STACK")"
+  mkdir -p "$ETC" "$STATE" "$R/var/log" "$R/run" "$R/var/lock" "$R/etc/cron.d" "$R/etc/systemd/system" \
+    "$(dirname "$INSTALLED")" "$(dirname "$STACK")"
   cp "$KEYS/allowed_signers" "$ETC/allowed_signers"
   printf 'git@github.com:example/jelly-stack.git\n' > "$ETC/remote"
   printf 'not a real key\n' > "$ETC/deploy_key"

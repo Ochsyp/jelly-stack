@@ -95,6 +95,8 @@ check "firewall harness" bash scripts/ci/firewall-test.sh
 check "updater harness" bash scripts/ci/update-release-test.sh
 # The updater's preflight against a stub Docker; preflight-real.sh runs it on real Docker in CI.
 check "preflight harness" bash scripts/ci/preflight-test.sh
+# The install, the health gate and the rollback against the same stubs.
+check "install harness" bash scripts/ci/apply-test.sh
 
 optional shellcheck "ShellCheck" shellcheck -x -S warning "${SCRIPTS[@]}"
 optional yamllint "yamllint" yamllint -f parsable "${YAMLS[@]}"

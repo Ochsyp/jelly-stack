@@ -1,0 +1,510 @@
+#!/bin/bash
+
+# -------------------------------------------------------
+# Install harness
+#
+# Runs the install, the health gate and the rollback of host/update-release.sh against a
+# throwaway release repository and the stub Docker, systemd, iptables and firewall of
+# preflight-lib.sh. It proves the order of the steps, what each failure undoes, and the state
+# files; a stub accepts any command, so it proves nothing about the real tools. Needs no root,
+# no network and no Docker. Exits 1 on a failed check.
+#
+#   bash scripts/ci/apply-test.sh
+# -------------------------------------------------------
+
+# shellcheck source=scripts/ci/preflight-lib.sh
+source "$(dirname "${BASH_SOURCE[0]}")/preflight-lib.sh"
+
+# =======================================================
+#                       HELPERS
+# =======================================================
+
+# The commit of release V in this case's remote.
+commit_of() { g -C "$REMOTE" rev-parse "v$1^{commit}"; }
+
+# Give the release a Compose model in which SERVICE's config differs, so the install recreates it.
+change_service() {
+  sed "s|\"container_name\": \"$1\", |\"container_name\": \"$1\", \"labels\": {\"changed\": \"1\"}, |" \
+    "$F/model.json" > "$F/model-changed-$1.json"
+  printf '# model: changed-%s\n' "$1" >> "$WORK/docker-compose.yml"
+}
+
+# Give the release a Compose model without SERVICE.
+drop_service() {
+  "$REAL_PYTHON" -c 'import json, sys
+m = json.load(open(sys.argv[1])); del m["services"][sys.argv[2]]; json.dump(m, open(sys.argv[3], "w"))' \
+    "$F/model.json" "$1" "$F/model-without-$1.json"
+  printf '# model: without-%s\n' "$1" >> "$WORK/docker-compose.yml"
+}
+
+# The cron and unit files as the bootstrap installs them from v1.0.0.
+install_host_files() {
+  cp "$WORK/host/cron.d/jelly-stack" "$R/etc/cron.d/jelly-stack"
+  cp "$WORK/host/demo.service" "$R/etc/systemd/system/demo.service"
+}
+
+# The checks every install that passed must leave true.
+expect_installed() {
+  local v="${1:-1.1.0}" was="${2:-1.0.0}"
+  expect_rc 0
+  expect_log "jelly-stack: v$v installed (was v$was)"
+  expect_log "Release check complete: jelly-stack v$v installed."
+  expect_no_error
+  [[ "$(state_value version)" == "$v" ]] || fail "the state records v$(state_value version)"
+  [[ "$(state_value previous_version)" == "$was" ]] || fail "the state's previous version is '$(state_value previous_version)'"
+  [[ "$(state_value commit)" == "$(commit_of "$v")" ]] || fail 'the state records another commit'
+  [[ "$(g -C "$STACK" rev-parse HEAD)" == "$(commit_of "$v")" ]] || fail "HEAD is not v$v"
+  grep -q "jelly-stack installed v$v (was v$was" "$STATE/history" 2>/dev/null || fail 'history lacks the install'
+  [[ ! -e "$STATE/transaction" ]] || fail 'the transaction was left behind'
+  cmp -s "$INSTALLED" "$STACK/host/update-release.sh" || fail "the installed updater is not v$v's"
+  expect_clean
+  expect_no_secret
+}
+
+# The checks every automatic rollback that passed must leave true. STEP is where it failed.
+expect_rolled_back() {
+  expect_rc 1
+  expect_error "jelly-stack: v1\.1\.0 failed during $1; rolled back to v1\.0\.0"
+  expect_no_log 'jelly-stack: v1.1.0 installed'
+  expect_incomplete
+  [[ "$(state_value version)" == 1.0.0 ]] || fail "the state records v$(state_value version)"
+  [[ "$(g -C "$STACK" rev-parse HEAD)" == "$V100" ]] || fail 'HEAD is not back at v1.0.0'
+  [[ -z "$(g -C "$STACK" status --porcelain --untracked-files=no)" ]] || fail 'tracked files differ from v1.0.0'
+  grep -q 'jelly-stack rolled back v1.1.0 to v1.0.0' "$STATE/history" 2>/dev/null || fail 'history lacks the rollback'
+  [[ ! -e "$STATE/transaction" ]] || fail 'the transaction was left behind'
+  cmp -s "$INSTALLED" "$COPY" || fail 'the installed updater changed'
+  expect_clean
+  expect_no_secret
+}
+expect_failed_listed() {
+  grep -q "^jelly-stack v1.1.0 .* $1$" "$STATE/failed" 2>/dev/null || fail "the failed list lacks v1.1.0 at $1"
+}
+# How many times SERVICE was recreated.
+ups_of() { grep -c "^compose .* up -d --no-deps --no-build --pull never .*\b$1\b" "$F/docker.log" 2>/dev/null; }
+
+# =======================================================
+#                       INSTALLS
+# =======================================================
+
+pf_begin 'installs: a release that changes nothing the stack runs'
+printf 'more text\n' >> "$WORK/README.md"
+pf_release
+run_ur
+expect_installed
+! grep -qE '^(restart|compose .* up )' "$F/docker.log" || fail 'a container was recreated or restarted'
+[[ ! -e "$F/firewall-runs" ]] || fail 'the firewall ran for a release that changes no container'
+[[ ! -e "$F/dashboards-runs" ]] || fail 'the dashboards were fetched though their script did not change'
+end
+
+pf_begin 'installs: a changed service is recreated, and only it, then Squid and the new firewall'
+change_service grafana
+sed -i 's/firewall v1/firewall v2/' "$WORK/host/update-firewall.sh"
+pf_release
+run_ur
+expect_installed
+grep -q '^compose .* up -d --no-deps --no-build --pull never grafana$' "$F/docker.log" \
+  || fail 'grafana was not recreated alone, without a pull or a build'
+[[ "$(grep -E '^(restart|compose .* up )' "$F/docker.log" | tail -n 1)" == 'restart squid' ]] \
+  || fail 'Squid was not restarted last'
+[[ "$(cat "$F/firewall-runs" 2>/dev/null)" == 'firewall v2' ]] || fail "the firewall runs were: $(tr '\n' ' ' < "$F/firewall-runs" 2>/dev/null)"
+end
+
+pf_begin 'installs: a service whose config file changed is restarted, not recreated'
+printf 'global: {scrape_interval: 1m}\n' > "$WORK/prometheus/prometheus.yml"
+pf_release
+run_ur
+expect_installed
+grep -qx 'restart prometheus' "$F/docker.log" || fail 'prometheus was not restarted'
+! grep -q '^compose .* up ' "$F/docker.log" || fail 'a service was recreated'
+end
+
+pf_begin 'installs: a changed cron file goes in by rename, and an unchanged unit stays'
+install_host_files
+printf '# a new comment\n' >> "$WORK/host/cron.d/jelly-stack"
+pf_release
+run_ur
+expect_installed
+cmp -s "$R/etc/cron.d/jelly-stack" "$STACK/host/cron.d/jelly-stack" || fail 'the new cron file was not installed'
+! grep -q 'daemon-reload' "$SCRATCH/systemctl.log" 2>/dev/null || fail 'systemd was reloaded for an unchanged unit'
+[[ -z "$(find "$R/etc" -name '.*.new')" ]] || fail 'a .new file was left behind'
+end
+
+pf_begin 'installs: a changed unit gets a daemon-reload and is enabled'
+install_host_files
+printf 'Description=demo\n' >> "$WORK/host/demo.service"
+pf_release
+run_ur
+expect_installed
+cmp -s "$R/etc/systemd/system/demo.service" "$STACK/host/demo.service" || fail 'the new unit was not installed'
+grep -qx 'daemon-reload' "$SCRATCH/systemctl.log" 2>/dev/null || fail 'systemd was not reloaded'
+grep -qx 'enable demo.service' "$SCRATCH/systemctl.log" 2>/dev/null || fail 'the unit was not enabled'
+end
+
+pf_begin "installs: the release's updater replaces the installed one"
+printf '# v1.1.0\n' >> "$WORK/host/update-release.sh"
+pf_release
+run_ur
+expect_installed
+end
+
+pf_begin 'installs: the dashboards are fetched when their script changed, and a failed fetch only warns'
+printf '# pinned anew\n' >> "$WORK/scripts/fetch-community-dashboards.sh"
+pf_release
+touch "$F/dashboards-fail"
+run_ur
+expect_installed
+[[ -e "$F/dashboards-runs" ]] || fail 'the dashboards were not fetched'
+expect_warn 'the dashboard fetch failed'
+end
+
+pf_begin 'installs: a service the release drops is left running, with a warning'
+drop_service grafana
+pf_release
+run_ur
+expect_installed
+expect_warn 'service grafana is not in v1\.1\.0; it is left running'
+! grep -q '^rm .*grafana' "$F/docker.log" || fail 'the dropped service was removed'
+end
+
+pf_begin 'installs: a container that was unhealthy before does not fail the gate'
+sed -i 's/^tdarr true none/tdarr true unhealthy/' "$F/ps"
+change_service grafana
+pf_release
+run_ur
+expect_installed
+end
+
+# =======================================================
+#                 NOTHING CHANGES WHEN
+# =======================================================
+
+pf_begin 'not tonight: after 06:15 nothing is installed'
+pf_release
+echo 0616 > "$SCRATCH/clock"
+run_ur
+expect_rc 75
+expect_warn 'past 06:15'
+expect_no_error
+expect_incomplete
+[[ "$(state_value version)" == 1.0.0 ]] || fail 'the state changed'
+[[ "$(g -C "$STACK" rev-parse HEAD)" == "$V100" ]] || fail 'HEAD moved'
+end
+
+pf_begin 'not tonight: the update lock stays held'
+pf_release
+touch "$SCRATCH/docker-lock-held"
+run_ur
+expect_rc 75
+expect_warn 'update lock'
+expect_no_error
+grep -qx -- '-w 600 8' "$SCRATCH/flock.log" || fail 'the update lock was not waited for 600 s'
+[[ "$(g -C "$STACK" rev-parse HEAD)" == "$V100" ]] || fail 'HEAD moved'
+end
+
+pf_begin 'not tonight: image-backup is running'
+pf_release
+touch "$SCRATCH/backup-lock-held"
+run_ur
+expect_rc 75
+expect_warn 'image-backup'
+expect_no_error
+grep -qx -- '-n 7' "$SCRATCH/flock.log" || fail "image-backup's lock was waited for"
+[[ "$(g -C "$STACK" rev-parse HEAD)" == "$V100" ]] || fail 'HEAD moved'
+end
+
+pf_begin 'refused: a tracked file changed while the run waited for the lock'
+pf_release
+printf 'printf "edited\\n" >> %q\n' "$STACK/README.md" > "$SCRATCH/on-docker-lock"
+run_ur
+expect_rc 1
+expect_error 'changed on the host'
+[[ "$(g -C "$STACK" rev-parse HEAD)" == "$V100" ]] || fail 'HEAD moved'
+[[ ! -e "$STATE/transaction" ]] || fail 'a transaction was written'
+[[ ! -e "$STATE/failed" ]] || fail 'the release went on the failed list'
+end
+
+pf_begin 'refused: git refuses the checkout, so nothing changed'
+pf_release
+git_fails checkout
+run_ur
+expect_rc 1
+expect_error 'git refused to check out v1\.1\.0; nothing changed'
+expect_no_log 'rolled back'
+[[ "$(g -C "$STACK" rev-parse HEAD)" == "$V100" ]] || fail 'HEAD moved'
+[[ ! -e "$STATE/transaction" ]] || fail 'the transaction was left behind'
+end
+
+# =======================================================
+#                 THE GATE AND ROLLBACK
+# =======================================================
+
+pf_begin 'rollback: a checkout that stops halfway'
+pf_release
+git_fails checkout
+echo partial > "$F/git-fail-checkout"
+run_ur
+rm -f "$BIN/git"
+expect_rolled_back CHECKOUT
+expect_failed_listed CHECKOUT
+end
+
+pf_begin 'rollback: a recreated container does not run again; host files and the firewall go back'
+install_host_files
+change_service grafana
+sed -i 's/firewall v1/firewall v2/' "$WORK/host/update-firewall.sh"
+printf '# changed\n' >> "$WORK/host/cron.d/jelly-stack"
+printf '0 4 * * * root /srv/jelly-stack/host/job.sh\n' > "$WORK/host/cron.d/extra"
+printf '# v1.1.0\n' >> "$WORK/host/update-release.sh"
+pf_release
+echo stopped > "$F/break-grafana"
+run_ur
+expect_rolled_back GATE
+expect_failed_listed GATE
+expect_warn 'container grafana is not running'
+[[ "$(ups_of grafana)" == 2 ]] || fail "grafana was recreated $(ups_of grafana) times, not twice"
+[[ "$(tr '\n' ' ' < "$F/firewall-runs" 2>/dev/null)" == 'firewall v2 firewall v1 ' ]] \
+  || fail "the firewall runs were: $(tr '\n' ' ' < "$F/firewall-runs" 2>/dev/null)"
+cmp -s "$R/etc/cron.d/jelly-stack" "$STACK/host/cron.d/jelly-stack" || fail 'the old cron file was not put back'
+[[ ! -e "$R/etc/cron.d/extra" ]] || fail 'a cron file only the release added was left'
+end
+
+for flaw in 'unhealthy:nginx:is not healthy' 'flapping:grafana:restarted during the soak'; do
+  kind="${flaw%%:*}"; rest="${flaw#*:}"; svc="${rest%%:*}"; why="${rest#*:}"
+  pf_begin "rollback: a recreated container is $kind"
+  change_service "$svc"
+  pf_release
+  echo "$kind" > "$F/break-$svc"
+  run_ur
+  expect_rolled_back GATE
+  expect_warn "container $svc $why"
+  end
+done
+
+pf_begin "rollback: the firewall's rules were not built from the containers' addresses"
+change_service grafana
+pf_release
+printf 'squid=192.0.2.9\n' > "$F/fw-fingerprint"
+touch "$F/firewall-stale"
+run_ur
+expect_rolled_back GATE
+expect_warn 'the firewall rules were not built from the current container addresses'
+end
+
+pf_begin 'rollback: a catch-all DROP is missing'
+change_service grafana
+pf_release
+touch "$SCRATCH/drop-missing"
+run_ur
+expect_rolled_back GATE
+expect_warn 'no catch-all DROP for 192\.0\.2\.64/26'
+end
+
+pf_begin 'rollback: nginx -t fails'
+change_service grafana
+pf_release
+touch "$F/nginx-t-fails"
+run_ur
+expect_rolled_back GATE
+expect_warn 'nginx -t fails'
+end
+
+pf_begin "rollback: Grafana's provisioning logs an error"
+change_service grafana
+pf_release
+printf 'logger=provisioning level=error msg="bad rule"\n' > "$F/grafana-log"
+run_ur
+expect_rolled_back GATE
+expect_warn "Grafana's provisioning logged an error"
+end
+
+pf_begin 'rollback: the firewall script fails'
+change_service grafana
+pf_release
+touch "$F/firewall-fails"
+run_ur
+expect_rolled_back FIREWALL
+expect_failed_listed FIREWALL
+end
+
+pf_begin 'rollback: Docker stops answering before any container changed, and the release is not failed'
+change_service grafana
+pf_release
+printf 'touch %q %q\n' "$F/up-fails" "$F/docker-down" > "$SCRATCH/on-docker-lock"
+run_ur
+rm -f "$F/up-fails" "$F/docker-down"
+expect_rolled_back CONTAINERS
+[[ ! -e "$STATE/failed" ]] || fail 'a release Docker could not start went on the failed list'
+end
+
+pf_begin 'rollback fails: the stack needs manual repair, and later runs touch nothing'
+change_service grafana
+pf_release
+echo always-stopped > "$F/break-grafana"
+run_ur
+expect_rc 1
+expect_error 'rollback to v1\.0\.0 failed during GATE; the stack needs manual repair'
+grep -qx 'rollback=failed' "$STATE/transaction" 2>/dev/null || fail 'the transaction does not say the rollback failed'
+lines="$(wc -l < "$F/docker.log")"
+: > "$LOG"
+run_ur
+expect_rc 1
+expect_error 'the stack needs manual repair'
+[[ "$(wc -l < "$F/docker.log")" == "$lines" ]] || fail 'a later run called Docker'
+end
+
+pf_begin 'signals: TERM during an install rolls back'
+change_service grafana
+pf_release
+echo 30 > "$F/firewall-hang"
+bash "$COPY" > "$SCRATCH/out" 2>&1 &
+pid=$!
+for _ in $(seq 300); do [[ -e "$F/started" ]] && break; sleep 0.2; done
+[[ -e "$F/started" ]] || fail 'the install never reached the firewall'
+rm -f "$F/firewall-hang"
+kill -TERM "$pid" 2>/dev/null
+for _ in $(seq 150); do kill -0 "$pid" 2>/dev/null || break; sleep 0.2; done
+if kill -0 "$pid" 2>/dev/null; then fail 'the run did not end within 30 s of TERM'; kill -KILL "$pid"; fi
+wait "$pid"
+RC=$?
+expect_rolled_back FIREWALL
+end
+
+# Only HUP: bash starts a background job with INT ignored, and then handles INT unlike cron's or
+# systemd's child, so this harness cannot send INT the way the host would.
+pf_begin 'signals: HUP during an install changes nothing'
+change_service grafana
+pf_release
+echo 4 > "$F/firewall-hang"
+bash "$COPY" > "$SCRATCH/out" 2>&1 &
+pid=$!
+for _ in $(seq 300); do [[ -e "$F/started" ]] && break; sleep 0.2; done
+kill -HUP "$pid" 2>/dev/null
+for _ in $(seq 150); do kill -0 "$pid" 2>/dev/null || break; sleep 0.2; done
+wait "$pid"
+RC=$?
+expect_installed
+end
+
+# =======================================================
+#                     MANUAL MODES
+# =======================================================
+
+pf_begin '--apply runs as a transient unit and installs'
+pf_release
+run_ur --apply v1.1.0
+expect_rc 0
+expect_log 'jelly-stack: v1.1.0 installed (was v1.0.0)'
+grep -q -- '--wait' "$SCRATCH/systemd-run.log" 2>/dev/null || fail '--apply did not run under systemd-run'
+[[ "$(state_value version)" == 1.1.0 ]] || fail 'the state was not written'
+end
+
+pf_begin '--apply works under the hold file, the nightly run does not install'
+pf_release
+touch "$ETC/hold"
+run_ur
+expect_rc 0
+[[ "$(state_value version)" == 1.0.0 ]] || fail 'the nightly run installed under the hold file'
+run_ur --apply v1.1.0
+expect_rc 0
+[[ "$(state_value version)" == 1.1.0 ]] || fail '--apply did not install under the hold file'
+end
+
+pf_begin '--apply refuses a version that is not newer'
+run_ur --apply v1.0.0
+expect_rc 1
+expect_error 'v1\.0\.0 is not newer than the installed v1\.0\.0'
+end
+
+pf_begin '--apply of a major sets the floor, and --rollback never goes below it'
+pf_release 2.0.0
+run_ur --apply v2.0.0
+expect_rc 0
+[[ "$(state_value floor)" == 2.0.0 ]] || fail "the floor is '$(state_value floor)'"
+run_ur --rollback
+expect_rc 1
+expect_error 'below the floor v2\.0\.0'
+[[ "$(state_value version)" == 2.0.0 ]] || fail 'the rollback went below the floor'
+end
+
+pf_begin '--rollback returns to the previous release and fails the current one'
+printf '# v1.1.0\n' >> "$WORK/host/update-release.sh"
+pf_release
+run_ur
+[[ "$(state_value version)" == 1.1.0 ]] || fail 'the first install failed'
+: > "$LOG"
+run_ur --rollback
+expect_rc 0
+[[ "$(state_value version)" == 1.0.0 ]] || fail "the state records v$(state_value version)"
+[[ "$(g -C "$STACK" rev-parse HEAD)" == "$V100" ]] || fail 'HEAD is not v1.0.0'
+cmp -s "$INSTALLED" "$COPY" || fail "the installed updater is not v1.0.0's"
+grep -q '^jelly-stack v1.1.0 .* ROLLBACK$' "$STATE/failed" 2>/dev/null || fail 'v1.1.0 is not on the failed list'
+expect_log 'jelly-stack: rolled back to v1.0.0 (was v1.1.0)'
+end
+
+pf_begin '--health checks the stack and changes nothing'
+run_ur --health
+expect_rc 0
+expect_log 'the health gate passed'
+! grep -qE '^(restart|compose .* up )' "$F/docker.log" || fail '--health recreated or restarted a container'
+[[ ! -e "$STATE/transaction" ]] || fail '--health wrote a transaction'
+end
+
+pf_begin '--health fails on a container that does not run'
+sed -i 's/^grafana true/grafana false/' "$F/ps"
+run_ur --health
+expect_rc 1
+expect_error 'the health gate failed'
+end
+
+# =======================================================
+#              A FILE THAT BECOMES HOST-ONLY
+# =======================================================
+
+# The release stops tracking README.md and ignores it, and README.md.example stands for it.
+host_only_readme() {
+  cp "$WORK/README.md" "$WORK/README.md.example"
+  g -C "$WORK" rm -q --cached README.md
+  printf '/README.md\n' >> "$WORK/.gitignore"
+}
+
+pf_begin "host-only: the host's file survives the install"
+host_only_readme
+pf_release
+chmod 600 "$STACK/README.md"
+mode="$(stat -c %a "$STACK/README.md")"
+run_ur
+expect_installed
+[[ "$(cat "$STACK/README.md" 2>/dev/null)" == 'jelly-stack test fixture' ]] || fail "the host's README.md was lost"
+[[ "$(stat -c %a "$STACK/README.md" 2>/dev/null)" == "$mode" ]] || fail "the host's README.md lost its mode"
+end
+
+pf_begin 'host-only: a rollback puts the tracked file back'
+host_only_readme
+change_service grafana
+pf_release
+echo stopped > "$F/break-grafana"
+run_ur
+expect_rolled_back GATE
+[[ "$(cat "$STACK/README.md" 2>/dev/null)" == 'jelly-stack test fixture' ]] || fail 'README.md is not the tracked one'
+end
+
+pf_begin "host-only: --rollback keeps the host's edited copy aside"
+host_only_readme
+pf_release
+run_ur
+[[ "$(state_value version)" == 1.1.0 ]] || fail 'the install failed'
+printf 'edited on the host\n' > "$STACK/README.md"
+: > "$LOG"
+run_ur --rollback
+expect_rc 0
+[[ "$(cat "$STACK/README.md" 2>/dev/null)" == 'jelly-stack test fixture' ]] || fail 'README.md is not the tracked one'
+[[ "$(cat "$STATE/kept/README.md" 2>/dev/null)" == 'edited on the host' ]] || fail "the host's copy was not kept"
+expect_warn 'README\.md'
+end
+
+echo
+if (( FAILURES )); then
+  echo "$FAILURES install check(s) failed."
+  exit 1
+fi
+echo 'All install checks passed.'

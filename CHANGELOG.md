@@ -195,6 +195,21 @@ Compared with the files the host runs now:
   keeps the first night of every open notice (requests r15 and r16).
 - `update-release.sh --status` says when it cannot read `/etc/jelly-stack` or a file it shows,
   instead of leaving the hold and skip lines out, and prints every stored line as plain text.
+- The release updater installs the release it chose once the preflight passed, before 06:15 and
+  under the stack's update lock, with image-backup idle. It recreates only the services whose
+  config changed, restarts those whose config files changed, restarts Squid last, runs the
+  release's firewall script and then a health gate of up to five minutes and a one-minute soak.
+  Any failure, an error or TERM rolls back to the previous release, puts the failed one on the
+  failed list and pages. New modes: `--apply vX.Y.Z` (majors too, as a transient systemd unit),
+  `--rollback` and `--health`. A release can turn a tracked file host-only: the install carries
+  the host's copy across. Recovery after a power cut and the guards in the other jobs follow in
+  the next step; until then a leftover transaction stops every run (phase 25d).
+- The six small points of the review of pull request 8: a night on which git lists the
+  repository ends the "git fails" count; a stop that cannot save its notices only warns; a
+  timed-out git call in checks 13 and 14 waits instead of refusing; a manual run never pages for
+  the nightly fault count; the preflight waits when Docker cannot say which image a container
+  runs; and the harness runs the unreadable-folder cases as an unprivileged user when it runs as
+  root.
 
 ### Removed
 

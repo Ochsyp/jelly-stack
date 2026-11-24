@@ -17,6 +17,7 @@
 
 # The cases here test which release is chosen; preflight-test.sh tests what happens to it next.
 JSU_NIGHTLY_PREFLIGHT=0
+JSU_NIGHTLY_APPLY=0
 # shellcheck source=scripts/ci/update-release-lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/update-release-lib.sh"
 
@@ -51,13 +52,30 @@ expect_out 'names no release'
 ! grep -qx 'skip: jelly-stack 1.1.0' "$SCRATCH/out" || fail 'the output shows the bad line as a working skip'
 end
 
+# True when --status can run as a user who cannot read PATH: as root through runuser and the
+# user nobody, otherwise as this user, when the file system hides PATH from it.
+can_test_unreadable() {
+  if (( EUID == 0 )); then command -v runuser > /dev/null; else [[ ! -r "$1" ]]; fi
+}
+
+# Run --status as a user without root. As root, that is nobody, who can still read the copy.
+run_status_unprivileged() {
+  if (( EUID == 0 )); then
+    chmod 755 "$SCRATCH"
+    timeout 120 runuser -u nobody -- bash "$COPY" --status > "$SCRATCH/out" 2>&1
+    RC=$?
+  else
+    run_ur --status
+  fi
+}
+
 begin '--status without read access to the state folder'
 seed_installed
 chmod 000 "$STATE"
-if [[ -r "$STATE" ]]; then
+if ! can_test_unreadable "$STATE"; then
   skipped 'this user reads the folder anyway'
 else
-  run_ur --status
+  run_status_unprivileged
   expect_rc 1
   expect_out 'cannot read'
   end
@@ -68,10 +86,10 @@ begin '--status without read access to the settings folder'
 seed_installed
 touch "$ETC/hold"
 chmod 000 "$ETC"
-if [[ -r "$ETC" ]]; then
+if ! can_test_unreadable "$ETC"; then
   skipped 'this user reads the folder anyway'
 else
-  run_ur --status
+  run_status_unprivileged
   expect_rc 1
   expect_out "cannot read $ETC"
   end
@@ -82,10 +100,10 @@ begin '--status without read access to the skip file'
 seed_installed
 printf 'jelly-stack v1.1.0\n' > "$ETC/skip"
 chmod 000 "$ETC/skip"
-if [[ -r "$ETC/skip" ]]; then
+if ! can_test_unreadable "$ETC/skip"; then
   skipped 'this user reads the file anyway'
 else
-  run_ur --status
+  run_status_unprivileged
   expect_rc 1
   expect_out "cannot read $ETC/skip"
   end
@@ -836,6 +854,57 @@ run_ur
 expect_rc 0
 expect_complete
 ! grep -q 'git fails' "$STATE/notices" 2>/dev/null || fail 'the fault outlived a night that worked'
+end
+
+begin 'a night that lists the repository, then loses the fetch, ends the fault'
+release 1.1.0; push_case
+seed_installed
+printf '%s\tgit fails jelly-stack\n' "$(date -d '1 day ago' +%F)" > "$STATE/notices"
+unknown_failure 2
+run_ur
+expect_rc 1
+expect_warn 'could not fetch v1.1.0; no release check tonight'
+! grep -q 'git fails' "$STATE/notices" 2>/dev/null || fail 'the fault outlived a night on which git listed the repository'
+end
+
+begin 'a stop that cannot save its notices still only warns'
+seed_installed
+unknown_failure 1
+mkdir -p "$STATE/.notices.new"
+run_ur
+expect_rc 1
+expect_warn 'could not reach the repository'
+expect_no_error
+end
+
+begin 'a manual run never pages for the fault count of the nightly run'
+seed_installed
+printf '%s\tgit fails jelly-stack\n' "$(date -d '1 day ago' +%F)" > "$STATE/notices"
+unknown_failure 1
+touch "$SCRATCH/port-answers"
+run_ur --preflight v1.0.0
+expect_rc 1
+expect_warn 'GitHub answers, but git could not list the repository'
+expect_no_error
+end
+
+begin 'an HTTPS remote knocks on port 443'
+seed_installed
+printf 'https://github.com/example/jelly-stack.git\n' > "$ETC/remote"
+{
+  printf '#!/bin/bash\nREAL=%q\n' "$(command -v git)"
+  cat <<'EOF'
+for a in "$@"; do
+  if [[ "$a" == ls-remote ]]; then echo 'fatal: a wording no list knows' >&2; exit 128; fi
+done
+exec "$REAL" "$@"
+EOF
+} > "$BIN/git"
+chmod +x "$BIN/git"
+run_ur
+rm -f "$BIN/git"
+expect_rc 1
+grep -qx 'github.com 443' "$SCRATCH/probe.log" 2>/dev/null || fail "the knock went to: $(cat "$SCRATCH/probe.log" 2>/dev/null)"
 end
 
 begin 'stopped: an installed updater that differs from its release'
