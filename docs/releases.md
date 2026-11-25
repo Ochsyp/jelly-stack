@@ -135,9 +135,10 @@ A release that passed the preflight is installed by the updater already installe
 release's own; that one is installed only once the stack passed the health gate. The nightly run
 does this for the release it chose. In order:
 
-1. After 06:15 the nightly run installs nothing, so the gate ends inside the 04:55-07:00 mute
-   window. It waits for the stack's update lock up to 10 minutes and installs nothing while
-   image-backup runs. Each case is a `[WARN]`, exit 75, and the next night tries again.
+1. The nightly run, by cron or by hand with `--check`, installs only from 04:55 to 06:15, so
+   every restart and the gate fall inside the 04:55-07:00 mute window. It waits for the stack's
+   update lock up to 10 minutes and installs nothing while image-backup runs. Each case is a
+   `[WARN]`, exit 75, and the next night tries again.
 2. HEAD and the tracked files must still be what the preflight saw.
 3. It notes each container's state, health and restart count, the baseline of the gate, and
    writes `/var/lib/jelly-stack/transaction`.

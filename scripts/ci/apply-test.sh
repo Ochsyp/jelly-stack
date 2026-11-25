@@ -178,12 +178,23 @@ end
 #                 NOTHING CHANGES WHEN
 # =======================================================
 
+pf_begin 'not now: a run by hand before 04:55 installs nothing'
+pf_release
+echo 0100 > "$SCRATCH/clock"
+run_ur --check
+expect_rc 75
+expect_warn 'outside the install window 04:55-06:15'
+expect_no_error
+[[ "$(state_value version)" == 1.0.0 ]] || fail 'the state changed'
+[[ "$(g -C "$STACK" rev-parse HEAD)" == "$V100" ]] || fail 'HEAD moved'
+end
+
 pf_begin 'not tonight: after 06:15 nothing is installed'
 pf_release
 echo 0616 > "$SCRATCH/clock"
 run_ur
 expect_rc 75
-expect_warn 'past 06:15'
+expect_warn 'outside the install window 04:55-06:15'
 expect_no_error
 expect_incomplete
 [[ "$(state_value version)" == 1.0.0 ]] || fail 'the state changed'
@@ -353,12 +364,53 @@ run_ur
 expect_rc 1
 expect_error 'rollback to v1\.0\.0 failed during GATE; the stack needs manual repair'
 grep -qx 'rollback=failed' "$STATE/transaction" 2>/dev/null || fail 'the transaction does not say the rollback failed'
+[[ -d "$(find "$STATE" -maxdepth 1 -name '.apply.*' | head -n 1)" ]] || fail 'the copies for the repair were removed'
 lines="$(wc -l < "$F/docker.log")"
 : > "$LOG"
 run_ur
 expect_rc 1
 expect_error 'the stack needs manual repair'
 [[ "$(wc -l < "$F/docker.log")" == "$lines" ]] || fail 'a later run called Docker'
+run_ur --health
+[[ -d "$(find "$STATE" -maxdepth 1 -name '.apply.*' | head -n 1)" ]] || fail '--health removed the copies for the repair'
+end
+
+pf_begin 'rollback: two recreated services both go back'
+change_service grafana
+sed "s|\"container_name\": \"loki\", |\"container_name\": \"loki\", \"labels\": {\"changed\": \"1\"}, |" \
+  "$F/model-changed-grafana.json" > "$F/model-changed-two.json"
+sed -i 's/^# model: changed-grafana$/# model: changed-two/' "$WORK/docker-compose.yml"
+pf_release
+echo stopped > "$F/break-grafana"
+run_ur
+expect_rolled_back GATE
+[[ "$(ups_of grafana)" == 2 ]] || fail "grafana was recreated $(ups_of grafana) times, not twice"
+[[ "$(ups_of loki)" == 2 ]] || fail "loki was recreated $(ups_of loki) times, not twice"
+end
+
+pf_begin 'rollback: a unit only the release added is disabled before it goes'
+change_service grafana
+printf '[Service]\nType=oneshot\nExecStart=/srv/jelly-stack/host/job.sh\n' > "$WORK/host/new.service"
+pf_release
+echo stopped > "$F/break-grafana"
+run_ur
+expect_rolled_back GATE
+grep -qx 'disable new.service' "$SCRATCH/systemctl.log" 2>/dev/null || fail 'the added unit was not disabled'
+[[ ! -e "$R/etc/systemd/system/new.service" ]] || fail 'the added unit was left'
+end
+
+pf_begin '--rollback whose gate fails keeps the current release, and fails nothing'
+change_service grafana
+pf_release
+run_ur
+[[ "$(state_value version)" == 1.1.0 ]] || fail 'the first install failed'
+echo stopped > "$F/break-grafana"
+: > "$LOG"
+run_ur --rollback
+expect_rc 1
+expect_error 'going back to v1\.0\.0 failed during GATE; v1\.1\.0 stays installed'
+[[ "$(state_value version)" == 1.1.0 ]] || fail "the state records v$(state_value version)"
+! grep -q '^jelly-stack v1.0.0 ' "$STATE/failed" 2>/dev/null || fail 'v1.0.0 went on the failed list'
 end
 
 pf_begin 'signals: TERM during an install rolls back'
@@ -463,6 +515,13 @@ sed -i 's/^grafana true/grafana false/' "$F/ps"
 run_ur --health
 expect_rc 1
 expect_error 'the health gate failed'
+end
+
+pf_begin '--health fails when Docker lists no container of the stack'
+: > "$F/ps"
+run_ur --health
+expect_rc 1
+expect_warn 'Docker lists no container of the stack'
 end
 
 # =======================================================

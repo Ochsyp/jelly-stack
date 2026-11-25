@@ -103,8 +103,10 @@ PF_PROMTAIL_SECONDS=15
 PF_KILL_AFTER=10
 # How many refusals reach the log and Discord; the detail file keeps all of them.
 PF_MAX_LINES=20
-# The nightly run starts no install after 06:15, so its gate ends inside the 04:55-07:00 mute
-# window. The gate polls in rounds of 5 s: 60 rounds are its 300 s, and 24 are Squid's 120 s.
+# The nightly run, by cron or by hand with --check, installs only from 04:55 to 06:15, so every
+# restart and the gate fall inside the 04:55-07:00 mute window. The gate polls in rounds of 5 s:
+# 60 rounds are its 300 s, and 24 are Squid's 120 s.
+APPLY_START=0455
 APPLY_DEADLINE=0615
 GATE_TRIES=60
 SOAK_SECONDS=60
@@ -1336,6 +1338,12 @@ AP_RESULT=''; AP_ROLLBACK=0; AP_TRANSIENT=0; AP_FW=0
 AP_RECREATE=(); AP_RESTART=(); AP_ADDED=()
 
 ap_mark() { printf '%s\n' "$1" >> "$TRANSACTION"; }
+# The words given, each with a space on both sides, so " name " matches one whole name. "$*"
+# alone would join them with a newline, the first character of IFS here.
+spaced() {
+  local IFS=' '
+  printf ' %s ' "$*"
+}
 tx_has() { grep -qxF -- "$1" "$TRANSACTION" 2>/dev/null; }
 tx_get() { sed -n "s/^$1=//p" "$TRANSACTION" 2>/dev/null | tail -n 1; }
 
@@ -1401,7 +1409,7 @@ ap_states() {
 # that was healthy must be healthy again, and none may turn unhealthy. The install's new
 # containers must run, and be healthy if they have a health check.
 gate_reasons() {
-  awk -v added=" ${AP_ADDED[*]} " '
+  awk -v added="$(spaced "${AP_ADDED[@]}")" '
     FNR == NR { run[$1] = $2; health[$1] = $3; next }
     { base_run[$1] = $2; base_health[$1] = $3 }
     END {
@@ -1426,6 +1434,8 @@ gate() {
   while :; do
     if ! ap_states > "$AP_DIR/now"; then
       reasons='Docker does not answer'
+    elif [[ ! -s "$AP_DIR/now" ]]; then
+      reasons='Docker lists no container of the stack'
     else
       reasons="$(gate_reasons)"
     fi
@@ -1439,7 +1449,10 @@ gate() {
   done
   cp "$AP_DIR/now" "$AP_DIR/soak"
   for (( i = 0; i < SOAK_SECONDS / 5; i++ )); do sleep 5; done
-  ap_states > "$AP_DIR/now" || { warn "$COMPONENT: health gate: Docker does not answer"; return 1; }
+  if ! ap_states > "$AP_DIR/now" || [[ ! -s "$AP_DIR/now" ]]; then
+    warn "$COMPONENT: health gate: Docker does not answer, or lists no container of the stack"
+    return 1
+  fi
   reasons="$(gate_reasons)"
   reasons+=$'\n'"$(awk 'FNR == NR { n[$1] = $4; next } ($1 in n) && $4 > n[$1] { print "container " $1 " restarted during the soak" }' \
                      "$AP_DIR/soak" "$AP_DIR/now")"
@@ -1470,7 +1483,7 @@ gate() {
     warn "$COMPONENT: health gate: nginx -t fails"
     bad=1
   fi
-  if [[ " ${AP_RECREATE[*]} ${AP_RESTART[*]} " == *' grafana '* ]] &&
+  if [[ "$(spaced "${AP_RECREATE[@]}" "${AP_RESTART[@]}")" == *' grafana '* ]] &&
      pf_docker "$PF_QUERY_TIMEOUT" logs --since "$AP_T0" grafana 2>&1 | grep 'logger=provisioning' |
        grep -qE 'level=(error|crit)'; then
     warn "$COMPONENT: health gate: Grafana's provisioning logged an error"
@@ -1490,18 +1503,18 @@ ap_carry_out() {
   for x in "${PF_UNCARRY[@]}"; do
     [[ -f "$STACK_DIR/$x" ]] || continue
     mkdir -p "$AP_DIR/uncarry/$(dirname -- "$x")" && cp -p -- "$STACK_DIR/$x" "$AP_DIR/uncarry/$x" || return 1
-    ap_keep "$x" "$AP_NEW" || return 1
+    ap_keep "$x" "$AP_NEW" "$AP_V" || return 1
   done
 }
 
-# Remove the host's file X so git can check out COMMIT's copy. A copy that differs from COMMIT's
-# is kept in $STATE_DIR/kept/ first, with a [WARN] that names it.
+# Remove the host's file X so git can check out COMMIT's copy of it, which release VERSION tracks.
+# A copy that differs from COMMIT's is kept in $STATE_DIR/kept/ first, with a [WARN] that names it.
 ap_keep() {
-  local x="$1" commit="$2"
+  local x="$1" commit="$2" version="$3"
   [[ -e "$STACK_DIR/$x" ]] || return 0
   if ! cmp -s <(git_r -C "$STACK_DIR" show "$commit:$x" 2>/dev/null) "$STACK_DIR/$x"; then
     mkdir -p "$STATE_DIR/kept/$(dirname -- "$x")" && cp -p -- "$STACK_DIR/$x" "$STATE_DIR/kept/$x" || return 1
-    warn "$COMPONENT: v$(clean "${commit:0:12}") tracks $(clean "$x") again; the host's own copy is kept in $STATE_DIR/kept/$(clean "$x")"
+    warn "$COMPONENT: v$version tracks $(clean "$x") again; the host's own copy is kept in $STATE_DIR/kept/$(clean "$x")"
   fi
   rm -f -- "$STACK_DIR/$x"
 }
@@ -1575,8 +1588,12 @@ ap_restore_host_files() {
   done < "$AP_DIR/host-replaced"
   while IFS= read -r dst; do
     [[ -n "$dst" ]] || continue
+    # An added unit was enabled; disabled first, so no link points at a removed file.
+    if [[ "$dst" == "$UNIT_DIR"/* ]]; then
+      systemctl disable "${dst##*/}" >> "$AP_DIR/detail" 2>&1 || ok=1
+      reload=1
+    fi
     rm -f -- "$dst" || ok=1
-    if [[ "$dst" == "$UNIT_DIR"/* ]]; then reload=1; fi
   done < "$AP_DIR/host-added"
   if (( reload )); then systemctl daemon-reload >> "$AP_DIR/detail" 2>&1 || ok=1; fi
   return "$ok"
@@ -1599,7 +1616,7 @@ ap_containers() {
     warn "$COMPONENT: service $svc is not in v$AP_V; it is left running"
   done < <(awk -F '\t' 'FNR == NR { if ($1 == "S") new[$2] = 1; next }
                         $1 == "S" && !($2 in new) { print $2 }' "$AP_DIR/new" "$AP_DIR/old")
-  mapfile -t AP_RESTART < <(awk -F '\t' -v stack="$STACK_DIR/" -v skip=" ${AP_RECREATE[*]} " '
+  mapfile -t AP_RESTART < <(awk -F '\t' -v stack="$STACK_DIR/" -v skip="$(spaced "${AP_RECREATE[@]}")" '
       FILENAME == ARGV[1] { changed[$0] = 1; next }
       $1 == "S" { container[$2] = $3; next }
       $1 == "B" && index($3, stack) == 1 && index(skip, " " $2 " ") == 0 {
@@ -1611,7 +1628,7 @@ ap_containers() {
     ap_compose up -d --no-deps --no-build --pull never "${AP_RECREATE[@]}" || rc=$?
     if (( rc != 0 )); then
       if ! pf_docker "$PF_QUERY_TIMEOUT" info > /dev/null 2>&1; then AP_TRANSIENT=1; fi
-      warn "$COMPONENT: Compose could not recreate ${AP_RECREATE[*]}"
+      warn "$COMPONENT: Compose could not recreate$(spaced "${AP_RECREATE[@]}")"
       return 1
     fi
   fi
@@ -1634,7 +1651,7 @@ ap_firewall() {
     AP_FW=1
   fi
   (( AP_FW )) || return 0
-  if [[ " ${AP_RECREATE[*]} " != *' squid '* ]] &&
+  if [[ "$(spaced "${AP_RECREATE[@]}")" != *' squid '* ]] &&
      ! pf_docker "$AP_UP_TIMEOUT" restart squid >> "$AP_DIR/detail" 2>&1; then
     warn "$COMPONENT: Squid does not restart"
     return 1
@@ -1705,7 +1722,7 @@ ap_rollback() {
   STEP='ROLLBACK CHECKOUT'
   ap_mark rollback=started
   head="$(git_r -C "$STACK_DIR" rev-parse HEAD 2>/dev/null)" || head=''
-  for x in "${PF_CARRY[@]}"; do ap_keep "$x" "$AP_OLD" || ok=1; done
+  for x in "${PF_CARRY[@]}"; do ap_keep "$x" "$AP_OLD" "$AP_WAS" || ok=1; done
   if ! git_r -C "$STACK_DIR" checkout --quiet --force --detach "$AP_OLD" >> "$AP_DIR/detail" 2>&1; then
     ok=1
   fi
@@ -1726,7 +1743,7 @@ ap_rollback() {
   fi
   if (( ok == 0 )); then
     local -a back=() gone=()
-    mapfile -t back < <(awk -F '\t' -v want=" ${AP_RECREATE[*]} " '$1 == "S" && index(want, " " $2 " ") { print $2 }' "$AP_DIR/old")
+    mapfile -t back < <(awk -F '\t' -v want="$(spaced "${AP_RECREATE[@]}")" '$1 == "S" && index(want, " " $2 " ") { print $2 }' "$AP_DIR/old")
     for x in "${AP_ADDED[@]}"; do gone+=("$x"); done
     if (( ${#back[@]} )) && ! ap_compose up -d --no-deps --no-build --pull never "${back[@]}"; then ok=1; fi
     if (( ${#gone[@]} )) && ! pf_docker "$AP_UP_TIMEOUT" rm -f "${gone[@]}" >> "$AP_DIR/detail" 2>&1; then ok=1; fi
@@ -1749,11 +1766,18 @@ ap_rollback() {
     error "$COMPONENT: rollback to v$AP_WAS failed during $STEP; the stack needs manual repair (docs/releases.md)"
     return 1
   fi
+  rm -f "$TRANSACTION"
+  # A --rollback that failed: the older release goes on no list, since the nightly run never
+  # installs it again anyway, and the current one stays.
+  if (( AP_ROLLBACK )); then
+    printf '%s %s could not go back to v%s (failed during %s); v%s stays\n' "$now" "$COMPONENT" "$AP_V" "$step" "$AP_WAS" >> "$STATE_DIR/history"
+    error "$COMPONENT: going back to v$AP_V failed during $step; v$AP_WAS stays installed"
+    return 0
+  fi
   printf '%s %s rolled back v%s to v%s (failed during %s)\n' "$now" "$COMPONENT" "$AP_V" "$AP_WAS" "$step" >> "$STATE_DIR/history"
   if (( ! AP_TRANSIENT )); then
     printf '%s v%s %s %s\n' "$COMPONENT" "$AP_V" "${now%% *}" "$step" >> "$STATE_DIR/failed"
   fi
-  rm -f "$TRANSACTION"
   error "$COMPONENT: v$AP_V failed during $step; rolled back to v$AP_WAS"
 }
 
@@ -1787,11 +1811,14 @@ ap_exit() {
   exit "$rc"
 }
 
+# Keep the last 64 KiB of the detail file for root, then remove the scratch folder, unless an
+# install's transaction stays: its folder holds the replaced host files and the carried host-only
+# files a repair needs.
 ap_cleanup() {
   if [[ -n "$AP_DIR" && -d "$AP_DIR" ]]; then
     ( umask 077; tail -c 65536 "$AP_DIR/detail" > "$STATE_DIR/.apply-detail.new" ) 2>/dev/null &&
       mv -f "$STATE_DIR/.apply-detail.new" "$STATE_DIR/apply-detail" 2>/dev/null || true
-    rm -rf -- "$AP_DIR"
+    if [[ "$AP_DIR" != */.apply.* || ! -e "$TRANSACTION" ]]; then rm -rf -- "$AP_DIR"; fi
   fi
   AP_DIR=''
 }
@@ -1801,11 +1828,12 @@ ap_cleanup() {
 # or waits; returns 1 when it refuses before anything changed. A failure after that ends the run
 # in ap_exit.
 apply_release() {
-  local v="$1" commit="$2" was="$3" was_commit="$4" nightly="$5" head changed
+  local v="$1" commit="$2" was="$3" was_commit="$4" nightly="$5" head changed now
   STEP='APPLY'
   AP_RESULT=waits
-  if (( nightly )) && (( 10#$(date +%H%M) >= 10#$APPLY_DEADLINE )); then
-    warn "$COMPONENT: it is past ${APPLY_DEADLINE:0:2}:${APPLY_DEADLINE:2:2}, so v$v is not installed tonight"
+  now="$(date +%H%M)"
+  if (( nightly )) && (( 10#$now < 10#$APPLY_START || 10#$now >= 10#$APPLY_DEADLINE )); then
+    warn "$COMPONENT: it is ${now:0:2}:${now:2:2}, outside the install window ${APPLY_START:0:2}:${APPLY_START:2:2}-${APPLY_DEADLINE:0:2}:${APPLY_DEADLINE:2:2}, so v$v is not installed now"
     return 0
   fi
   exec 8> "$DOCKER_LOCK"
@@ -1876,8 +1904,9 @@ apply_release() {
 # check, healthy. Changes nothing.
 health_cmd() {
   STEP='HEALTH'
-  rm -rf -- "$STATE_DIR"/.apply.*
-  AP_DIR="$(mktemp -d "$STATE_DIR/.apply.XXXXXXXX")"
+  # Its own folder: an install's folder may hold what a repair needs.
+  rm -rf -- "$STATE_DIR"/.health.*
+  AP_DIR="$(mktemp -d "$STATE_DIR/.health.XXXXXXXX")"
   ( umask 077; : > "$AP_DIR/detail" )
   AP_RECREATE=(); AP_RESTART=(); AP_ADDED=()
   if ! ap_states > "$AP_DIR/now"; then
