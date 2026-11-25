@@ -85,6 +85,28 @@ expect_failed_listed() {
 # How many times SERVICE was recreated.
 ups_of() { grep -c "^compose .* up -d --no-deps --no-build --pull never .*\b$1\b" "$F/docker.log" 2>/dev/null; }
 
+# Start the nightly run and kill it with SIGKILL, as a power cut would, once file MARK exists.
+kill_install() {
+  local mark="$1" pid
+  bash "$COPY" > "$SCRATCH/out" 2>&1 &
+  pid=$!
+  for _ in $(seq 300); do [[ -e "$mark" ]] && break; sleep 0.2; done
+  [[ -e "$mark" ]] || fail "the install never reached ${mark##*/}"
+  kill -KILL "$pid" 2>/dev/null
+  wait "$pid" 2>/dev/null
+}
+
+# An install of v1.1.0 that recreates grafana, killed while its firewall script runs.
+killed_at_firewall() {
+  change_service grafana
+  pf_release
+  echo 20 > "$F/firewall-hang"
+  kill_install "$F/started"
+  rm -f "$F/firewall-hang"
+  [[ -e "$STATE/transaction" ]] || fail 'the killed install left no transaction'
+  : > "$LOG"
+}
+
 # =======================================================
 #                       INSTALLS
 # =======================================================
@@ -402,6 +424,11 @@ expect_error 'the stack needs manual repair'
 [[ "$(wc -l < "$F/docker.log")" == "$lines" ]] || fail 'a later run called Docker'
 run_ur --health
 [[ -d "$(find "$STATE" -maxdepth 1 -name '.apply.*' | head -n 1)" ]] || fail '--health removed the copies for the repair'
+lines="$(wc -l < "$F/docker.log")"
+run_ur --recover
+expect_rc 1
+expect_error 'the stack needs manual repair'
+[[ "$(wc -l < "$F/docker.log")" == "$lines" ]] || fail '--recover tried again after a failed rollback'
 end
 
 pf_begin 'rollback: two recreated services both go back'
@@ -551,6 +578,105 @@ pf_begin '--health fails when Docker lists no container of the stack'
 run_ur --health
 expect_rc 1
 expect_warn 'Docker lists no container of the stack'
+end
+
+# =======================================================
+#                       RECOVERY
+# =======================================================
+
+pf_begin '--recover without a transaction does nothing'
+run_ur --recover
+expect_rc 0
+[[ ! -s "$LOG" ]] || fail "--recover logged: $(head -n 1 "$LOG")"
+! grep -qE '^(restart|compose .* up )' "$F/docker.log" 2>/dev/null || fail '--recover touched a container'
+end
+
+pf_begin '--recover undoes an install that was killed before its gate'
+killed_at_firewall
+run_ur --recover
+expect_rolled_back FIREWALL
+expect_warn 'the install of v1\.1\.0 stopped during FIREWALL'
+expect_failed_listed FIREWALL
+expect_no_log 'update-release stopped during RECOVER'
+! grep -q '^restart .*stopped' "$F/docker.log" || fail 'a log line was taken for a container to restart'
+[[ "$(ups_of grafana)" == 2 ]] || fail "grafana was recreated $(ups_of grafana) times, not twice"
+end
+
+pf_begin 'the nightly run undoes a killed install first, and installs nothing that night'
+killed_at_firewall
+run_ur
+expect_rolled_back FIREWALL
+[[ "$(ups_of grafana)" == 2 ]] || fail "grafana was recreated $(ups_of grafana) times, not twice"
+end
+
+pf_begin '--recover finishes an install that was killed after its gate'
+change_service grafana
+printf '# v1.1.0\n' >> "$WORK/host/update-release.sh"
+pf_release
+touch "$SCRATCH/hang-at-finish"
+kill_install "$SCRATCH/finish-reached"
+rm -f "$SCRATCH/hang-at-finish"
+: > "$LOG"
+run_ur --recover
+expect_rc 0
+expect_warn 'the install of v1\.1\.0 stopped after its gate; finishing it'
+expect_log 'jelly-stack: v1.1.0 installed (was v1.0.0)'
+expect_no_error
+[[ "$(state_value version)" == 1.1.0 ]] || fail "the state records v$(state_value version)"
+[[ "$(state_value seal)" == "$(g -C "$REMOTE" rev-parse refs/tags/seal/v1.1.0)" ]] || fail 'the state lost the seal'
+cmp -s "$INSTALLED" "$STACK/host/update-release.sh" || fail "the installed updater is not v1.1.0's"
+[[ ! -e "$STATE/transaction" ]] || fail 'the transaction was left behind'
+[[ "$(ups_of grafana)" == 1 ]] || fail 'a finished install was undone'
+end
+
+pf_begin '--recover removes a stale git lock when no git process runs'
+killed_at_firewall
+touch "$STACK/.git/index.lock"
+run_ur --recover
+expect_rolled_back FIREWALL
+[[ ! -e "$STACK/.git/index.lock" ]] || fail 'the stale lock is still there'
+expect_warn 'removed a stale \.git/index\.lock'
+end
+
+pf_begin '--recover leaves a git lock while git runs, and changes nothing'
+killed_at_firewall
+touch "$STACK/.git/index.lock" "$SCRATCH/git-running"
+run_ur --recover
+expect_rc 1
+expect_error 'a git process holds'
+[[ -e "$STACK/.git/index.lock" ]] || fail 'the lock of a running git was removed'
+[[ -e "$STATE/transaction" ]] || fail 'the transaction went although nothing was undone'
+end
+
+pf_begin 'an unfinished install: other modes point to --recover, and --status shows it'
+killed_at_firewall
+run_ur --apply v1.1.0
+expect_rc 1
+expect_error 'run update-release\.sh --recover'
+run_ur --status
+expect_out 'install: v1.1.0 over v1.0.0 did not finish (step FIREWALL); run update-release.sh --recover'
+end
+
+pf_begin 'rollback: a unit the install replaced but never enabled is not enabled again'
+install_host_files
+printf 'Description=demo\n' >> "$WORK/host/demo.service"
+pf_release
+touch "$SCRATCH/systemctl-fail-once-daemon-reload"
+run_ur
+expect_rolled_back HOSTFILES
+! grep -q '^reenable' "$SCRATCH/systemctl.log" || fail 'a unit the install never enabled was enabled'
+end
+
+pf_begin 'rollback: a unit that cannot be enabled again only warns'
+install_host_files
+change_service grafana
+printf 'Description=demo\n' >> "$WORK/host/demo.service"
+pf_release
+echo stopped > "$F/break-grafana"
+touch "$SCRATCH/systemctl-fail-once-reenable"
+run_ur
+expect_rolled_back GATE
+expect_warn 'could not enable demo\.service again'
 end
 
 # =======================================================

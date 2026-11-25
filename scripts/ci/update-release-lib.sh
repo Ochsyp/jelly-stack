@@ -124,12 +124,34 @@ cat > "$BIN/sleep" <<'EOF'
 #!/bin/bash
 echo "$*" >> "$JSU_T/sleep.log"
 EOF
-# systemctl: logs its arguments; fails when systemctl-fails exists.
+# systemctl: logs its arguments; fails when systemctl-fails exists, and once for subcommand SUB
+# when systemctl-fail-once-SUB exists.
 cat > "$BIN/systemctl" <<'EOF'
 #!/bin/bash
 printf '%s\n' "$*" >> "$JSU_T/systemctl.log"
+if [[ -e "$JSU_T/systemctl-fail-once-${1:-}" ]]; then rm -f "$JSU_T/systemctl-fail-once-$1"; exit 1; fi
 [[ ! -e "$JSU_T/systemctl-fails" ]]
 EOF
+# pgrep: finds a git process only while git-running exists.
+cat > "$BIN/pgrep" <<'EOF'
+#!/bin/bash
+printf '%s\n' "$*" >> "$JSU_T/pgrep.log"
+[[ -e "$JSU_T/git-running" ]]
+EOF
+# chmod: the real one, except that the 0755 the install gives the new updater hangs while
+# hang-at-finish exists: the point after the gate where a power cut is hardest to undo.
+REAL_CHMOD="$(command -v chmod)"
+{
+  printf '#!/bin/bash\nREAL=%q\n' "$REAL_CHMOD"
+  cat <<'EOF'
+if [[ "${1:-}" == 0755 && -e "$JSU_T/hang-at-finish" ]]; then
+  touch "$JSU_T/finish-reached"
+  exec "$(cat "$JSU_T/real-sleep-path")" 30
+fi
+exec "$REAL" "$@"
+EOF
+} > "$BIN/chmod"
+command -v sleep > "$SCRATCH/real-sleep-path"
 # systemd-run: logs its arguments, then runs the command after its options the way a transient
 # unit would, with INVOCATION_ID set.
 cat > "$BIN/systemd-run" <<'EOF'
@@ -176,7 +198,7 @@ exec "$REAL" "$@"
 EOF
 } > "$BIN/bash"
 chmod +x "$BIN/ssh" "$BIN/curl" "$BIN/flock" "$BIN/bash" "$BIN/date" "$BIN/sleep" "$BIN/systemctl" \
-  "$BIN/systemd-run" "$BIN/iptables" "$SCRATCH/fake-keygen" "$SCRATCH/fsmonitor"
+  "$BIN/systemd-run" "$BIN/iptables" "$BIN/pgrep" "$BIN/chmod" "$SCRATCH/fake-keygen" "$SCRATCH/fsmonitor"
 # A folder a caller could put first on PATH, with that verifier under the name git runs.
 mkdir -p "$SCRATCH/caller-bin"
 cp "$SCRATCH/fake-keygen" "$SCRATCH/caller-bin/ssh-keygen"
@@ -294,7 +316,8 @@ begin() {
     "$SCRATCH/port-answers" "$SCRATCH/flock.log" "$SCRATCH/docker-lock-held" \
     "$SCRATCH/backup-lock-held" "$SCRATCH/clock" "$SCRATCH/sleep.log" "$SCRATCH/systemctl.log" \
     "$SCRATCH/systemctl-fails" "$SCRATCH/systemd-run.log" "$SCRATCH/iptables.log" \
-    "$SCRATCH/drop-missing" "$SCRATCH/on-docker-lock" "$BIN/git"
+    "$SCRATCH/drop-missing" "$SCRATCH/on-docker-lock" "$BIN/git" "$SCRATCH"/systemctl-fail-once-* \
+    "$SCRATCH/pgrep.log" "$SCRATCH/git-running" "$SCRATCH/hang-at-finish" "$SCRATCH/finish-reached"
   g -C "$WORK" checkout -q main 2>/dev/null
   g -C "$WORK" reset -q --hard "$V100"
   g -C "$WORK" tag -l | while read -r t; do g -C "$WORK" tag -d "$t" >/dev/null; done

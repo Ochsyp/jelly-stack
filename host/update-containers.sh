@@ -86,6 +86,16 @@ retry() {
   done
 }
 
+# An install of a release that a power cut or a kill stopped owns the stack until
+# update-release.sh --recover has finished or undone it; recreating containers now would mix two
+# releases.
+TRANSACTION="/var/lib/jelly-stack/transaction"
+STEP='GUARD'
+if [[ -e "$TRANSACTION" ]]; then
+  error "update-containers did not run: an install of a release did not finish; run update-release.sh --recover"
+  exit 1
+fi
+
 # Change to the Jelly Stack directory
 cd /srv/jelly-stack
 

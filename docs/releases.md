@@ -163,7 +163,9 @@ does this for the release it chose. In order:
 10. The release's updater is installed, the state and `history` are written, the transaction is
     removed, and the log says `vX.Y.Z installed (was vW)`.
 
-While the transaction exists, every other run of the updater stops with an `[ERROR]`.
+While the transaction exists, the container update logs an `[ERROR]` and does nothing, the two
+watchdogs stay silent, and every run of the updater but the nightly one and `--recover` stops
+with an `[ERROR]`.
 
 ## Rollback
 
@@ -179,6 +181,24 @@ stops until you repaired the stack (see below).
 No rollback undoes data a container migrated while the new release ran, or what the 05:07
 container update does to `:latest` images. A release that migrates data is a major and is
 installed by hand.
+
+A replaced unit is enabled again only when the install had enabled it; when that fails, it is a
+`[WARN]`, since the stack is back.
+
+## After a power cut
+
+An install that a power cut, a kill or a crash stopped leaves its transaction. At boot,
+`update-release-recover.service` runs `update-release.sh --recover` after Docker and the
+firewall unit; the next nightly run does the same when the unit did not. Either one waits for the
+stack's update lock and then:
+
+- finishes the install when its gate had passed: the new updater, the state and `history`;
+- otherwise undoes it from the copies the install kept, as a rollback does, and puts the release
+  on the failed list, so a release that stops the host is not tried again by itself;
+- removes a `.git/index.lock` the stopped git left, but only when no git process runs.
+
+It needs no network. A nightly run that recovered installs nothing more that night. After a
+failed rollback, `--recover` stops too: that needs a repair by hand.
 
 ## Manual repair
 
@@ -203,6 +223,7 @@ resort is the image the 03:00 backup took the same night.
 | `sudo /usr/local/lib/jelly-stack/update-release.sh --apply vX.Y.Z` | Install a sealed release newer than the installed one, a major too, also under the hold file. Runs as a transient systemd unit, so a closed terminal cannot stop it. A major becomes the floor `--rollback` stops at. Outside 04:55-07:00, set a Grafana silence first |
 | `sudo /usr/local/lib/jelly-stack/update-release.sh --rollback` | Go back to the previous release, never below the floor, and put the current one on the failed list. Runs like `--apply` |
 | `sudo /usr/local/lib/jelly-stack/update-release.sh --health` | The health gate on the stack as it runs: every container running, and healthy when it has a health check; changes nothing |
+| `sudo /usr/local/lib/jelly-stack/update-release.sh --recover` | Finish or undo an install a power cut stopped, as the boot unit does; without one it does nothing |
 
 cron runs the installed copy, never the one in the stack folder, so a release cannot change the
 code that checks it.
@@ -217,7 +238,8 @@ code that checks it.
 | `/etc/jelly-stack/hold`, `skip` | The owner's controls |
 | `/srv/jelly-stack/.git` | The checkout the updater reads; root's alone |
 | `/var/lib/jelly-stack/jelly-stack.state` | The installed version and commit, the previous ones, and the floor |
-| `/var/lib/jelly-stack/transaction` | Only while an install runs, or after one that needs repair |
+| `/var/lib/jelly-stack/transaction` | Only while an install runs, or after one a power cut stopped or that needs repair |
+| `/etc/systemd/system/update-release-recover.service` | Runs `--recover` at boot; installed and enabled like the other units |
 | `/var/lib/jelly-stack/apply-detail` | The last install's tool output; root only |
 | `/var/lib/jelly-stack/kept/` | Host copies a release replaced with a tracked file |
 | `/var/lib/jelly-stack/seen-tags` | Every verified tag and the object it names |

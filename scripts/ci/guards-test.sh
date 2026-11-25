@@ -1,0 +1,84 @@
+#!/bin/bash
+
+# -------------------------------------------------------
+# Guards harness
+#
+# Runs update-containers.sh and the two watchdogs once each from a copy whose fixed paths point
+# into a scratch folder, against stubs for docker, flock and curl. With an unfinished install of
+# the release updater, the container update logs an [ERROR] and the watchdogs stay silent, and
+# none of them calls Docker; without one, each goes on to Docker. Needs no root and no Docker.
+# Exits 1 on a failed check.
+#
+#   bash scripts/ci/guards-test.sh
+# -------------------------------------------------------
+
+set -uo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+S="$(mktemp -d)" && [[ "$S" == /?*/?* && -d "$S" ]] || { echo 'FAIL  setup: mktemp -d made no scratch folder'; exit 1; }
+trap 'rm -rf -- "$S"' EXIT
+mkdir -p "$S/bin" "$S/log" "$S/run" "$S/state" "$S/stack"
+
+# docker: every call is logged and answers as a healthy stack would.
+cat > "$S/bin/docker" <<EOF
+#!/bin/bash
+printf '%s\n' "\$*" >> "$S/docker.log"
+case "\$1" in
+  inspect) echo running ;;
+esac
+exit 0
+EOF
+printf '#!/bin/bash\nexit 0\n' > "$S/bin/flock"
+printf '#!/bin/bash\nexit 0\n' > "$S/bin/curl"
+chmod +x "$S/bin/docker" "$S/bin/flock" "$S/bin/curl"
+
+FAILURES=0
+fail() { echo "FAIL  $CASE: $*"; FAILURES=$(( FAILURES + 1 )); CASE_OK=0; }
+
+# A copy of host/SCRIPT with its log, lock, state and transaction paths in the scratch folder.
+# The transaction line is matched whole, so a changed guard fails here.
+copy_of() {
+  local script="$1" out="$S/$1"
+  sed -e "s|\"/var/log/|\"$S/log/|; s|\"/run/|\"$S/run/|; s|^cd /srv/jelly-stack\$|cd \"$S/stack\"|" \
+      -e "s|^TRANSACTION=\"/var/lib/jelly-stack/transaction\"\$|TRANSACTION=\"$S/state/transaction\"|" \
+      "$ROOT/host/$script" > "$out"
+  grep -qxF "TRANSACTION=\"$S/state/transaction\"" "$out" || { echo "FAIL  $script: no TRANSACTION line to point at the scratch folder"; FAILURES=$(( FAILURES + 1 )); }
+}
+
+# Run the copy of SCRIPT once, with or without a transaction; RC gets its exit status.
+run_once() {
+  local script="$1" with="$2"
+  rm -rf -- "$S/log"/* "$S/run"/* "$S/docker.log" "$S/state/transaction"
+  if [[ "$with" == with ]]; then printf 'version=1.1.0\nwas=1.0.0\n' > "$S/state/transaction"; fi
+  PATH="$S/bin:$PATH" timeout 60 bash "$S/$script" > "$S/out" 2>&1
+  RC=$?
+}
+
+for script in update-containers.sh squid-watchdog.sh pihole-exporter-watchdog.sh; do
+  copy_of "$script"
+  log="$S/log/${script%.sh}.log"
+
+  CASE="$script with an unfinished install"; CASE_OK=1
+  run_once "$script" with
+  [[ ! -s "$S/docker.log" ]] || fail "it called Docker: $(head -n 1 "$S/docker.log")"
+  if [[ "$script" == update-containers.sh ]]; then
+    [[ "$RC" == 1 ]] || fail "exit status $RC, expected 1"
+    grep -qE '^\[ERROR\] .*an install of a release did not finish' "$log" 2>/dev/null || fail 'no [ERROR] line about the install'
+  else
+    [[ "$RC" == 0 ]] || fail "exit status $RC, expected 0"
+    [[ ! -s "$log" ]] || fail "it logged: $(head -n 1 "$log")"
+  fi
+  (( CASE_OK )) && echo "PASS  $CASE"
+
+  CASE="$script without one"; CASE_OK=1
+  run_once "$script" without
+  [[ -s "$S/docker.log" ]] || fail 'it never reached Docker, so the guard stops it always'
+  (( CASE_OK )) && echo "PASS  $CASE"
+done
+
+echo
+if (( FAILURES )); then
+  echo "$FAILURES guard check(s) failed."
+  exit 1
+fi
+echo 'All guard checks passed.'
