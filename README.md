@@ -6,9 +6,11 @@ firewalling, automation and alerting. This repository holds the deployed configu
 and documents how the pieces fit together. Image versions are not pinned: most services
 track `:latest` and are re-pulled nightly.
 
-> **Status:** configuration imported. Every pull request and every push to `main` is checked by
-> `.github/workflows/validate.yml`, and `bash scripts/check-local.sh` runs the same checks that
-> need no container. Architecture documentation and diagrams follow.
+> **Status:** configuration imported; the release path is built. Once v1.0.0 is out, the host
+> joins through a one-time bootstrap and from then on installs only releases the owner sealed
+> (see [docs/releases.md](docs/releases.md)). Every pull request and every push to `main` is
+> checked by `.github/workflows/validate.yml`, and `bash scripts/check-local.sh` runs the same
+> checks that need no container. Architecture documentation and diagrams follow.
 
 ## Services
 
@@ -63,7 +65,7 @@ API keys, certificates, logs) is excluded by `.gitignore` and never leaves the h
 | `prometheus/`, `loki/`, `promtail/`, `grafana/provisioning/` | Monitoring, provisioned dashboards and alert rules |
 | `examples/` | Sanitised seed configs for apps that rewrite their own files (Jackett, Tdarr) |
 | `host/` | Host automation: the update scripts, the release updater, the watchdogs, the cron jobs, the boot firewall unit, and a reference copy of `/etc/fstab` |
-| `docs/` | How releases reach the host: `docs/releases.md` |
+| `docs/` | How releases are made and reach the host (`docs/releases.md`), and the helpers of the one-time bootstrap (`docs/bootstrap-helpers.sh`) |
 
 ## Host automation
 
@@ -83,12 +85,13 @@ firewall, including the boot unit's, also serialises on `/run/jelly-stack-firewa
 | When | Job |
 |---|---|
 | 03:00 | image-backup: live, bootable image of the system disk (root and boot, without `downloads.img`) to `/mnt/media/.image-backup/pi.img` on the USB disk, plus a weekly copy beside it (the newest three kept) |
-| 04:57 | `update-release.sh`, the installed copy in `/usr/local/lib/jelly-stack/`: checks the newest release the owner sealed and tests it against the host (it reports only, for now; see `docs/releases.md`) |
+| 04:57 | `update-release.sh`, the installed copy in `/usr/local/lib/jelly-stack/`: checks the newest release the owner sealed, tests it against the host, and installs a patch or minor release, rolling back on failure (see `docs/releases.md`) |
 | 05:07 | `update-containers.sh`: pull and rebuild images, recreate containers, refresh the firewall |
 | 06:00 | `update-host.sh`: apt upgrade |
 | Every 3 minutes | `squid-watchdog.sh` |
 | Every 5 minutes | `pihole-exporter-watchdog.sh` and the cron heartbeat |
 | Boot and Docker restart | `update-firewall.service` rebuilds the `DOCKER-USER` rules |
+| Boot | `update-release-recover.service` finishes or undoes an install a power cut stopped |
 
 image-backup is not part of this repository: cron runs it from its own checkout (see Related
 repositories). It writes the image and its weekly copies into `/mnt/media/.image-backup`, which

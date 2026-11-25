@@ -1,8 +1,10 @@
 # Changelog
 
 All notable changes to this project are listed here. The format follows
-[Keep a Changelog](https://keepachangelog.com/en/1.1.0/). There are no releases: the host runs
-what `main` holds once it is deployed. Each entry names the steps the host needs on deploy.
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/). There are no releases yet: v1.0.0 is
+the first, and from then on the host installs only sealed releases (see
+[docs/releases.md](docs/releases.md)). A change that needs a step on the host names it under
+`### Migration`.
 
 ## [Unreleased]
 
@@ -100,6 +102,16 @@ what `main` holds once it is deployed. Each entry names the steps the host needs
 - `scripts/ci/preflight-test.sh` tests the preflight against a stub Docker, and runs in
   `check-local.sh` and the Debian 12 job. A new CI job runs `scripts/ci/preflight-real.sh`, the
   preflight with the real Compose, systemd-analyze and service images (phase 25).
+- `docs/bootstrap-helpers.sh`: the shell functions the one-time bootstrap uses on the host, from
+  the adoption guide: reading Squid ACLs and Prometheus targets, hiding secrets in output,
+  checking the firewall's catch-all DROPs, the docker lock, stale single-file mounts and
+  Grafana's rule count. `scripts/ci/bootstrap-helpers-test.sh` tests each one on made-up files
+  and against stubs, and runs in `check-local.sh` (phase 25f).
+- `docs/releases.md`: making a release, with the checks before and after the hand seal;
+  stopping a release; repairing the updater from a verified seal; a new release key; and the
+  host's steps once the repository is public (phase 25f).
+- `scripts/check-consistency.sh` checks that every updater option and every `/etc/jelly-stack`
+  and `/var/lib/jelly-stack` file the docs name exists in `host/update-release.sh` (phase 25f).
 
 ### Changed
 
@@ -224,6 +236,12 @@ Compared with the files the host runs now:
   the nightly fault count; the preflight waits when Docker cannot say which image a container
   runs; and the harness runs the unreadable-folder cases as an unprivileged user when it runs as
   root.
+- CONTRIBUTING's "Deploying" became "Releasing": a merge changes nothing on the host, which
+  installs only sealed releases; host steps go under `### Migration`, required for a major.
+  SECURITY.md describes the sealed releases and the deploy key. The README names the recovery
+  unit and the installs at 04:57 (phase 25f).
+- The CHANGELOG's deploy steps gave way to a `### Migration` section that points to the
+  bootstrap runbook (phase 25f).
 
 ### Removed
 
@@ -281,278 +299,17 @@ Compared with the files the host runs now:
   that; for it the mount is the only protection. Before the image moved into that folder, every
   container that mounts the disk could read it, since image-backup 1.0.0 never set its mode, and
   a container whose user could write to the image or to `/mnt/media` could change or replace it;
-  Jellyfin could change it until the mount. Deploy step 2 says what that means for the secrets
+  Jellyfin could change it until the mount. The bootstrap runbook says what that means for the secrets
   in it and for the image and its copies. cAdvisor, which is privileged, and Promtail, which
   holds the Docker socket, can still reach the image as root, as they can every host file; phase
   16 takes that up. node-exporter mounts `/` too, but runs as `nobody`, which the folder's mode
   keeps out.
 
-### Deploy
+### Migration
 
-A host that still runs the files from before the import applies every section below from this
-tree, in order. Three things reach ahead:
-
-- Phase 22's step 1 comes before the import's step 3: the `squid.conf` and `docker-compose.yml`
-  the import copies already need its two Squid lists, and that copy overwrites the `squid.conf`
-  the lists are taken from.
-- Whenever a step copies `grafana/provisioning/`, keep the host's dashboards in
-  `grafana/provisioning/dashboards/community/`: the repository no longer carries them, and phase
-  22's step 4 replaces them with the pinned versions.
-- Phase 24's steps 1 to 6 and 8 may come before the import, so that the media containers stop
-  seeing image-backup's image. Step 5 then copies no file. Keep the host's file with
-  `sudo cp -p /srv/jelly-stack/docker-compose.yml /root/docker-compose.yml.pre-phase24`. Then
-  copy each of the six `type: tmpfs` blocks over `.image-backup`, with the comment lines above
-  it, from this tree's `docker-compose.yml` to the end of the same service's `volumes:` in
-  `/srv/jelly-stack/docker-compose.yml`, as in this tree: after `${DOCKERSTORAGEDIR}/media:/media`
-  in jellyfin, `${DOCKERSTORAGEDIR}/media:/data/media` in bazarr,
-  `${DOCKERSTORAGEDIR}/downloads:/data` in radarr and sonarr, and
-  `${DOCKERSTORAGEDIR}/media/tdarr-cache:/app/cache` in tdarr and tdarr-node.
-  `sudo diff /root/docker-compose.yml.pre-phase24 /srv/jelly-stack/docker-compose.yml` must show
-  no line that starts with `<` and six lines that end in `/.image-backup`. Then run the rest of
-  step 5 as written. If one of its checks before the hard-link check fails, copy the kept file
-  back and run the same `flock` line again; a hard link that check finds goes as step 5 says,
-  and the masks stay. The firewall run in it is still the old script, which flushes
-  `DOCKER-USER` first and leaves it open until its last rule is in:
-  `sudo iptables -S DOCKER-USER | tail -n 3` must then print the three `-s <subnet> -j DROP`
-  rules. Steps 7 and 9 wait until the sections before phase 24 are deployed. The import's copy
-  of `docker-compose.yml` then brings the same blocks and changes none of the six services.
-
-The import, in this order, before the next `docker compose up` or the nightly update at 05:07:
-
-1. Add `GRAFANA_HOST=` with Grafana's LAN hostname to `/srv/jelly-stack/.env`.
-2. Create `prometheus/targets/blackbox-internal-lan.yml`, `prometheus/targets/blackbox-external.yml`
-   and `squid/blackbox_targets.txt` from their `.example` copies, with the real hostnames.
-   Compose refuses to start Prometheus and Squid while one is missing, and without Squid the
-   stack has no egress.
-3. Copy the changed files to `/srv/jelly-stack`, then run
-   `docker compose up -d prometheus squid grafana` and `docker exec nginx nginx -s reload`.
-4. Check that every `blackbox-internal` and `blackbox-external` target is still up in Grafana.
-
-Phase 2, after the import:
-
-1. Copy `grafana/provisioning/`, `prometheus/prometheus.yml`, `loki/loki-config.yml`,
-   `promtail/promtail-config.yml` and `docker-compose.yml` to `/srv/jelly-stack`.
-2. Run `docker compose up -d prometheus`, then `bash update-firewall.sh`
-   (`bash host/update-firewall.sh` once the `host/` folder below is deployed), because the
-   recreated container may get a new address.
-3. Run `docker restart loki promtail grafana`.
-4. `docker logs grafana 2>&1 | grep logger=provisioning | grep -iE 'level=(error|crit)'` must
-   print nothing. Grafana then holds 28 alert rules and no `jelly-stack-load-high`.
-
-Time zone: nothing to do on the host. The next copy of `grafana/provisioning/` brings the `CET`
-location for the mute timing, which keeps every mute window at the same local time.
-
-The `host/` folder, in this order, so that cron and the boot firewall never point at a missing
-file. Each step ends with a check that fails when the step did not take:
-
-1. Copy `host/` to `/srv/jelly-stack/host/` and leave the old copies in place. Give the five
-   scripts the owner and mode the old copies have (`stat -c '%U:%G %a' /srv/jelly-stack/*.sh`
-   shows them). `ls -l /srv/jelly-stack/host/*.sh` must show all five as executable.
-2. Edit root's crontab with `sudo crontab -e` so the four script lines run
-   `/srv/jelly-stack/host/<script>.sh`; `host/cron.d/jelly-stack` shows the result, without
-   the `root` field.
-   `sudo crontab -l | grep -E '/srv/jelly-stack/[a-z-]+\.sh'` must then print nothing.
-3. Outside 05:00-06:30 and while `docker ps` shows Squid healthy: `systemctl cat update-firewall`
-   names the installed unit file on its first line. If that is a regular file in
-   `/etc/systemd/system`, copy `host/update-firewall.service` over it. If it is
-   `/srv/jelly-stack/update-firewall.service` or a link to it, run
-   `sudo systemctl disable update-firewall`, then
-   `sudo systemctl enable /srv/jelly-stack/host/update-firewall.service`. Then run
-   `sudo systemctl daemon-reload` and `sudo systemctl restart update-firewall`, which rewrites
-   the rules, waits for the core containers and restarts seerr.
-   `systemctl show -p ExecStart update-firewall` must name
-   `/srv/jelly-stack/host/update-firewall.sh`, `systemctl is-enabled update-firewall` must
-   print `enabled`, and `/var/log/update-firewall.log` must end with a run that logged no error.
-4. Run each watchdog once as cron does, outside 05:00-06:30:
-   `sudo flock -n /var/lock/jelly-stack-docker.lock /srv/jelly-stack/host/squid-watchdog.sh; echo $?`
-   must print 0, and the same for `pihole-exporter-watchdog.sh`. After the next 05:07 and
-   06:00 runs, `/var/log/update-containers.log` must show `Jelly Stack update complete.` and
-   `/var/log/update-host.log` must show `Host update complete.` from those runs.
-5. Only then delete the old copies from `/srv/jelly-stack`: the five scripts,
-   `update-firewall.service`, `crontab` and `fstab`.
-
-Phase 22, after the `host/` folder:
-
-1. Before the import's step 3, keep a copy of the `squid.conf` the host runs, then create
-   `squid/subtitle_domains.txt` and `squid/torrent_domains.txt` in `/srv/jelly-stack` from their
-   `.example` copies, one host per line: every host of its `torrent_domains`, and every host of
-   its `metadata_domains` that this tree's `metadata_domains` no longer lists. Compose refuses to
-   start Squid while one is missing, and without Squid the stack has no egress.
-2. Copy `squid/squid.conf`, `docker-compose.yml`, `.gitignore`,
-   `scripts/fetch-community-dashboards.sh`, `grafana/provisioning/dashboards/dashboards.yml` and
-   `grafana/provisioning/dashboards/community/README.md` to `/srv/jelly-stack`, keeping the host's
-   dashboards as above.
-3. Outside 05:00-06:30, run `sudo flock /var/lock/jelly-stack-docker.lock sh -c
-   'cd /srv/jelly-stack && docker compose up -d squid && bash host/update-firewall.sh'`, because
-   the recreated container may get a new address. Then
-   `docker inspect -f '{{range .Mounts}}{{println .Destination}}{{end}}' squid | grep -c _domains.txt`
-   must print 2, `docker logs --since 5m squid 2>&1 | grep -E 'FATAL|ERROR|empty ACL'` must print
-   nothing, and `/var/log/update-firewall.log` must end with a run that logged no error.
-4. Run `sudo bash /srv/jelly-stack/scripts/fetch-community-dashboards.sh`, which needs `python3`
-   and must end with five `Installed` lines; it replaces the community dashboards with the pinned
-   versions. Grafana re-reads the folder every 30 seconds and needs no restart. A minute later,
-   `docker logs --since 2m grafana 2>&1 | grep logger=provisioning | grep -iE
-   'level=(error|crit)'` must print nothing, and all five community dashboards must still open.
-5. Test every enabled subtitle provider in Bazarr and every indexer in Prowlarr and Jackett; each
-   must pass as before.
-
-`cloudflared/config.yml`, host-only: keep the host's file, which this tree no longer carries, and
-never copy a tree over it that still does. A new host creates it from
-`cloudflared/config.yml.example`. `test -f /srv/jelly-stack/cloudflared/config.yml` must succeed
-before the next `docker compose up`. That run recreates cloudflared once, because its mount
-changed, and the tunnel drops for a few seconds. The nightly update at 05:07 does this, inside
-the mute window, and rewrites the firewall afterwards.
-
-Phase 23, after the `host/` folder:
-
-1. Copy `host/update-firewall.sh` and `host/update-firewall.service` to `/srv/jelly-stack/host/`,
-   keeping the script's owner and mode. If `systemctl cat update-firewall | head -n 1` names
-   `/etc/systemd/system/update-firewall.service`, copy `host/update-firewall.service` over that
-   file too. Then run `sudo systemctl daemon-reload`;
-   `systemctl show -p TimeoutStartUSec -p Restart -p RestartUSec update-firewall` must print
-   `TimeoutStartUSec=30min`, `Restart=on-failure` and `RestartUSec=2min`.
-2. Outside 05:00-06:30 and while `docker ps` shows Squid healthy, run
-   `sudo systemctl restart update-firewall`. `/var/log/update-firewall.log` must end with a run
-   that logged `Firewall rules applied successfully.` and no `[ERROR]` line, and
-   `sudo iptables -S DOCKER-USER | tail -n 3` must print the three `-s <subnet> -j DROP` rules.
-
-Phase 24, after phase 23. Steps 1 to 3 are what image-backup 2.0.0 itself requires; a host that
-made them when it installed that version only runs their checks. Run each step outside
-02:55-04:30 and 05:00-06:30:
-
-1. Root must own `/`, `/mnt` and `/mnt/media`, and only root may write to them, except that
-   the group of a sticky `/mnt/media` may write to it too:
-   `stat -c '%U %a %n' / /mnt /mnt/media` must print `root 755` for each, or `root 1775` for a
-   sticky `/mnt/media`, which stays as it is. If it prints anything else for `/mnt/media`, run
-   `sudo chown root:root /mnt/media && sudo chmod 755 /mnt/media`. The media folders inside
-   keep their owners, and the apps keep writing inside them; a new top-level folder is then
-   made by hand, for example `sudo install -d -o 1000 -g 1000 /mnt/media/<name>` with `PUID`
-   and `PGID` from `.env`. Nothing in the stack may change the owner or mode of `/mnt/media`.
-2. Create the folder and move the image into it while no backup runs:
-   `sudo install -d -m 0700 -o root -g root /mnt/media/.image-backup`, then
-   `sudo flock -n /run/image-backup.lock mv /mnt/media/pi.img /mnt/media/.image-backup/pi.img`
-   (exit 1 means a backup holds the lock: try again later). A host that ran image-backup 2.0.0
-   with the image still in `/mnt/media` has weekly copies there too, where no mask reaches them.
-   `sudo find /mnt/media -maxdepth 1 -name 'pi.[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].img*'`
-   lists them; move each file it prints with
-   `sudo flock -n /run/image-backup.lock mv <file> /mnt/media/.image-backup/`. Then the `find`
-   must print nothing.
-   `sudo stat -c '%U:%G %a %n' /mnt/media/.image-backup /mnt/media/.image-backup/pi.img` must
-   print `root:root 700` and, once image-backup 2.0.0 has run, `root:root 600`. The disk needs
-   room for four copies of the image beside it, counting those that exist: compare
-   `sudo du -h /mnt/media/.image-backup/pi.img` with `df -h /mnt/media`. The image holds every
-   secret of the host. In `/mnt/media` every container that mounts the disk could read it, and
-   Jellyfin, as root, still can in `.image-backup` until step 5, whatever the mode: treat those
-   secrets as exposed, as image-backup's 2.0.0 migration notes say for a readable image. Where
-   the image belonged to the apps' user with mode 775, the apps could also change it, and
-   Jellyfin as root always could. A change that keeps a file's size and time, or a file added at
-   a path the run excludes, survives every nightly run, and each weekly copy is a plain copy of
-   the image: do not restore from the image or its copies. Step 6 changes the secrets once the
-   masks are in, and then replaces the image and its copies.
-3. Point root's crontab at the new path with `sudo crontab -e`; `host/cron.d/jelly-stack`
-   shows the line, without the `root` field.
-   `sudo crontab -l | grep -v '^[[:space:]]*#' | grep -c ' /mnt/media/\.image-backup/pi\.img$'`
-   must print 1, and
-   `sudo crontab -l | grep -v '^[[:space:]]*#' | grep -c '/srv/jelly-stack/image-backup'` must
-   print 0. `grep -v` leaves out comment lines, which cron ignores: a comment in
-   `host/cron.d/jelly-stack` names `/srv/jelly-stack/image-backup`.
-4. Link image-backup's checkout into the stack folder. Cron must reach the checkout directly:
-   `readlink /usr/local/sbin/image-backup` must print `/opt/image-backup/image-backup`. If it
-   names a path in `/srv/jelly-stack`, run
-   `sudo ln -sfn /opt/image-backup/image-backup /usr/local/sbin/image-backup` first. If
-   `/srv/jelly-stack/image-backup` exists and `readlink` does not print `/opt/image-backup` for
-   it, move it out of the tree, keeping it:
-   `sudo mv /srv/jelly-stack/image-backup /root/image-backup.pre-split`. Then run
-   `sudo ln -sT /opt/image-backup /srv/jelly-stack/image-backup`, which refuses a path that
-   exists. `readlink /srv/jelly-stack/image-backup` must print `/opt/image-backup`, and
-   `/srv/jelly-stack/image-backup/image-backup --version` must print what
-   `/usr/local/sbin/image-backup --version` prints.
-5. Copy `docker-compose.yml` to `/srv/jelly-stack`. A host that still runs the files from before
-   the import adds the six blocks by hand instead, as the third item at the start of Deploy says.
-   `cd /srv/jelly-stack && docker compose config -q && echo 'compose: OK'` must print
-   `compose: OK`. Then recreate the six containers that mount the media disk, restart Squid,
-   whose ACLs name Tdarr's addresses, and rewrite the firewall for their new addresses:
-   `sudo flock /var/lock/jelly-stack-docker.lock sh -c 'cd /srv/jelly-stack && docker compose up -d --no-deps jellyfin tdarr tdarr-node radarr sonarr bazarr && docker restart squid && systemctl restart update-firewall'`.
-   Jellyfin drops its streams for a moment. Then
-   `for c in jellyfin tdarr tdarr-node radarr sonarr bazarr; do sudo awk -v c="$c" '$2 ~ /^\/(data\/)?media\/\.image-backup$/ { split($4, o, ","); print c, $3, o[1] }' "/proc/$(docker inspect -f '{{.State.Pid}}' "$c")/mounts"; done`
-   must print six lines, each `<container> tmpfs ro`, and
-   `docker exec jellyfin ls -A /media/.image-backup` must print nothing.
-   `/var/log/update-firewall.log` must end with a run that logged
-   `Firewall rules applied successfully.` and no `[ERROR]` line, and Jellyfin, Radarr, Sonarr,
-   Bazarr and Tdarr must still open and list their libraries.
-   `sudo find /mnt/media/.image-backup -maxdepth 1 -type f -links +1` must print nothing. A file
-   it prints has another name on the disk, a hard link a container made while it reached the
-   folder, which no mask covers: `sudo find /mnt/media -xdev -samefile <file>` lists every name,
-   and each one outside `.image-backup` must go.
-6. Change the secrets now, not earlier: each 03:00 run rewrites the image in place, so before
-   step 5's masks Jellyfin could read the new ones in it. Then replace the image and its weekly
-   copies, so that none holds an old secret or a change made while the containers could write to
-   it. Start between 07:00 and 23:00, so that the run ends before 02:55, and only with room on the
-   disk for two more images; the run keeps the USB disk busy, and `jelly-stack-disk-busy` may page
-   while it runs. Move them aside with
-   `sudo flock -n /run/image-backup.lock sh -c 'install -d -m 0700 /mnt/media/.image-backup/old && mv /mnt/media/.image-backup/pi*.img /mnt/media/.image-backup/old/'`
-   (exit 1 means a backup holds the lock: try again later), then build a new image from the
-   live system, inside tmux or screen so that a dropped session cannot stop it, with
-   `sudo /usr/local/sbin/image-backup -g 12288 -o "--exclude=/srv/jelly-stack/downloads/downloads.img" -i /mnt/media/.image-backup/pi.img`.
-   When `sudo tail -n 1 /var/log/image-backup.log` shows that run's
-   `Backup finished successfully`, delete the old ones with
-   `sudo sh -c 'rm -- /mnt/media/.image-backup/old/*.img && rmdir /mnt/media/.image-backup/old'`.
-   If that run fails instead, read its `[ERROR]` lines and put the old ones back before 02:55 with
-   `sudo flock -n /run/image-backup.lock sh -c 'mv -f /mnt/media/.image-backup/old/pi*.img /mnt/media/.image-backup/ && rmdir /mnt/media/.image-backup/old'`,
-   which also replaces a half-built `pi.img`; then build the new image another day.
-7. Copy `grafana/provisioning/alerting/rules.yaml` and
-   `grafana/provisioning/alerting/mutetimes.yaml` to the same folder in `/srv/jelly-stack` and run
-   `docker restart grafana`. A minute later,
-   `docker logs --since 2m grafana 2>&1 | grep logger=provisioning | grep -iE 'level=(error|crit)'`
-   must print nothing, Grafana holds 28 alert rules, and the mute timing
-   `nightly-maintenance` lists 02:55-04:30 and 04:55-07:00. Three minutes after the restart,
-   "Nightly backup hasn't succeeded recently" must show an evaluation later than the restart and
-   the state Normal.
-   `sudo grep -cE '^\[INFO\] +\[[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}\] Backup finished successfully$' /var/log/image-backup.log`
-   must print a number above 0.
-8. After the next 03:00 run: the last line of `/var/log/image-backup.log` is image-backup's
-   success line, which ends in `Backup finished successfully`;
-   `findmnt -R /run/image-backup/mnt` and `findmnt -R /tmp/img-backup-mnt` print nothing; and
-   `sudo ls -l /mnt/media/.image-backup` lists `pi.img` and the weekly copies, each
-   `-rw-------` and owned by root.
-9. After the next weekly copy, due 7 days after the date in the newest
-   `/mnt/media/.image-backup/pi.YYYY-MM-DD.img`: no notification arrived between 02:55 and 04:30,
-   and the history of "Disk I/O saturated" shows it back to Normal before 04:30.
-
-Phase 25, cron jobs and error states, after phase 24. Run it outside 02:55-04:30 and
-05:00-06:30, so that no daily job runs twice while root's crontab and the cron.d file both hold
-it:
-
-1. Install the cron.d file first, then take the stack's jobs out of root's crontab, keeping a
-   copy of it:
-   `sudo install -o root -g root -m 0644 -t /etc/cron.d /srv/jelly-stack/host/cron.d/jelly-stack`,
-   then `sudo sh -c 'set -C; crontab -l > /root/crontab.pre-phase25'` (if it says the file
-   exists, keep that file: it holds root's crontab from a first try), then `sudo crontab -e` to
-   delete every job line of the stack with its comments, keeping any other line. Until that
-   save, both copies run: a second watchdog run finds the lock taken and exits, and the heartbeat
-   writes twice.
-   `sudo crontab -l | grep -v '^[[:space:]]*#' | grep -cE 'jelly-stack|image-backup|cron-canary'`
-   must print 0, and
-   `cmp /srv/jelly-stack/host/cron.d/jelly-stack /etc/cron.d/jelly-stack && echo same` must print
-   `same`.
-   Five minutes later, `tail -n 1 /var/log/cron-canary.log` shows a heartbeat written after the
-   install. The way back:
-   `sudo crontab /root/crontab.pre-phase25 && sudo rm /etc/cron.d/jelly-stack`.
-2. Copy `grafana/provisioning/alerting/rules.yaml` to the same folder in `/srv/jelly-stack` and
-   run `docker restart grafana`. A minute later,
-   `docker logs --since 2m grafana 2>&1 | grep logger=provisioning | grep -iE 'level=(error|crit)'`
-   must print nothing, Grafana holds 28 alert rules, and a rule without a mute timing,
-   such as "Cron or update script reported an error", shows Keep Last State for execution
-   errors. `jelly-stack-release-check-stale` fires from this restart until the first release
-   check completes after the bootstrap; silence it until then.
-
-Phase 25, the release check: nothing to do by hand. The v1.0.0 bootstrap installs the updater
-and its files in `/etc/jelly-stack` and `/var/lib/jelly-stack`, and installs and enables
-`update-release-recover.service`. The updater needs
-`/srv/jelly-stack` and its `.git` owned by root, and `.git` and its config writable by root
-alone; the bootstrap leaves them so. Until then the 04:57 line of `/etc/cron.d/jelly-stack` finds
-no updater and runs nothing. `jelly-stack-release-check-stale` fires as soon as Grafana loads
-this `rules.yaml`, because no check has completed yet, and stays firing until the first check
-after the bootstrap: copy `rules.yaml` at the bootstrap, or silence that rule until then.
+The host still runs the files from before the import. It moves to v1.0.0 in one sitting,
+through the bootstrap in [docs/bootstrap.md](docs/bootstrap.md), which covers every change
+listed above. The deploy steps that stood here until then, one block per phase, are in this
+file's history.
 
 [Unreleased]: https://github.com/Ochsyp/jelly-stack/commits/main

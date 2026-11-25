@@ -13,6 +13,9 @@ checks, how it installs a release and undoes a failed one, and how to see what i
    release key, with the message `jelly-stack vX.Y.Z`.
 4. At 04:57 the host's updater finds the newest sealed release and checks it.
 
+"Making a release" below gives each step with its checks. A host joins once, through the
+bootstrap in [bootstrap.md](bootstrap.md); after that it changes only through sealed releases.
+
 ## What the host checks
 
 The host trusts one file, `/etc/jelly-stack/allowed_signers`: one line, the principal
@@ -59,10 +62,121 @@ seal's message, reaches the log as one line of printable ASCII.
 - A release whose seal fails a check is an `[ERROR]` that stops the run, every night, and no
   release below it is checked meanwhile. Find out who made it, then add it to the skip list.
 
-To stop a release you have not sealed, do not seal it, and within two nights add it to the skip
-list. Its notice ends there, or once a newer release is installed. Never move or delete a seal:
+"Stopping a release" below says how to keep a release off the host. Never move or delete a seal:
 the host stops on a moved tag it has seen. If `seen-tags` is lost, the next run checks the
 installed release again and writes its tags back.
+
+## Making a release
+
+Until this repository takes over the shared release flow of the repository standard, you make
+each release by hand and seal it from your own clone with the offline release key. In the
+commands, X.Y.Z is the new release, W the last sealed one, N the number of the release pull
+request, RELEASE_KEY the path to the private half of the release key and ALLOWED_SIGNERS the
+path to your allowed-signers file, which lists the key for `maintainer`. The commands run the
+same in Git Bash and in PowerShell. Seal within two nights of publishing: the host warns about a
+release without a seal, and from the third night that is an `[ERROR]`.
+
+1. **The release pull request.** A session opens `chore/release-X.Y.Z`: `VERSION` says `X.Y.Z`,
+   and the CHANGELOG's `## [Unreleased]` becomes `## [X.Y.Z] - YYYY-MM-DD` under a new, empty
+   `## [Unreleased]`. A release that needs a step on the host names it under `### Migration`; a
+   major always does. You review it and squash-merge it.
+2. **Publish.** On GitHub, under Releases, draft a new release: the tag `vX.Y.Z`, created on
+   publish, on the merge commit of pull request N (pick it under the target's recent commits);
+   the title `jelly-stack vX.Y.Z`; the CHANGELOG section as the notes; not a pre-release. Then
+   **Publish release**.
+3. **Check before you seal.** Each command prints what follows it. Any other result: stop, seal
+   nothing, and fix it with a new release.
+   1. `git fetch origin main --tags` fetches the new tag.
+   2. `git rev-parse 'vX.Y.Z^{commit}'` and `gh pr view N --json mergeCommit --jq .mergeCommit.oid`
+      print the same commit.
+   3. `git branch -r --contains 'vX.Y.Z^{commit}'` lists `origin/main`.
+   4. `git show 'vX.Y.Z:VERSION'` prints `X.Y.Z`.
+   5. `git log --oneline 'seal/vW..vX.Y.Z'` lists only commits you merged for this release. For
+      the first release, `git log --oneline 'vX.Y.Z'` lists the whole history.
+   6. `gh release view vX.Y.Z --json isDraft,isPrerelease` prints
+      `{"isDraft":false,"isPrerelease":false}`.
+4. **Seal.**
+   `git -c gpg.format=ssh -c user.signingKey=RELEASE_KEY tag -s -m 'jelly-stack vX.Y.Z' seal/vX.Y.Z 'vX.Y.Z^{commit}'`
+   asks for the key's passphrase and prints nothing.
+5. **Check the seal.**
+   1. `git -c gpg.ssh.allowedSignersFile=ALLOWED_SIGNERS verify-tag seal/vX.Y.Z` prints
+      `Good "git" signature for maintainer with ED25519 key SHA256:` and the key's fingerprint.
+   2. `git cat-file -p seal/vX.Y.Z` starts with `object` and the commit of step 3.2, then
+      `type commit` and `tag seal/vX.Y.Z`; after the tagger line comes the message
+      `jelly-stack vX.Y.Z`.
+6. **Push the seal, and only the seal.** `git push origin refs/tags/seal/vX.Y.Z` prints
+   `* [new tag]` and `seal/vX.Y.Z -> seal/vX.Y.Z`.
+
+The next night the host checks the seal again and, for a patch or minor release, installs it
+(see "The install"). A major waits for `--apply`, after you read its `### Migration` notes.
+
+A seal on the wrong commit is never moved or deleted: add the release to the host's skip list
+and ship X.Y.(Z+1). Once this repository uses the standard's release flow with seals switched on,
+the standard's seal tool runs the checks of step 3 and makes and pushes the seal, and
+`CONTRIBUTING.md` takes the standard's text.
+
+## Stopping a release
+
+- **Published, not sealed:** do not seal it. On the host, add `jelly-stack vX.Y.Z` to
+  `/etc/jelly-stack/skip` within two nights; its notice then ends. Then ship X.Y.(Z+1). Leave the
+  GitHub release and its tag in place.
+- **Sealed, not installed yet:** before 04:55, create `/etc/jelly-stack/hold` with
+  `sudo touch /etc/jelly-stack/hold`, or add the release to the skip list. Then ship
+  X.Y.(Z+1), and remove the hold file once it is sealed.
+- **Installed:** `sudo /usr/local/lib/jelly-stack/update-release.sh --rollback` goes back to the
+  previous release and puts this one on the failed list, so it is not installed again. Then ship
+  X.Y.(Z+1).
+
+A release on the skip list or the failed list stays there until you delete its line.
+
+## Repairing the updater
+
+The log says `the installed updater /usr/local/lib/jelly-stack/update-release.sh differs from
+vX.Y.Z's host/update-release.sh` when the copy cron runs is not the one the installed release
+carries, for example after someone edited it. Every run stops until it matches. Put back the
+copy from the installed release, checked against its seal:
+
+1. `sudo sed -n 's/^version=//p;s/^commit=//p' /var/lib/jelly-stack/jelly-stack.state` prints the
+   installed version and then its commit.
+2. `sudo git -C /srv/jelly-stack -c gpg.ssh.program=ssh-keygen -c gpg.ssh.allowedSignersFile=/etc/jelly-stack/allowed_signers verify-tag seal/vX.Y.Z`
+   prints `Good "git" signature for maintainer`.
+3. `sudo git -C /srv/jelly-stack rev-parse 'seal/vX.Y.Z^{commit}'` prints the commit of step 1.
+4. `sudo git -C /srv/jelly-stack show 'seal/vX.Y.Z:host/update-release.sh' | sudo install -o root -g root -m 0755 /dev/stdin /usr/local/lib/jelly-stack/update-release.sh`
+   prints nothing.
+5. `sudo /usr/local/lib/jelly-stack/update-release.sh --check` ends with
+   `Release check complete`.
+
+If step 2 or 3 prints anything else, stop and find out why before you go on: the checkout or the
+trust anchor is in doubt.
+
+## A new release key
+
+The host accepts a seal from any key `/etc/jelly-stack/allowed_signers` lists for `maintainer`.
+To change keys:
+
+1. Make the new key as you made the old one: Ed25519, with a passphrase, kept offline. Add it to
+   ALLOWED_SIGNERS for `maintainer`, and register it on GitHub as a signing key.
+2. On the host, add its line and keep the old one:
+   `echo 'maintainer namespaces="git" ssh-ed25519 AAAA...' | sudo tee -a /etc/jelly-stack/allowed_signers`.
+   `awk '{ print $3, $4 }' /etc/jelly-stack/allowed_signers | ssh-keygen -lf -` then prints both
+   keys' fingerprints; compare the new one with your own copy through a second channel.
+3. Seal the next release with the new key. Once the host has installed it, delete the old line
+   from `/etc/jelly-stack/allowed_signers`.
+
+A key that may have leaked goes at once: delete its line on the host first, then seal the next
+release with the new key. Until that release is installed, a lost `seen-tags` would stop the run,
+since the installed release's seal no longer checks; the log then says so.
+
+## After the repository goes public
+
+The host can then read the repository over HTTPS and needs no deploy key.
+
+1. `echo 'https://github.com/OWNER/jelly-stack.git' | sudo tee /etc/jelly-stack/remote` prints the
+   address back.
+2. `sudo /usr/local/lib/jelly-stack/update-release.sh --check` ends with
+   `Release check complete`.
+3. Delete the deploy key in the repository's settings on GitHub, then move the host's copy out of
+   the way: `sudo mv /etc/jelly-stack/deploy_key /root/deploy_key.retired`.
 
 ## The preflight
 
