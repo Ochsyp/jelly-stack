@@ -1014,6 +1014,8 @@ ib_release() {
   local ver="$1" form="${2:-signed}" msg="${3:-image-backup v$1}" key="${4:-release}"
   ib_script "$ver"
   g -C "$IB_WORK" add image-backup
+  # Stored executable, as cron runs it, also where the file system has no modes.
+  g -C "$IB_WORK" update-index --chmod=+x image-backup
   g -C "$IB_WORK" commit -q -m "release $ver"
   case "$form" in
     signed) g -C "$IB_WORK" -c gpg.format=ssh -c user.signingKey="$KEYS/$key" tag -s -m "$msg" "v$ver" ;;
@@ -1222,6 +1224,60 @@ expect_rc 0
 expect_warn 'image-backup: could not reach the repository'
 expect_would 1.1.0
 expect_complete
+end
+
+begin 'image-backup: an edit by hand in /opt/image-backup stops the install and is kept'
+seed_installed
+ib_begin
+ib_release 1.1.0; ib_push
+printf '# edited by hand\n' >> "$IB/image-backup"
+run_ur
+expect_error 'image-backup: refusing v1\.1\.0: tracked files changed in'
+tail -n 1 "$IB/image-backup" | grep -qx '# edited by hand' || fail 'the edit by hand was lost'
+[[ "$(ib_state version)" == 1.0.0 ]] || fail "image-backup.state records v$(ib_state version)"
+end
+
+begin 'image-backup: a release whose script is not executable goes back'
+seed_installed
+ib_begin
+ib_release 1.1.0
+g -C "$IB_WORK" update-index --chmod=-x image-backup
+g -C "$IB_WORK" commit -q -m 'not executable'
+g -C "$IB_WORK" tag -d v1.1.0 > /dev/null
+g -C "$IB_WORK" -c gpg.format=ssh -c user.signingKey="$KEYS/release" tag -s -m 'image-backup v1.1.0' v1.1.0
+ib_push
+run_ur
+expect_error 'image-backup: v1\.1\.0 failed during MODE; back on v1\.0\.0'
+expect_ib_kept
+end
+
+begin 'image-backup: a state it cannot write goes back'
+seed_installed
+ib_begin
+ib_release 1.1.0; ib_push
+mkdir -p "$STATE/.image-backup.state.new"
+run_ur
+expect_error 'image-backup: v1\.1\.0 failed during STATE; back on v1\.0\.0'
+expect_ib_kept
+end
+
+begin "image-backup: a night that lists it ends its fault, though the stack's part stops"
+seed_installed
+ib_begin
+printf '%s\tgit fails image-backup\n' "$(date -d '1 day ago' +%F)" > "$STATE/notices"
+sed -i 's/^\(jelly-stack refs\/tags\/v1.0.0 \).*/\1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/' "$STATE/seen-tags"
+run_ur
+expect_rc 1
+! grep -q 'git fails image-backup' "$STATE/notices" 2>/dev/null || fail 'the image-backup fault outlived a night that listed it'
+end
+
+begin "image-backup: --record names the stack's unfinished install as the stack's"
+seed_installed
+ib_begin unrecorded
+printf 'version=1.1.0\nwas=1.0.0\n' > "$STATE/transaction"
+run_ur --record v1.0.0 --component image-backup
+expect_rc 1
+expect_error 'jelly-stack: an install of v1\.1\.0 did not finish'
 end
 
 begin "image-backup: the stack's stop never blocks it"

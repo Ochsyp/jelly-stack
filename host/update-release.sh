@@ -2041,11 +2041,16 @@ ib_nightly_part() {
     use_image_backup
     RELEASES=(); SEALS=(); REFS=(); RAISED=()
     ib_nightly || true
-    for key in "${!RAISED[@]}"; do printf '%s\t%s\n' "${RAISED[$key]}" "$key"; done > "$file"
+    {
+      for key in "${!RAISED[@]}"; do printf '%s\t%s\n' "${RAISED[$key]}" "$key"; done
+      # A settled notice comes back marked "-".
+      for key in "${!SETTLED[@]}"; do printf '%s\t%s\n' - "$key"; done
+    } > "$file"
   ) || true
   if [[ -f "$file" ]]; then
     while IFS=$'\t' read -r first key; do
-      if [[ -n "$key" ]]; then RAISED[$key]="$first"; fi
+      if [[ -z "$key" ]]; then continue; fi
+      if [[ "$first" == - ]]; then SETTLED[$key]=1; else RAISED[$key]="$first"; fi
     done < "$file"
     rm -f -- "$file"
   fi
@@ -2101,15 +2106,32 @@ ib_nightly() {
 # script: bash -n, -h, and --version, which must print V. On a failure, back to WAS at WAS_COMMIT,
 # the failed list and an [ERROR].
 ib_install() {
-  local v="$1" commit="$2" was="$3" was_commit="$4" step='' now
+  local v="$1" commit="$2" was="$3" was_commit="$4" step='' now head changed
   exec 7> "$BACKUP_LOCK"
   if ! flock -n 7; then
     warn "$COMPONENT: image-backup is running; v$v waits until the next night"
     return 0
   fi
   STEP='IB-INSTALL'
+  # The checkout must be the recorded release, untouched: a failure would go back with --force,
+  # which would throw away an edit by hand.
+  head="$(git_r -C "$IB_DIR" rev-parse HEAD 2>/dev/null)" || head=''
+  changed="$(git_r --no-optional-locks -C "$IB_DIR" status --porcelain --untracked-files=no 2>/dev/null)" || changed=unreadable
+  if [[ "$head" != "$was_commit" ]]; then
+    refuse "$v" "HEAD of $IB_DIR is ${head:0:12}, not the recorded ${was_commit:0:12}"
+    exec 7>&-
+    return 1
+  fi
+  if [[ -n "$changed" ]]; then
+    refuse "$v" "tracked files changed in $IB_DIR: $(clean "$(cut -c4- <<< "$changed" | tr '\n' ' ')")"
+    exec 7>&-
+    return 1
+  fi
+  # cron runs the script directly, so it must be stored executable.
   if ! run_logged CHECKOUT git_r -C "$IB_DIR" checkout --quiet --no-overwrite-ignore --detach "$commit"; then
     step=CHECKOUT
+  elif [[ "$(git_r -C "$IB_DIR" ls-tree HEAD -- image-backup 2>/dev/null | awk '{ print $1 }')" != 100755 ]]; then
+    step=MODE
   elif ! bash -n "$IB_DIR/image-backup" > /dev/null 2>&1; then
     step=SYNTAX
   elif ! timeout 60 bash "$IB_DIR/image-backup" -h > /dev/null 2>&1; then
@@ -2118,6 +2140,12 @@ ib_install() {
     step=VERSION
   fi
   now="$(date +'%Y-%m-%d %H:%M:%S')"
+  if [[ -z "$step" ]] &&
+     ! { printf 'version=%s\ncommit=%s\nseal=%s\nrecorded=%s\n' "$v" "$commit" "${SEALS[$v]:-}" "$now" \
+           > "$STATE_DIR/.image-backup.state.new" &&
+         mv -f "$STATE_DIR/.image-backup.state.new" "$STATE_DIR/image-backup.state"; } 2>/dev/null; then
+    step=STATE
+  fi
   if [[ -n "$step" ]]; then
     if git_r -C "$IB_DIR" checkout --quiet --force --detach "$was_commit" > /dev/null 2>&1; then
       error "$COMPONENT: v$v failed during $step; back on v$was"
@@ -2129,8 +2157,6 @@ ib_install() {
     exec 7>&-
     return 1
   fi
-  printf 'version=%s\ncommit=%s\nseal=%s\nrecorded=%s\n' "$v" "$commit" "${SEALS[$v]:-}" "$now" \
-    > "$STATE_DIR/.image-backup.state.new" && mv -f "$STATE_DIR/.image-backup.state.new" "$STATE_DIR/image-backup.state"
   printf '%s %s installed v%s (was v%s, commit %s)\n' "$now" "$COMPONENT" "$v" "$was" "${commit:0:12}" >> "$STATE_DIR/history"
   success "$COMPONENT: v$v installed (was v$was)"
   exec 7>&-
@@ -2355,14 +2381,15 @@ rollback_cmd() {
 # any other mode stops. After a failed rollback every mode stops until a repair by hand.
 check_transaction() {
   [[ -e "$TRANSACTION" ]] || return 0
+  # The transaction is always the stack's, whichever component this run works on.
   if tx_has rollback=failed; then
-    error "$COMPONENT: the rollback of v$(clean "$(tx_get version)") to v$(clean "$(tx_get was)") failed; the stack needs manual repair (docs/releases.md)"
+    error "jelly-stack: the rollback of v$(clean "$(tx_get version)") to v$(clean "$(tx_get was)") failed; the stack needs manual repair (docs/releases.md)"
     exit 1
   fi
   if [[ "$MODE" == check || "$MODE" == recover ]]; then
     recover_install
   fi
-  error "$COMPONENT: an install of v$(clean "$(tx_get version)") did not finish; run update-release.sh --recover first"
+  error "jelly-stack: an install of v$(clean "$(tx_get version)") did not finish; run update-release.sh --recover first"
   exit 1
 }
 
