@@ -209,6 +209,13 @@ Compared with the files the host runs now:
   list. A stale `.git/index.lock` is removed only when no git process runs. While an install is
   unfinished, `update-containers.sh` logs an `[ERROR]` and does nothing, and the two watchdogs
   stay silent. `--status` shows an unfinished install (phase 25d, part 2).
+- The release updater can keep image-backup in `/opt/image-backup` up to date as a second
+  component: the newest release in the installed major whose `vX.Y.Z` tag is signed with the
+  release key and says `image-backup vX.Y.Z`, or that has a `seal/vX.Y.Z` tag; a checkout only
+  while no backup runs; then `bash -n`, `-h` and `--version` of the script, and the previous
+  release back on any failure. It stays off until `/etc/jelly-stack/image-backup.remote` names the
+  repository; `docs/releases.md` says how to switch it on. New: `--record vX.Y.Z --component
+  image-backup`, and `--status` and the completion line name both components (phase 25e).
 - A rollback enables a replaced unit again only when the install had enabled it, and a failed
   re-enable is a `[WARN]` instead of a failed rollback (review of pull request 9).
 - The six small points of the review of pull request 8: a night on which git lists the
