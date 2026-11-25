@@ -81,6 +81,10 @@ cmd="${!#}"
 case "$cmd" in
   "git-upload-pack 'example/jelly-stack.git'"|"git-upload-pack '/example/jelly-stack.git'")
     exec git upload-pack "$(cat "$repo")" ;;
+  # image-backup's repository, from ib-remote-path; a file ib-fail makes every call to it fail.
+  "git-upload-pack 'example/image-backup.git'")
+    if [[ -e "$JSU_T/ib-fail" ]]; then echo 'ssh: connect to host github.com port 22: Connection timed out' >&2; exit 255; fi
+    exec git upload-pack "$(cat "$JSU_T/ib-remote-path")" ;;
   *) echo "ssh stub: unexpected command: $cmd" >&2; exit 1 ;;
 esac
 EOF
@@ -230,7 +234,7 @@ for tool in git ssh-keygen timeout awk sed grep date cmp find tr cut sort ${JSU_
   [[ ":$TOOL_PATH:" == *":$dir:"* ]] || TOOL_PATH="$TOOL_PATH:$dir"
 done
 
-# The script with its eleven fixed lines moved into the scratch folder. Matched as whole lines,
+# The script with its twelve fixed lines moved into the scratch folder. Matched as whole lines,
 # so a changed line fails here instead of letting a run touch the real paths. JSU_NIGHTLY_PREFLIGHT
 # and JSU_NIGHTLY_APPLY at 0 each turn one more line off.
 make_copy() {
@@ -249,9 +253,10 @@ make_copy() {
     $0 == "STACK_DIR=\"/srv/jelly-stack\"" { print "STACK_DIR=\"" r "/srv/jelly-stack\""; n++; next }
     $0 == "INSTALLED_COPY=\"/usr/local/lib/jelly-stack/update-release.sh\"" { print "INSTALLED_COPY=\"" r "/usr/local/lib/jelly-stack/update-release.sh\""; n++; next }
     $0 == "RUN_LOCK=\"/run/jelly-stack-update-release.lock\"" { print "RUN_LOCK=\"" r "/run/update-release.lock\""; n++; next }
+    $0 == "IB_DIR=\"/opt/image-backup\"" { print "IB_DIR=\"" r "/opt/image-backup\""; n++; next }
     { print }
     END {
-      if (n != 11) { print "replaced " n + 0 " of the 11 fixed lines" > "/dev/stderr"; exit 1 }
+      if (n != 12) { print "replaced " n + 0 " of the 12 fixed lines" > "/dev/stderr"; exit 1 }
       if (off == "0" && o != 1) { print "no NIGHTLY_PREFLIGHT=1 line to turn off" > "/dev/stderr"; exit 1 }
       if (aoff == "0" && a != 1) { print "no NIGHTLY_APPLY=1 line to turn off" > "/dev/stderr"; exit 1 }
     }' "$SCRIPT" > "$COPY"
@@ -326,7 +331,7 @@ begin() {
   rm -rf -- "$R" "$REMOTE" "$SCRATCH/remote2.git" "$SCRATCH"/remote-path-* "$SCRATCH/ssh.log" \
     "$SCRATCH/ssh-calls" "$SCRATCH/ssh-fail" "$SCRATCH/ssh-fail-text" "$SCRATCH/curl-called" \
     "$SCRATCH/lock-held" "$SCRATCH/fsmonitor-ran" "$SCRATCH/out" "$SCRATCH/probe.log" \
-    "$SCRATCH/port-answers" "$SCRATCH/flock.log" "$SCRATCH/docker-lock-held" \
+    "$SCRATCH/port-answers" "$SCRATCH/flock.log" "$SCRATCH/docker-lock-held" "$SCRATCH/ib-fail" \
     "$SCRATCH/backup-lock-held" "$SCRATCH/clock" "$SCRATCH/sleep.log" "$SCRATCH/systemctl.log" \
     "$SCRATCH/systemctl-fails" "$SCRATCH/systemd-run.log" "$SCRATCH/iptables.log" \
     "$SCRATCH/drop-missing" "$SCRATCH/on-docker-lock" "$BIN/git" "$SCRATCH"/systemctl-fail-once-* \

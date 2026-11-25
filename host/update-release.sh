@@ -53,6 +53,8 @@ BACKUP_LOCK="/run/image-backup.lock"
 # Where a release's cron and unit files are installed.
 CRON_DIR="/etc/cron.d"
 UNIT_DIR="/etc/systemd/system"
+# image-backup's checkout, the second component; cron runs it through /usr/local/sbin/image-backup.
+IB_DIR="/opt/image-backup"
 
 # The one component this version handles; image-backup's follows in a later version.
 COMPONENT="jelly-stack"
