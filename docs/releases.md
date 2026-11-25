@@ -1,9 +1,7 @@
 # Releases and the updater
 
 The host installs only releases the owner sealed. This page says what that means, what the host
-checks, and how to see what it does. It grows with the updater: this version of
-`host/update-release.sh` checks releases, tests them against the host and reports what it would
-install; installing comes in a later version.
+checks, how it installs a release and undoes a failed one, and how to see what it does.
 
 ## How a release reaches the host
 
@@ -98,9 +96,14 @@ Compose and config checks run only when those pass.
 10. The installed updater is the installed release's copy.
 11. HEAD is the recorded commit.
 12. No tracked file was changed on the host.
-13. The release adds no file the host already has; that file stays untouched.
+13. The release adds no file the host already has; that file stays untouched. A file the
+    installed release keeps host-only, beside its `X.example`, is the exception: the install
+    keeps the host's copy in `/var/lib/jelly-stack/kept/` when it differs, then checks out the
+    release's.
 14. No file the release deletes is one it now ignores, since the install would delete the host's
-    copy. Move such a file by hand first.
+    copy. A file it turns host-only is the exception: it stops tracking `X`, ignores it and adds
+    `X.example`. The install then carries the host's `X` across with its mode, and a rollback
+    puts the tracked one back.
 15. Compose loads the release with the real `.env`.
 16. Compose loads the installed files, which a rollback needs.
 17. Every host path a service mounts exists on the host or in the release.
@@ -126,6 +129,69 @@ share a limit of 15 minutes.
 Tool messages can quote domains or `.env` values, so they never reach the log or Discord. They go
 to `/var/lib/jelly-stack/preflight-detail`, which only root reads.
 
+## The install
+
+A release that passed the preflight is installed by the updater already installed, never by the
+release's own; that one is installed only once the stack passed the health gate. The nightly run
+does this for the release it chose. In order:
+
+1. The nightly run, by cron or by hand with `--check`, installs only from 04:55 to 06:15, so
+   every restart and the gate fall inside the 04:55-07:00 mute window. It waits for the stack's
+   update lock up to 10 minutes and installs nothing while image-backup runs. Each case is a
+   `[WARN]`, exit 75, and the next night tries again.
+2. HEAD and the tracked files must still be what the preflight saw.
+3. It notes each container's state, health and restart count, the baseline of the gate, and
+   writes `/var/lib/jelly-stack/transaction`.
+4. `git checkout --no-overwrite-ignore --detach` to the release. When git refuses before it
+   changed anything, that is an `[ERROR]` and nothing else happens.
+5. Each `host/cron.d/*` and `host/*.service` file that differs from the installed one goes in by
+   rename; a changed unit gets a `daemon-reload` and is enabled, not restarted. A file the release
+   removed stays.
+6. Services whose Compose config changed, or that are new, are recreated with
+   `up -d --no-deps --no-build --pull never`: the preflight already chose the images. Services
+   with a bind mount at or under a changed path are restarted. A service the release drops is
+   left running, with a `[WARN]`.
+7. When a container was recreated or restarted, or `squid.conf` or the firewall script changed:
+   Squid restarts last and must turn healthy within 120 s, then the release's
+   `host/update-firewall.sh` runs.
+8. A changed `scripts/fetch-community-dashboards.sh` runs; a failure only warns.
+9. The health gate, at most 300 s and then a 60 s soak: every container that ran runs again, one
+   that was healthy is healthy again, a new one runs, no restart count grows in the soak, the
+   firewall's rules match the containers' addresses, the catch-all DROP stands for every
+   container subnet, `nginx -t` passes, and Grafana's provisioning logged no error when Grafana
+   was touched. A container that was unhealthy before does not count against the release.
+10. The release's updater is installed, the state and `history` are written, the transaction is
+    removed, and the log says `vX.Y.Z installed (was vW)`.
+
+While the transaction exists, every other run of the updater stops with an `[ERROR]`.
+
+## Rollback
+
+A failure in steps 4 to 9, an error, or TERM ends in a rollback; HUP and INT are ignored during
+an install. The rollback checks out the old commit, puts back the cron and unit files, recreates
+the same services from the old files, removes the containers the release added, restarts the same
+ones, runs the old firewall script and then the same gate. When it passes, the log says
+`vX.Y.Z failed during STEP; rolled back to vW`, which pages, and the release goes on the failed
+list, unless Docker did not answer when the install tried to recreate. When the rollback's own
+gate fails, the log says `the stack needs manual repair`, the transaction stays, and every run
+stops until you repaired the stack (see below).
+
+No rollback undoes data a container migrated while the new release ran, or what the 05:07
+container update does to `:latest` images. A release that migrates data is a major and is
+installed by hand.
+
+## Manual repair
+
+When a rollback failed, look at `/var/lib/jelly-stack/apply-detail` and the `[WARN]` lines of the
+night, and bring the stack back to the release `--status` names. The line `dir=` in
+`/var/lib/jelly-stack/transaction` names the folder that holds what a repair needs:
+`host-old/` the cron and unit files the install replaced, `carry/` the host-only files it
+carried across, and `uncarry/` the host copies it moved aside. Copy out what you need first: the
+next install deletes that folder. Then `sudo update-release.sh --health` must pass, and you move
+the transaction aside:
+`sudo mv /var/lib/jelly-stack/transaction /var/lib/jelly-stack/transaction.repaired`. The last
+resort is the image the 03:00 backup took the same night.
+
 ## Commands
 
 | Command | Does |
@@ -134,6 +200,9 @@ to `/var/lib/jelly-stack/preflight-detail`, which only root reads.
 | `sudo /usr/local/lib/jelly-stack/update-release.sh --preflight vX.Y.Z` | Test a sealed release against this host; installs nothing. Exit 0 passed, 1 refused, 75 waiting |
 | `sudo /usr/local/lib/jelly-stack/update-release.sh --status` | What is installed, held, skipped or failed, and the last preflight; changes nothing |
 | `sudo /usr/local/lib/jelly-stack/update-release.sh --record vX.Y.Z` | The bootstrap's last step: check the seal and record the version |
+| `sudo /usr/local/lib/jelly-stack/update-release.sh --apply vX.Y.Z` | Install a sealed release newer than the installed one, a major too, also under the hold file. Runs as a transient systemd unit, so a closed terminal cannot stop it. A major becomes the floor `--rollback` stops at. Outside 04:55-07:00, set a Grafana silence first |
+| `sudo /usr/local/lib/jelly-stack/update-release.sh --rollback` | Go back to the previous release, never below the floor, and put the current one on the failed list. Runs like `--apply` |
+| `sudo /usr/local/lib/jelly-stack/update-release.sh --health` | The health gate on the stack as it runs: every container running, and healthy when it has a health check; changes nothing |
 
 cron runs the installed copy, never the one in the stack folder, so a release cannot change the
 code that checks it.
@@ -147,7 +216,10 @@ code that checks it.
 | `/etc/jelly-stack/deploy_key`, `known_hosts` | Read access over SSH, and GitHub's host key |
 | `/etc/jelly-stack/hold`, `skip` | The owner's controls |
 | `/srv/jelly-stack/.git` | The checkout the updater reads; root's alone |
-| `/var/lib/jelly-stack/jelly-stack.state` | The installed version and commit |
+| `/var/lib/jelly-stack/jelly-stack.state` | The installed version and commit, the previous ones, and the floor |
+| `/var/lib/jelly-stack/transaction` | Only while an install runs, or after one that needs repair |
+| `/var/lib/jelly-stack/apply-detail` | The last install's tool output; root only |
+| `/var/lib/jelly-stack/kept/` | Host copies a release replaced with a tracked file |
 | `/var/lib/jelly-stack/seen-tags` | Every verified tag and the object it names |
 | `/var/lib/jelly-stack/notices` | The night each open warning was first raised |
 | `/var/lib/jelly-stack/failed`, `history` | Failed installs, and every record and install |

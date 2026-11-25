@@ -7,18 +7,21 @@
 # takes the newest release vX.Y.Z that has a seal, an annotated tag seal/vX.Y.Z signed with the
 # owner's release key, and checks that seal against /etc/jelly-stack/allowed_signers, a file
 # only root on this host writes. Nothing in the repository is trusted for that. A release that
-# passes is then tested against this host on a scratch copy. This version reports what it would
-# install; the install itself comes in a later version of this file.
+# passes is tested against this host on a scratch copy, then installed, checked by a health gate,
+# and rolled back when anything fails.
 #
-#   update-release.sh                      the nightly check, from cron at 04:57
+#   update-release.sh                      the nightly check and install, from cron at 04:57
 #   update-release.sh --check              the same, run by hand
 #   update-release.sh --preflight vX.Y.Z   test a sealed release against this host; installs nothing
+#   update-release.sh --apply vX.Y.Z       install a newer sealed release now, a major too
+#   update-release.sh --rollback           go back to the previous release
+#   update-release.sh --health             the health gate on the running stack; changes nothing
 #   update-release.sh --status             what is installed, held, skipped or failed; changes nothing
 #   update-release.sh --record vX.Y.Z      the bootstrap: check vX.Y.Z's seal and record it as installed
 #
-# Exit status: 0 done, 1 a check failed or the run stopped, 64 a usage error, 75 another run
-# holds the lock or the preflight waits for the host. docs/releases.md describes the trust model
-# and the files below.
+# Exit status: 0 done, 1 a check failed, an install was rolled back or the run stopped, 64 a usage
+# error, 75 another run holds the lock, or the preflight or an install waits for the host.
+# docs/releases.md describes the trust model, the install and the files below.
 # -------------------------------------------------------
 
 # =======================================================
@@ -42,9 +45,20 @@ STATE_DIR="/var/lib/jelly-stack"
 STACK_DIR="/srv/jelly-stack"
 INSTALLED_COPY="/usr/local/lib/jelly-stack/update-release.sh"
 RUN_LOCK="/run/jelly-stack-update-release.lock"
+# The locks an install holds: the stack's update lock, which the container and host updates and
+# the watchdogs share, and image-backup's, so no image is taken mid-install.
+DOCKER_LOCK="/var/lock/jelly-stack-docker.lock"
+BACKUP_LOCK="/run/image-backup.lock"
+# Where a release's cron and unit files are installed.
+CRON_DIR="/etc/cron.d"
+UNIT_DIR="/etc/systemd/system"
 
 # The one component this version handles; image-backup's follows in a later version.
 COMPONENT="jelly-stack"
+# Present only while an install runs, or after one that needs repair.
+TRANSACTION="$STATE_DIR/transaction"
+# The mode of this run; only the nightly one (check) keeps the night counts of notices.
+MODE=''
 
 # X.Y.Z without leading zeros, as image-backup's tools/release-meta reads it.
 SEMVER='(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})'
@@ -71,6 +85,9 @@ LASTING_FAILURE_RE='Host key verification failed|IDENTIFICATION HAS CHANGED|Perm
 # The nightly run tests a chosen release. scripts/ci/update-release-test.sh sets this to 0 in its
 # copy, whose cases are about which release is chosen.
 NIGHTLY_PREFLIGHT=1
+# The nightly run installs a release that passed. preflight-test.sh and update-release-test.sh set
+# this to 0 in their copies, whose cases end at "would install".
+NIGHTLY_APPLY=1
 # What an install needs free, in KiB: room for the new tree and for images.
 PF_STACK_MIN_KB=$(( 2 * 1024 * 1024 ))
 PF_DOCKER_MIN_KB=$(( 5 * 1024 * 1024 ))
@@ -86,6 +103,17 @@ PF_PROMTAIL_SECONDS=15
 PF_KILL_AFTER=10
 # How many refusals reach the log and Discord; the detail file keeps all of them.
 PF_MAX_LINES=20
+# The nightly run, by cron or by hand with --check, installs only from 04:55 to 06:15, so every
+# restart and the gate fall inside the 04:55-07:00 mute window. The gate polls in rounds of 5 s:
+# 60 rounds are its 300 s, and 24 are Squid's 120 s.
+APPLY_START=0455
+APPLY_DEADLINE=0615
+GATE_TRIES=60
+SOAK_SECONDS=60
+SQUID_TRIES=24
+# Seconds a recreate, a restart or the firewall script may take; the script's own waits end first.
+AP_UP_TIMEOUT=900
+AP_FIREWALL_TIMEOUT=2100
 
 RED="\e[31m"; GREEN="\e[32m"; YELLOW="\e[33m"; BLUE="\e[34m"; END="\e[0m"
 
@@ -248,6 +276,9 @@ git_failed() {
     error "$lasting"
   elif ! port_answers; then
     warn "$lost"
+  elif [[ "$MODE" != check ]]; then
+    # A run by hand: its owner reads the line, and only the nightly run keeps the count.
+    warn "$COMPONENT: GitHub answers, but git could not $action (see the [$tag] lines)"
   else
     notice "git fails $COMPONENT" "$FAULT_NIGHTS" \
       "$COMPONENT: GitHub answers, but git could not $action (see the [$tag] lines); no release check until that is fixed"
@@ -310,6 +341,8 @@ list_remote() {
       'list the repository'
     return 1
   fi
+  # git reached the repository, so a fault counted on an earlier night is over.
+  SETTLED["git fails $COMPONENT"]=1
   while IFS=$'\t' read -r obj ref; do
     [[ "$obj" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] || continue
     if [[ "$ref" =~ ^refs/tags/v($SEMVER)$ ]]; then
@@ -488,7 +521,9 @@ check_installed_tags() {
 # =======================================================
 
 TODAY="$(date +%F)"
-declare -A RAISED=()
+# RAISED: the notices this run raised, with their first night. SETTLED: the ones it proved over,
+# which a stopped run drops too.
+declare -A RAISED=() SETTLED=()
 
 # Log MESSAGE as a [WARN] while the notice KEY is younger than NIGHTS nights, and as an [ERROR]
 # from then on. The night KEY was first raised is kept in $STATE_DIR/notices; a night there that
@@ -513,14 +548,16 @@ notice() {
 }
 
 # Keep the notices this run raised, each with the night it was first raised. A run that reached
-# its end drops the rest. With `keep`, a run that stopped early keeps them too: it never got to
-# raise them, so their nights must not start over.
+# its end drops the rest. With `keep`, a run that stopped early keeps them too, except the ones it
+# settled: it never got to raise them, so their nights must not start over.
 save_notices() {
   local key first tmp="$STATE_DIR/.notices.new"
-  : > "$tmp"
+  : > "$tmp" || return 1
   if [[ "${1:-}" == keep && -f "$STATE_DIR/notices" ]]; then
     while IFS=$'\t' read -r first key || [[ -n "$first" ]]; do
-      if [[ -n "$key" && -z "${RAISED[$key]+set}" ]]; then printf '%s\t%s\n' "$first" "$key" >> "$tmp"; fi
+      if [[ -n "$key" && -z "${RAISED[$key]+set}" && -z "${SETTLED[$key]+set}" ]]; then
+        printf '%s\t%s\n' "$first" "$key" >> "$tmp"
+      fi
     done < "$STATE_DIR/notices"
   fi
   for key in "${!RAISED[@]}"; do
@@ -543,7 +580,7 @@ save_notices() {
 PF_V=''; PF_COMMIT=''; PF_DIR=''; PF_TREE=''; PF_CONF=''; PF_CHILD=''; PF_DOCKER_ROOT=''
 PF_RESULT=''; PF_IMAGE=''; PF_REFUSED=0; PF_WAITS=0; PF_EXTRACTED=0; PF_HOST_BAD=0
 PF_PULL_DEADLINE=0
-PF_ARGS=(); PF_HOSTS=()
+PF_ARGS=(); PF_HOSTS=(); PF_CARRY=(); PF_UNCARRY=()
 
 pf_refuse() {
   PF_REFUSED=$(( PF_REFUSED + 1 ))
@@ -892,7 +929,10 @@ pf_collides() {
 }
 
 # Checks 10 to 14, against what is installed; the bootstrap has nothing installed yet. A path the
-# release deletes and now ignores counts, because the checkout would delete the host's file.
+# release deletes and now ignores counts, because the checkout would delete the host's file,
+# unless the release turns it host-only beside its X.example: then the install carries the host's
+# file across (PF_CARRY). A path it adds that the installed release keeps host-only is moved
+# aside instead (PF_UNCARRY).
 pf_check_installed() {
   local installed="$1" commit="$2" head changed status path rc=0
   local -a deleted=()
@@ -907,14 +947,20 @@ pf_check_installed() {
   if [[ -n "$changed" ]]; then
     pf_refuse "tracked files changed on the host: $(clean "$(cut -c4- <<< "$changed" | tr '\n' ' ')")"
   fi
-  if ! git_r -C "$STACK_DIR" diff --no-ext-diff --name-status --no-renames -z "$commit" "$PF_COMMIT" \
-       > "$PF_DIR/changes" 2>> "$PF_DIR/detail"; then
+  git_r -C "$STACK_DIR" diff --no-ext-diff --name-status --no-renames -z "$commit" "$PF_COMMIT" \
+    > "$PF_DIR/changes" 2>> "$PF_DIR/detail" || rc=$?
+  if pf_timed_out "$rc"; then pf_wait "git did not answer in time in check 13"; return 0; fi
+  if (( rc != 0 )); then
     pf_refuse "the files the release changes cannot be listed"
     return 0
   fi
   while IFS= read -r -d '' status && IFS= read -r -d '' path; do
     if [[ "$status" == A ]]; then
-      if pf_collides "$path" "$commit"; then
+      if ! pf_collides "$path" "$commit"; then
+        continue
+      elif pf_host_only_in "$commit" "$path"; then
+        PF_UNCARRY+=("$path")
+      else
         pf_refuse "the release adds $(clean "$path"), which already exists on the host; it stays untouched"
       fi
     elif [[ "$status" == D ]]; then
@@ -925,13 +971,27 @@ pf_check_installed() {
   # check-ignore exits 1 when it ignores none of them; only a higher status is a failure.
   printf '%s\n' "${deleted[@]}" | git_r -C "$PF_TREE" --git-dir="$STACK_DIR/.git" --work-tree="$PF_TREE" \
     check-ignore --no-index --stdin > "$PF_DIR/ignored" 2>> "$PF_DIR/detail" || rc=$?
+  if pf_timed_out "$rc"; then pf_wait "git did not answer in time in check 14"; return 0; fi
   if (( rc > 1 )); then
     pf_refuse "git cannot tell whether the files the release deletes would become ignored"
     return 0
   fi
   while IFS= read -r path; do
-    pf_refuse "$(clean "$path") would become ignored, and the install would delete it"
+    if [[ -f "$PF_TREE/$path.example" && -f "$STACK_DIR/$path" && ! -L "$STACK_DIR/$path" ]]; then
+      PF_CARRY+=("$path")
+    else
+      pf_refuse "$(clean "$path") would become ignored, and the install would delete it"
+    fi
   done < "$PF_DIR/ignored"
+}
+
+# True when COMMIT keeps PATH host-only: it tracks PATH.example but not PATH, and the host holds
+# PATH as a plain file.
+pf_host_only_in() {
+  local commit="$1" p="$2"
+  [[ -f "$STACK_DIR/$p" && ! -L "$STACK_DIR/$p" ]] &&
+    git_r -C "$STACK_DIR" cat-file -e "$commit:$p.example" 2>/dev/null &&
+    ! git_r -C "$STACK_DIR" cat-file -e "$commit:$p" 2>/dev/null
 }
 
 # Compose on the files in folder $1 with the host's .env and every profile.
@@ -1076,7 +1136,7 @@ pf_pull() {
 # Set PF_IMAGE to what SERVICE's check runs in: the image its container runs while the name is
 # unchanged, else the local image of that name, else a pull. A failed pull waits.
 pf_image() {
-  local service="$1" line container image cfg
+  local service="$1" line container image cfg rc=0
   PF_IMAGE=''
   line="$(awk -F '\t' -v s="$service" '$1 == "S" && $2 == s { print $3 "\t" $4; exit }' "$PF_DIR/model")"
   if [[ -z "$line" ]]; then
@@ -1089,8 +1149,15 @@ pf_image() {
     pf_refuse "service $service has no usable image name"
     return 0
   fi
-  cfg="$(pf_docker "$PF_QUERY_TIMEOUT" inspect -f '{{.Config.Image}}' "$container" 2>/dev/null)" || cfg=""
-  if [[ "$cfg" == "$image" ]]; then
+  cfg="$(pf_docker "$PF_QUERY_TIMEOUT" inspect -f '{{.Config.Image}}' "$container" 2> "$PF_DIR/inspect-error")" || rc=$?
+  cat "$PF_DIR/inspect-error" >> "$PF_DIR/detail"
+  # Only a container that does not exist yet goes on to a local image or a pull; any other failure
+  # would test the config with an image the stack may not run.
+  if (( rc != 0 )) && ! grep -qiE 'no such (object|container)' "$PF_DIR/inspect-error"; then
+    pf_wait "Docker cannot say which image container $container runs"
+    return 0
+  fi
+  if (( rc == 0 )) && [[ "$cfg" == "$image" ]]; then
     PF_IMAGE="$(pf_docker "$PF_QUERY_TIMEOUT" inspect -f '{{.Image}}' "$container" 2>/dev/null)" || PF_IMAGE=""
     if [[ -n "$PF_IMAGE" ]]; then return 0; fi
   fi
@@ -1211,7 +1278,7 @@ preflight() {
   local v="$1" commit="$2" installed="$3" installed_commit="$4"
   STEP='PREFLIGHT'
   PF_V="$v"; PF_COMMIT="$commit"; PF_REFUSED=0; PF_WAITS=0; PF_EXTRACTED=0; PF_RESULT=''; PF_CONF=''
-  PF_PULL_DEADLINE=0
+  PF_PULL_DEADLINE=0; PF_CARRY=(); PF_UNCARRY=()
   # Replaced at the end, so a run that stops leaves no older outcome to read as this one's.
   pf_write_result unfinished
   rm -rf -- "$STATE_DIR"/.preflight.*
@@ -1254,6 +1321,623 @@ preflight() {
 pf_write_result() {
   printf 'v%s %s %s\n' "$PF_V" "$1" "$(date +'%Y-%m-%d %H:%M:%S')" > "$STATE_DIR/.preflight-result.new"
   mv -f "$STATE_DIR/.preflight-result.new" "$STATE_DIR/preflight-result"
+}
+
+# =======================================================
+#                       INSTALL
+# =======================================================
+
+# Installs one release that passed the preflight, then runs the health gate. The old updater does
+# all of it, and the release's own updater is installed only after the gate. The transaction file
+# says an install is under way: while it exists every other run stops. Any failure before the gate
+# passed, an error, TERM or a failed step, ends in ap_exit, which rolls back. HUP and INT are
+# ignored, so a closed terminal cannot stop an install halfway.
+
+AP_DIR=''; AP_V=''; AP_WAS=''; AP_OLD=''; AP_NEW=''; AP_T0=''; AP_CHILD=''; AP_FAILED=''
+AP_RESULT=''; AP_ROLLBACK=0; AP_TRANSIENT=0; AP_FW=0
+AP_RECREATE=(); AP_RESTART=(); AP_ADDED=()
+
+ap_mark() { printf '%s\n' "$1" >> "$TRANSACTION"; }
+# The words given, each with a space on both sides, so " name " matches one whole name. "$*"
+# alone would join them with a newline, the first character of IFS here.
+spaced() {
+  local IFS=' '
+  printf ' %s ' "$*"
+}
+tx_has() { grep -qxF -- "$1" "$TRANSACTION" 2>/dev/null; }
+tx_get() { sed -n "s/^$1=//p" "$TRANSACTION" 2>/dev/null | tail -n 1; }
+
+# A call that can take long, its output in the detail file. It runs in the background, so TERM
+# reaches the trap at once and ap_exit can end the call before it rolls back.
+ap_long() {
+  local secs="$1" rc=0
+  shift
+  timeout -k "$PF_KILL_AFTER" "$secs" "$@" >> "$AP_DIR/detail" 2>&1 < /dev/null &
+  AP_CHILD=$!
+  wait "$AP_CHILD" || rc=$?
+  AP_CHILD=''
+  return "$rc"
+}
+
+# Compose on the checkout with the host's .env and every profile.
+ap_compose() {
+  ap_long "$AP_UP_TIMEOUT" env -i PATH="$PATH" HOME=/root LC_ALL=C docker compose -p jelly-stack \
+    --project-directory "$STACK_DIR" -f "$STACK_DIR/docker-compose.yml" --env-file "$STACK_DIR/.env" \
+    --profile '*' "$@"
+}
+
+# Write the hasher of Compose's model: one line per service with its container and a hash of its
+# whole config, and one per bind source. It prints no value from the model.
+ap_write_hasher() {
+  cat > "$AP_DIR/hash.py" <<'PY'
+import hashlib, json, posixpath, re, sys
+
+sys.stdout.reconfigure(newline="\n")
+NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*\Z")
+model = json.load(sys.stdin)
+services = model.get("services") or {}
+for name, svc in sorted(services.items()):
+    container = svc.get("container_name") or name
+    if not (NAME.match(name) and NAME.match(container)):
+        sys.exit(2)
+    digest = hashlib.sha256(json.dumps(svc, sort_keys=True).encode()).hexdigest()
+    print("S", name, container, digest, sep="\t")
+    for v in svc.get("volumes") or []:
+        if v.get("type") == "bind" and isinstance(v.get("source"), str):
+            print("B", name, posixpath.normpath(v["source"]), sep="\t")
+sys.exit(0 if services else 2)
+PY
+}
+
+# Compose's model of the checkout as the hasher's lines, in file $1.
+ap_model() {
+  pf_compose "$STACK_DIR" config --format json 2>> "$AP_DIR/detail" | python3 -I "$AP_DIR/hash.py" > "$1" 2>> "$AP_DIR/detail"
+}
+
+# One line per stack container: name, running, health (none without a health check), restarts.
+ap_states() {
+  local ids
+  ids="$(pf_docker "$PF_QUERY_TIMEOUT" ps -aq --filter label=com.docker.compose.project=jelly-stack 2>> "$AP_DIR/detail")" || return 1
+  [[ -n "$ids" ]] || return 0
+  # shellcheck disable=SC2086  # One argument per container id.
+  pf_docker "$PF_QUERY_TIMEOUT" inspect --format \
+    '{{.Name}} {{.State.Running}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}} {{.RestartCount}}' \
+    $ids 2>> "$AP_DIR/detail" | sed 's|^/||'
+}
+
+# Print why the containers in $AP_DIR/now fall short of the baseline: one that ran must run, one
+# that was healthy must be healthy again, and none may turn unhealthy. The install's new
+# containers must run, and be healthy if they have a health check.
+gate_reasons() {
+  awk -v added="$(spaced "${AP_ADDED[@]}")" '
+    FNR == NR { run[$1] = $2; health[$1] = $3; next }
+    { base_run[$1] = $2; base_health[$1] = $3 }
+    END {
+      n = split(added, a, " ")
+      for (i = 1; i <= n; i++) { base_run[a[i]] = "true"; base_health[a[i]] = "new" }
+      for (c in base_run) {
+        if (base_run[c] != "true") continue
+        if (run[c] != "true") { print "container " c " is not running"; continue }
+        if ((base_health[c] == "healthy" && health[c] != "healthy") ||
+            (base_health[c] == "new" && health[c] != "healthy" && health[c] != "none") ||
+            (base_health[c] != "unhealthy" && health[c] == "unhealthy"))
+          print "container " c " is not healthy"
+      }
+    }' "$AP_DIR/now" "$AP_DIR/baseline" | sort
+}
+
+# The health gate: the containers within GATE_TRIES rounds of 5 s, then a soak in which no
+# restart count may grow, the firewall, its catch-all DROPs, nginx -t, and Grafana's provisioning
+# when the install touched Grafana. Each reason is a [WARN]; returns 1 when one holds.
+gate() {
+  local tries=0 reasons i fp applied stale rules subnet bad=0
+  while :; do
+    if ! ap_states > "$AP_DIR/now"; then
+      reasons='Docker does not answer'
+    elif [[ ! -s "$AP_DIR/now" ]]; then
+      reasons='Docker lists no container of the stack'
+    else
+      reasons="$(gate_reasons)"
+    fi
+    [[ -n "$reasons" ]] || break
+    tries=$(( tries + 1 ))
+    if (( tries >= GATE_TRIES )); then
+      while IFS= read -r i; do warn "$COMPONENT: health gate: $i"; done <<< "$reasons"
+      return 1
+    fi
+    sleep 5
+  done
+  cp "$AP_DIR/now" "$AP_DIR/soak"
+  for (( i = 0; i < SOAK_SECONDS / 5; i++ )); do sleep 5; done
+  if ! ap_states > "$AP_DIR/now" || [[ ! -s "$AP_DIR/now" ]]; then
+    warn "$COMPONENT: health gate: Docker does not answer, or lists no container of the stack"
+    return 1
+  fi
+  reasons="$(gate_reasons)"
+  reasons+=$'\n'"$(awk 'FNR == NR { n[$1] = $4; next } ($1 in n) && $4 > n[$1] { print "container " $1 " restarted during the soak" }' \
+                     "$AP_DIR/soak" "$AP_DIR/now")"
+  while IFS= read -r i; do
+    if [[ -n "$i" ]]; then warn "$COMPONENT: health gate: $i"; bad=1; fi
+  done <<< "$reasons"
+  # As squid-watchdog.sh judges drift: a running container whose address the rules were not
+  # built from. An empty address is a container mid-restart.
+  fp="$(bash "$STACK_DIR/host/update-firewall.sh" --fingerprint 2>> "$AP_DIR/detail")" || fp=''
+  applied="$(bash "$STACK_DIR/host/update-firewall.sh" --applied 2>> "$AP_DIR/detail")" || applied=''
+  stale="$(grep -vE '=( |$)' <<< "$fp" | grep -vxF -f <(printf '%s\n' "$applied") || true)"
+  if [[ -n "$stale" ]]; then
+    warn "$COMPONENT: health gate: the firewall rules were not built from the current container addresses"
+    bad=1
+  fi
+  # The DROPs update-firewall.sh ends the chain with, one per container subnet.
+  rules="$(iptables -w 10 -S DOCKER-USER 2>> "$AP_DIR/detail")" || rules=''
+  for subnet in "$(pf_env_value SUBNET_SERVICES)" "$(pf_env_value SUBNET_LAN)" \
+                "$(pf_docker "$PF_QUERY_TIMEOUT" network inspect jelly-stack_monitoring \
+                     --format '{{range .IPAM.Config}}{{.Subnet}}{{end}}' 2>> "$AP_DIR/detail" || true)"; do
+    if [[ ! "$subnet" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}/[0-9]{1,2}$ ]] ||
+       ! grep -qxF -- "-A DOCKER-USER -s $subnet -j DROP" <<< "$rules"; then
+      warn "$COMPONENT: health gate: no catch-all DROP for $(clean "$subnet")"
+      bad=1
+    fi
+  done
+  if ! pf_docker "$PF_QUERY_TIMEOUT" exec nginx nginx -t >> "$AP_DIR/detail" 2>&1; then
+    warn "$COMPONENT: health gate: nginx -t fails"
+    bad=1
+  fi
+  if [[ "$(spaced "${AP_RECREATE[@]}" "${AP_RESTART[@]}")" == *' grafana '* ]] &&
+     pf_docker "$PF_QUERY_TIMEOUT" logs --since "$AP_T0" grafana 2>&1 | grep 'logger=provisioning' |
+       grep -qE 'level=(error|crit)'; then
+    warn "$COMPONENT: health gate: Grafana's provisioning logged an error"
+    bad=1
+  fi
+  return "$bad"
+}
+
+# Copy aside the files the release turns host-only (PF_CARRY), and move aside the host's own copy
+# of each file it tracks again (PF_UNCARRY), before git checks the release out.
+ap_carry_out() {
+  local x
+  for x in "${PF_CARRY[@]}"; do
+    [[ -f "$STACK_DIR/$x" ]] || continue
+    mkdir -p "$AP_DIR/carry/$(dirname -- "$x")" && cp -p -- "$STACK_DIR/$x" "$AP_DIR/carry/$x" || return 1
+  done
+  for x in "${PF_UNCARRY[@]}"; do
+    [[ -f "$STACK_DIR/$x" ]] || continue
+    mkdir -p "$AP_DIR/uncarry/$(dirname -- "$x")" && cp -p -- "$STACK_DIR/$x" "$AP_DIR/uncarry/$x" || return 1
+    ap_keep "$x" "$AP_NEW" "$AP_V" || return 1
+  done
+}
+
+# Remove the host's file X so git can check out COMMIT's copy of it, which release VERSION tracks.
+# A copy that differs from COMMIT's is kept in $STATE_DIR/kept/ first, with a [WARN] that names it.
+ap_keep() {
+  local x="$1" commit="$2" version="$3"
+  [[ -e "$STACK_DIR/$x" ]] || return 0
+  if ! cmp -s <(git_r -C "$STACK_DIR" show "$commit:$x" 2>/dev/null) "$STACK_DIR/$x"; then
+    mkdir -p "$STATE_DIR/kept/$(dirname -- "$x")" && cp -p -- "$STACK_DIR/$x" "$STATE_DIR/kept/$x" || return 1
+    warn "$COMPONENT: v$version tracks $(clean "$x") again; the host's own copy is kept in $STATE_DIR/kept/$(clean "$x")"
+  fi
+  rm -f -- "$STACK_DIR/$x"
+}
+
+# Put the carried files back after the checkout, with their owner and mode.
+ap_carry_in() {
+  local x
+  for x in "${PF_CARRY[@]}"; do
+    [[ -f "$AP_DIR/carry/$x" ]] || continue
+    mkdir -p "$STACK_DIR/$(dirname -- "$x")" && cp -p -- "$AP_DIR/carry/$x" "$STACK_DIR/$x" || return 1
+  done
+}
+
+# Check out the release. When git refuses and HEAD and the tracked files are as before, nothing
+# changed: [ERROR], no rollback. Anything else is a checkout that stopped halfway, which rolls back.
+ap_checkout() {
+  local head changed
+  ap_carry_out || return 1
+  if git_r -C "$STACK_DIR" checkout --quiet --no-overwrite-ignore --detach "$AP_NEW" >> "$AP_DIR/detail" 2>&1; then
+    ap_carry_in
+    return
+  fi
+  head="$(git_r -C "$STACK_DIR" rev-parse HEAD 2>/dev/null)" || head=''
+  changed="$(git_r --no-optional-locks -C "$STACK_DIR" status --porcelain --untracked-files=no 2>/dev/null)" || changed=unreadable
+  if [[ "$head" == "$AP_OLD" && -z "$changed" && ${#PF_UNCARRY[@]} == 0 ]]; then
+    error "$COMPONENT: git refused to check out v$AP_V; nothing changed (see $STATE_DIR/apply-detail)"
+    rm -f "$TRANSACTION"
+  fi
+  return 1
+}
+
+# Install each cron and unit file of the checkout that differs from the installed one, by rename.
+# The replaced copies are kept for a rollback. A changed unit is enabled after a daemon-reload; it
+# is not restarted. A file the release removed stays: removing one makes a release a major.
+ap_host_files() {
+  local f name dst tmp
+  local -a units=()
+  mkdir -p "$AP_DIR/host-old"
+  for f in "$STACK_DIR"/host/cron.d/* "$STACK_DIR"/host/*.service; do
+    [[ -f "$f" ]] || continue
+    name="${f##*/}"
+    if [[ "$f" == */cron.d/* ]]; then dst="$CRON_DIR/$name"; else dst="$UNIT_DIR/$name"; fi
+    if cmp -s "$f" "$dst"; then continue; fi
+    if [[ -e "$dst" ]]; then
+      cp -p -- "$dst" "$AP_DIR/host-old/$name" || return 1
+      printf '%s\n' "$dst" >> "$AP_DIR/host-replaced"
+    else
+      printf '%s\n' "$dst" >> "$AP_DIR/host-added"
+    fi
+    tmp="${dst%/*}/.$name.new"
+    { cp -- "$f" "$tmp" && chmod 0644 "$tmp" && mv -f -- "$tmp" "$dst"; } || return 1
+    if [[ "$dst" == "$UNIT_DIR"/* ]]; then units+=("$name"); fi
+  done
+  (( ${#units[@]} )) || return 0
+  systemctl daemon-reload >> "$AP_DIR/detail" 2>&1 || return 1
+  for name in "${units[@]}"; do
+    systemctl enable "$name" >> "$AP_DIR/detail" 2>&1 || return 1
+  done
+}
+
+# Put back the cron and unit files ap_host_files replaced, and remove those it added. A replaced
+# unit, which the install enabled, is enabled again as its old [Install] section says.
+ap_restore_host_files() {
+  local dst name tmp reload=0 ok=0
+  local -a units=()
+  touch "$AP_DIR/host-replaced" "$AP_DIR/host-added" || return 1
+  while IFS= read -r dst; do
+    [[ -n "$dst" ]] || continue
+    name="${dst##*/}"
+    tmp="${dst%/*}/.$name.new"
+    { cp -p -- "$AP_DIR/host-old/$name" "$tmp" && mv -f -- "$tmp" "$dst"; } || ok=1
+    if [[ "$dst" == "$UNIT_DIR"/* ]]; then reload=1; units+=("$name"); fi
+  done < "$AP_DIR/host-replaced"
+  while IFS= read -r dst; do
+    [[ -n "$dst" ]] || continue
+    # An added unit was enabled; disabled first, so no link points at a removed file.
+    if [[ "$dst" == "$UNIT_DIR"/* ]]; then
+      systemctl disable "${dst##*/}" >> "$AP_DIR/detail" 2>&1 || ok=1
+      reload=1
+    fi
+    rm -f -- "$dst" || ok=1
+  done < "$AP_DIR/host-added"
+  if (( reload )); then systemctl daemon-reload >> "$AP_DIR/detail" 2>&1 || ok=1; fi
+  for name in "${units[@]}"; do
+    systemctl reenable "$name" >> "$AP_DIR/detail" 2>&1 || ok=1
+  done
+  return "$ok"
+}
+
+# Work out what the release changes in the stack, then recreate and restart it: the services whose
+# config hash differs or that are new, with no pull and no build, then the services with a bind
+# source at or under a changed path. A service the release drops is left running.
+ap_containers() {
+  local svc rc=0
+  if ! ap_model "$AP_DIR/new"; then
+    warn "$COMPONENT: Compose's model of v$AP_V cannot be read"
+    return 1
+  fi
+  mapfile -t AP_RECREATE < <(awk -F '\t' 'FNR == NR { if ($1 == "S") old[$2] = $4; next }
+                                         $1 == "S" && old[$2] != $4 { print $2 }' "$AP_DIR/old" "$AP_DIR/new")
+  mapfile -t AP_ADDED < <(awk -F '\t' 'FNR == NR { if ($1 == "S") old[$2] = 1; next }
+                                       $1 == "S" && !($2 in old) { print $3 }' "$AP_DIR/old" "$AP_DIR/new")
+  while IFS= read -r svc; do
+    warn "$COMPONENT: service $svc is not in v$AP_V; it is left running"
+  done < <(awk -F '\t' 'FNR == NR { if ($1 == "S") new[$2] = 1; next }
+                        $1 == "S" && !($2 in new) { print $2 }' "$AP_DIR/new" "$AP_DIR/old")
+  mapfile -t AP_RESTART < <(awk -F '\t' -v stack="$STACK_DIR/" -v skip="$(spaced "${AP_RECREATE[@]}")" '
+      FILENAME == ARGV[1] { changed[$0] = 1; next }
+      $1 == "S" { container[$2] = $3; next }
+      $1 == "B" && index($3, stack) == 1 && index(skip, " " $2 " ") == 0 {
+        rel = substr($3, length(stack) + 1)
+        for (p in changed) if (p == rel || index(p, rel "/") == 1) hit[container[$2]] = 1
+      }
+      END { for (c in hit) if (c != "squid") print c }' "$AP_DIR/changed" "$AP_DIR/new" | sort)
+  if (( ${#AP_RECREATE[@]} )); then
+    ap_compose up -d --no-deps --no-build --pull never "${AP_RECREATE[@]}" || rc=$?
+    if (( rc != 0 )); then
+      if ! pf_docker "$PF_QUERY_TIMEOUT" info > /dev/null 2>&1; then AP_TRANSIENT=1; fi
+      svc="$(spaced "${AP_RECREATE[@]}")"
+      warn "$COMPONENT: Compose could not recreate ${svc:1:${#svc}-2}"
+      return 1
+    fi
+  fi
+  for svc in "${AP_RESTART[@]}"; do
+    if ! pf_docker "$AP_UP_TIMEOUT" restart "$svc" >> "$AP_DIR/detail" 2>&1; then
+      warn "$COMPONENT: container $svc does not restart"
+      return 1
+    fi
+  done
+}
+
+# When the install touched a container, Squid's config or the firewall script, or when FORCE is
+# 1, as in a rollback: restart Squid last and wait for it, then run the checkout's firewall
+# script, which closes first and restores the rules it found when it fails.
+ap_firewall() {
+  local i health
+  AP_FW="${1:-0}"
+  if (( ${#AP_RECREATE[@]} + ${#AP_RESTART[@]} )) ||
+     grep -qxE 'squid/squid\.conf|host/update-firewall\.sh' "$AP_DIR/changed"; then
+    AP_FW=1
+  fi
+  (( AP_FW )) || return 0
+  if [[ "$(spaced "${AP_RECREATE[@]}")" != *' squid '* ]] &&
+     ! pf_docker "$AP_UP_TIMEOUT" restart squid >> "$AP_DIR/detail" 2>&1; then
+    warn "$COMPONENT: Squid does not restart"
+    return 1
+  fi
+  for (( i = 0; i < SQUID_TRIES; i++ )); do
+    health="$(ap_states 2>/dev/null | awk '$1 == "squid" { print $2 "-" $3 }')"
+    [[ "$health" == true-healthy || "$health" == true-none ]] && break
+    sleep 5
+  done
+  if (( i >= SQUID_TRIES )); then
+    warn "$COMPONENT: Squid is not healthy $(( SQUID_TRIES * 5 )) seconds after its restart"
+    return 1
+  fi
+  if ! ap_long "$AP_FIREWALL_TIMEOUT" bash "$STACK_DIR/host/update-firewall.sh"; then
+    warn "$COMPONENT: the firewall script failed; it restored the rules it found"
+    return 1
+  fi
+}
+
+# Run step STEP of an install; a failure ends the run, and ap_exit rolls back.
+ap_run() {
+  local step="$1"
+  shift
+  STEP="$step"
+  ap_mark "step=$step"
+  if ! "$@"; then
+    AP_FAILED="$step"
+    exit 1
+  fi
+}
+
+# After the gate: install the checkout's updater by rename, then the state and history, then
+# remove the transaction. A major installed by hand becomes the floor --rollback stops at.
+ap_finish() {
+  local tmp="${INSTALLED_COPY%/*}/.update-release.sh.new" floor now prev_v prev_c
+  STEP='FINISH'
+  if ! tx_has updater=installed; then
+    { cp -- "$STACK_DIR/host/update-release.sh" "$tmp" && chmod 0755 "$tmp" && mv -f -- "$tmp" "$INSTALLED_COPY"; } || return 1
+    ap_mark updater=installed
+  fi
+  now="$(date +'%Y-%m-%d %H:%M:%S')"
+  floor="$(state_get floor)"
+  if [[ "${AP_V%%.*}" != "${AP_WAS%%.*}" ]] && newer "$AP_V" "$AP_WAS"; then floor="$AP_V"; fi
+  prev_v="$AP_WAS"; prev_c="$AP_OLD"
+  if (( AP_ROLLBACK )); then prev_v=''; prev_c=''; fi
+  printf 'version=%s\ncommit=%s\nseal=%s\nprevious_version=%s\nprevious_commit=%s\nfloor=%s\nrecorded=%s\n' \
+    "$AP_V" "$AP_NEW" "${SEALS[$AP_V]:-}" "$prev_v" "$prev_c" "$floor" "$now" > "$STATE_DIR/.$COMPONENT.state.new" || return 1
+  mv -f "$STATE_DIR/.$COMPONENT.state.new" "$STATE_DIR/$COMPONENT.state" || return 1
+  if (( AP_ROLLBACK )); then
+    printf '%s %s rolled back to v%s by hand (was v%s)\n' "$now" "$COMPONENT" "$AP_V" "$AP_WAS" >> "$STATE_DIR/history"
+    printf '%s v%s %s ROLLBACK\n' "$COMPONENT" "$AP_WAS" "${now%% *}" >> "$STATE_DIR/failed"
+  else
+    printf '%s %s installed v%s (was v%s, commit %s)\n' "$now" "$COMPONENT" "$AP_V" "$AP_WAS" "${AP_NEW:0:12}" >> "$STATE_DIR/history"
+  fi
+  rm -f "$TRANSACTION"
+  if (( AP_ROLLBACK )); then
+    success "$COMPONENT: rolled back to v$AP_V (was v$AP_WAS)"
+  else
+    success "$COMPONENT: v$AP_V installed (was v$AP_WAS)"
+  fi
+}
+
+# Undo an install that did not pass its gate, in the same order, then run the same gate. A
+# failure while Docker did not answer at the recreate leaves the release off the failed list.
+ap_rollback() {
+  local step="${AP_FAILED:-$STEP}" x ok=0 head now added
+  # STEP names the first part of the rollback that failed, for the "manual repair" line.
+  STEP='ROLLBACK CHECKOUT'
+  ap_mark rollback=started
+  head="$(git_r -C "$STACK_DIR" rev-parse HEAD 2>/dev/null)" || head=''
+  for x in "${PF_CARRY[@]}"; do ap_keep "$x" "$AP_OLD" "$AP_WAS" || ok=1; done
+  if ! git_r -C "$STACK_DIR" checkout --quiet --force --detach "$AP_OLD" >> "$AP_DIR/detail" 2>&1; then
+    ok=1
+  fi
+  # A checkout that stopped before it moved HEAD leaves the release's new files untracked.
+  if [[ "$head" != "$AP_NEW" ]]; then
+    while IFS= read -r -d '' added; do
+      rm -f -- "${STACK_DIR:?}/$added"
+    done < <(git_r -C "$STACK_DIR" diff --no-ext-diff --name-only --no-renames --diff-filter=A -z "$AP_OLD" "$AP_NEW" 2>/dev/null)
+  fi
+  for x in "${PF_UNCARRY[@]}"; do
+    if [[ -f "$AP_DIR/uncarry/$x" ]]; then cp -p -- "$AP_DIR/uncarry/$x" "$STACK_DIR/$x" || ok=1; fi
+  done
+  if (( ok == 0 )); then STEP='ROLLBACK HOSTFILES'; fi
+  ap_restore_host_files || ok=1
+  if (( ok == 0 )); then
+    STEP='ROLLBACK CONTAINERS'
+    if ! ap_model "$AP_DIR/old"; then ok=1; fi
+  fi
+  if (( ok == 0 )); then
+    local -a back=() gone=()
+    mapfile -t back < <(awk -F '\t' -v want="$(spaced "${AP_RECREATE[@]}")" '$1 == "S" && index(want, " " $2 " ") { print $2 }' "$AP_DIR/old")
+    for x in "${AP_ADDED[@]}"; do gone+=("$x"); done
+    if (( ${#back[@]} )) && ! ap_compose up -d --no-deps --no-build --pull never "${back[@]}"; then ok=1; fi
+    if (( ${#gone[@]} )) && ! pf_docker "$AP_UP_TIMEOUT" rm -f "${gone[@]}" >> "$AP_DIR/detail" 2>&1; then ok=1; fi
+    for x in "${AP_RESTART[@]}"; do
+      pf_docker "$AP_UP_TIMEOUT" restart "$x" >> "$AP_DIR/detail" 2>&1 || ok=1
+    done
+  fi
+  if (( ok == 0 )); then
+    STEP='ROLLBACK FIREWALL'
+    AP_ADDED=()
+    if (( AP_FW )) || [[ "$step" == FIREWALL ]]; then ap_firewall 1 || ok=1; fi
+  fi
+  if (( ok == 0 )); then
+    STEP='GATE'
+    gate || ok=1
+  fi
+  now="$(date +'%Y-%m-%d %H:%M:%S')"
+  if (( ok )); then
+    ap_mark rollback=failed
+    error "$COMPONENT: rollback to v$AP_WAS failed during $STEP; the stack needs manual repair (docs/releases.md)"
+    return 1
+  fi
+  rm -f "$TRANSACTION"
+  # A --rollback that failed: the older release goes on no list, since the nightly run never
+  # installs it again anyway, and the current one stays.
+  if (( AP_ROLLBACK )); then
+    printf '%s %s could not go back to v%s (failed during %s); v%s stays\n' "$now" "$COMPONENT" "$AP_V" "$step" "$AP_WAS" >> "$STATE_DIR/history"
+    error "$COMPONENT: going back to v$AP_V failed during $step; v$AP_WAS stays installed"
+    return 0
+  fi
+  printf '%s %s rolled back v%s to v%s (failed during %s)\n' "$now" "$COMPONENT" "$AP_V" "$AP_WAS" "$step" >> "$STATE_DIR/history"
+  if (( ! AP_TRANSIENT )); then
+    printf '%s v%s %s %s\n' "$COMPONENT" "$AP_V" "${now%% *}" "$step" >> "$STATE_DIR/failed"
+  fi
+  error "$COMPONENT: v$AP_V failed during $step; rolled back to v$AP_WAS"
+}
+
+# The EXIT trap of an install. Before the gate passed it rolls back; after, it finishes. Then it
+# keeps the last 64 KiB of the detail file for root and removes the scratch folder.
+ap_exit() {
+  local rc=$?
+  trap - EXIT ERR
+  trap '' TERM HUP INT
+  # The rollback checks every step itself and goes on after a failure, so neither errexit nor the
+  # ERR trap, which subshells inherit under -E, may cut it short.
+  set +eE
+  if [[ -n "$AP_CHILD" ]]; then
+    kill "$AP_CHILD" 2>/dev/null
+    wait "$AP_CHILD" 2>/dev/null
+    AP_CHILD=''
+  fi
+  if [[ -f "$TRANSACTION" ]]; then
+    if tx_has gate=passed; then
+      if ap_finish; then rc=0; else
+        error "$COMPONENT: v$AP_V passed its gate, but its state could not be written; nothing runs until that is repaired"
+        rc=1
+      fi
+    else
+      ap_rollback
+      rc=1
+    fi
+  fi
+  if [[ "$MODE" == check ]]; then save_notices keep || true; fi
+  ap_cleanup
+  exit "$rc"
+}
+
+# Keep the last 64 KiB of the detail file for root, then remove the scratch folder, unless an
+# install's transaction stays: its folder holds the replaced host files and the carried host-only
+# files a repair needs.
+ap_cleanup() {
+  if [[ -n "$AP_DIR" && -d "$AP_DIR" ]]; then
+    ( umask 077; tail -c 65536 "$AP_DIR/detail" > "$STATE_DIR/.apply-detail.new" ) 2>/dev/null &&
+      mv -f "$STATE_DIR/.apply-detail.new" "$STATE_DIR/apply-detail" 2>/dev/null || true
+    if [[ "$AP_DIR" != */.apply.* || ! -e "$TRANSACTION" ]]; then rm -rf -- "$AP_DIR"; fi
+  fi
+  AP_DIR=''
+}
+
+# True when the clock is inside the install window; otherwise a [WARN] that release V waits.
+in_window() {
+  local now
+  now="$(date +%H%M)"
+  if (( 10#$now < 10#$APPLY_START || 10#$now >= 10#$APPLY_DEADLINE )); then
+    warn "$COMPONENT: it is ${now:0:2}:${now:2:2}, outside the install window ${APPLY_START:0:2}:${APPLY_START:2:2}-${APPLY_DEADLINE:0:2}:${APPLY_DEADLINE:2:2}, so v$1 is not installed now"
+    return 1
+  fi
+}
+
+# Install verified release V at COMMIT over WAS at WAS_COMMIT, after a passed preflight. NIGHTLY
+# is 1 for the nightly run, which installs nothing past the deadline. Sets AP_RESULT to installed
+# or waits; returns 1 when it refuses before anything changed. A failure after that ends the run
+# in ap_exit.
+apply_release() {
+  local v="$1" commit="$2" was="$3" was_commit="$4" nightly="$5" head changed
+  STEP='APPLY'
+  AP_RESULT=waits
+  if (( nightly )) && ! in_window "$v"; then return 0; fi
+  exec 8> "$DOCKER_LOCK"
+  if ! flock -w 600 8; then
+    warn "$COMPONENT: the update lock stayed held for 10 minutes; v$v is not installed tonight"
+    return 0
+  fi
+  exec 7> "$BACKUP_LOCK"
+  if ! flock -n 7; then
+    warn "$COMPONENT: image-backup is running; v$v is not installed tonight"
+    return 0
+  fi
+  # Again: the wait for the lock can take up to 10 minutes.
+  if (( nightly )) && ! in_window "$v"; then return 0; fi
+  head="$(git_r -C "$STACK_DIR" rev-parse HEAD 2>/dev/null)" || head=''
+  changed="$(git_r --no-optional-locks -C "$STACK_DIR" status --porcelain --untracked-files=no 2>/dev/null)" || changed=unreadable
+  if [[ "$head" != "$was_commit" ]]; then
+    error "$COMPONENT: refusing v$v: HEAD of $STACK_DIR moved while the run waited for the lock"
+    return 1
+  fi
+  if [[ -n "$changed" ]]; then
+    error "$COMPONENT: refusing v$v: tracked files changed on the host while the run waited for the lock: $(clean "$(cut -c4- <<< "$changed" | tr '\n' ' ')")"
+    return 1
+  fi
+  rm -rf -- "$STATE_DIR"/.apply.*
+  AP_DIR="$(mktemp -d "$STATE_DIR/.apply.XXXXXXXX")"
+  ( umask 077; : > "$AP_DIR/detail" )
+  AP_V="$v"; AP_WAS="$was"; AP_OLD="$was_commit"; AP_NEW="$commit"; AP_FAILED=''; AP_TRANSIENT=0; AP_FW=0
+  AP_RECREATE=(); AP_RESTART=(); AP_ADDED=()
+  AP_T0="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  ap_write_hasher
+  if ! ap_model "$AP_DIR/old"; then
+    error "$COMPONENT: Compose's model of the installed v$was cannot be read; v$v is not installed"
+    ap_cleanup
+    return 1
+  fi
+  if ! ap_states > "$AP_DIR/baseline"; then
+    warn "$COMPONENT: Docker does not answer; v$v is not installed tonight"
+    ap_cleanup
+    return 0
+  fi
+  if ! git_r -C "$STACK_DIR" diff --no-ext-diff --name-only --no-renames -z "$was_commit" "$commit" \
+       2>> "$AP_DIR/detail" | tr '\0' '\n' > "$AP_DIR/changed"; then
+    error "$COMPONENT: the files v$v changes cannot be listed; it is not installed"
+    ap_cleanup
+    return 1
+  fi
+  # dir names the folder a repair needs: the replaced host files and the carried host-only files.
+  printf 'version=%s\nwas=%s\nold=%s\nnew=%s\nstarted=%s\ndir=%s\n' "$v" "$was" "$was_commit" "$commit" \
+    "$(date +'%Y-%m-%d %H:%M:%S')" "$AP_DIR" > "$TRANSACTION"
+  trap ap_exit EXIT
+  trap 'exit 143' TERM
+  trap '' HUP INT
+  ap_run CHECKOUT ap_checkout
+  ap_run HOSTFILES ap_host_files
+  ap_run CONTAINERS ap_containers
+  ap_run FIREWALL ap_firewall
+  if grep -qxF 'scripts/fetch-community-dashboards.sh' "$AP_DIR/changed" &&
+     ! ap_long 600 bash "$STACK_DIR/scripts/fetch-community-dashboards.sh"; then
+    warn "$COMPONENT: the dashboard fetch failed; Grafana keeps the dashboards it has"
+  fi
+  ap_run GATE gate
+  ap_mark gate=passed
+  if ! ap_finish; then exit 1; fi
+  trap - EXIT TERM HUP INT
+  ap_cleanup
+  AP_RESULT=installed
+}
+
+# --health: the gate on the stack as it runs, every container held to running and, with a health
+# check, healthy. Changes nothing.
+health_cmd() {
+  STEP='HEALTH'
+  # Its own folder: an install's folder may hold what a repair needs.
+  rm -rf -- "$STATE_DIR"/.health.*
+  AP_DIR="$(mktemp -d "$STATE_DIR/.health.XXXXXXXX")"
+  ( umask 077; : > "$AP_DIR/detail" )
+  AP_RECREATE=(); AP_RESTART=(); AP_ADDED=()
+  if ! ap_states > "$AP_DIR/now"; then
+    error "$COMPONENT: the health gate failed: Docker does not answer"
+    ap_cleanup
+    exit 1
+  fi
+  awk '{ print $1, "true", ($3 == "none" ? "none" : "healthy"), $4 }' "$AP_DIR/now" > "$AP_DIR/baseline"
+  if gate; then
+    ap_cleanup
+    success "$COMPONENT: the health gate passed"
+  else
+    ap_cleanup
+    error "$COMPONENT: the health gate failed (see the [WARN] lines)"
+    exit 1
+  fi
 }
 
 # =======================================================
@@ -1386,10 +2070,91 @@ preflight_cmd() {
   esac
 }
 
+# Check sealed release V for a run by hand, then test it against this host. Returns with the
+# preflight passed; exits on anything else, 75 when it waits.
+manual_checks() {
+  local v="$1" installed="$2" commit="$3"
+  check_installed_copy "$commit" "$installed" || exit 1
+  list_remote || exit 1
+  check_seen || exit 1
+  check_installed_tags "$installed" "$commit" || exit 1
+  if [[ -z "${RELEASES[$v]:-}" || -z "${SEALS[$v]:-}" ]]; then
+    error "$COMPONENT: the repository has no sealed release v$v"
+    exit 1
+  fi
+  check_release "$v" || exit 1
+  preflight "$v" "$VERIFIED_COMMIT" "$installed" "$commit"
+  case "$PF_RESULT" in
+    passed) ;;
+    waits) exit 75 ;;
+    *) exit 1 ;;
+  esac
+}
+
+# The installed version and commit, or a stop when the bootstrap recorded none.
+INSTALLED_V=''; INSTALLED_C=''
+read_installed() {
+  INSTALLED_V="$(state_get version)"
+  INSTALLED_C="$(state_get commit)"
+  if [[ ! "$INSTALLED_V" =~ ^$SEMVER$ || ! "$INSTALLED_C" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]]; then
+    error "$COMPONENT: no version recorded; the bootstrap records one with --record vX.Y.Z"
+    exit 1
+  fi
+}
+
+# --apply vX.Y.Z: install a sealed release newer than the installed one, a major too, also under
+# the hold file. main has started it as a transient unit. Exits 75 when it waits.
+apply_cmd() {
+  local v="${1#v}"
+  STEP='APPLY'
+  read_installed
+  if ! newer "$v" "$INSTALLED_V"; then
+    error "$COMPONENT: v$v is not newer than the installed v$INSTALLED_V; --rollback goes back"
+    exit 1
+  fi
+  manual_checks "$v" "$INSTALLED_V" "$INSTALLED_C"
+  apply_release "$v" "$VERIFIED_COMMIT" "$INSTALLED_V" "$INSTALLED_C" 0 || exit 1
+  if [[ "$AP_RESULT" == waits ]]; then exit 75; fi
+}
+
+# --rollback: install the previous release again, never below the floor a major set, and put the
+# current one on the failed list. It runs as an install, with its preflight and its gate.
+rollback_cmd() {
+  local prev floor
+  STEP='ROLLBACK'
+  read_installed
+  prev="$(state_get previous_version)"
+  floor="$(state_get floor)"
+  if [[ ! "$prev" =~ ^$SEMVER$ ]]; then
+    error "$COMPONENT: no previous release is recorded to go back to"
+    exit 1
+  fi
+  if [[ "$floor" =~ ^$SEMVER$ ]] && newer "$floor" "$prev"; then
+    error "$COMPONENT: v$prev is below the floor v$floor, a major installed by hand; --rollback stops there"
+    exit 1
+  fi
+  manual_checks "$prev" "$INSTALLED_V" "$INSTALLED_C"
+  AP_ROLLBACK=1
+  apply_release "$prev" "$VERIFIED_COMMIT" "$INSTALLED_V" "$INSTALLED_C" 0 || exit 1
+  if [[ "$AP_RESULT" == waits ]]; then exit 75; fi
+}
+
+# Stop when an install did not finish: until it is repaired, no run may change the stack.
+check_transaction() {
+  [[ -e "$TRANSACTION" ]] || return 0
+  if tx_has rollback=failed; then
+    error "$COMPONENT: the rollback of v$(clean "$(tx_get version)") to v$(clean "$(tx_get was)") failed; the stack needs manual repair (docs/releases.md)"
+  else
+    error "$COMPONENT: an install of v$(clean "$(tx_get version)") did not finish; the stack needs manual repair (docs/releases.md)"
+  fi
+  exit 1
+}
+
 # End a nightly run that stops early, after the [ERROR] or [WARN] that says why. Its notices are
 # saved with the ones it never reached, so no night count starts over.
 stop_run() {
-  save_notices keep
+  # The reason is logged already; a notices file it cannot write must not add an [ERROR].
+  save_notices keep || true
   exit 1
 }
 
@@ -1469,8 +2234,17 @@ nightly() {
         fi
       fi
       STEP='POLICY'
-      ready="$chosen"
-      info "$COMPONENT: would install v$chosen (this version of the updater reports only)"
+      if (( NIGHTLY_PREFLIGHT && NIGHTLY_APPLY )); then
+        apply_release "$chosen" "$VERIFIED_COMMIT" "$installed" "$commit" 1 || stop_run
+        if [[ "$AP_RESULT" == waits ]]; then
+          save_notices
+          exit 75
+        fi
+        installed="$chosen"
+      else
+        ready="$chosen"
+        info "$COMPONENT: would install v$chosen"
+      fi
     fi
   fi
 
@@ -1488,22 +2262,30 @@ main() {
     '') mode=check ;;
     --check) mode=check ;;
     --status) mode=status ;;
-    --record|--preflight)
+    --record|--preflight|--apply)
       mode="${1#--}"
       [[ "${2:-}" =~ ^v$SEMVER$ ]] || usage 64
       ;;
+    --rollback|--health) mode="${1#--}" ;;
     -h|--help) usage 0 ;;
     *) usage 64 ;;
   esac
-  if [[ "$mode" == record || "$mode" == preflight ]]; then
+  if [[ "$mode" == record || "$mode" == preflight || "$mode" == apply ]]; then
     (( $# == 2 )) || usage 64
   else
     (( $# <= 1 )) || usage 64
   fi
+  MODE="$mode"
 
   if [[ "$mode" == status ]]; then
     status || exit 1
     return 0
+  fi
+  # An install by hand runs as a transient unit of the installed copy, so a closed terminal or a
+  # dropped SSH session cannot stop it halfway. systemd sets INVOCATION_ID in every unit.
+  if [[ ( "$mode" == apply || "$mode" == rollback ) && -z "${INVOCATION_ID:-}" ]]; then
+    exec systemd-run --quiet --wait --collect --pipe --unit="jelly-stack-$mode" --property=KillMode=mixed \
+      "$INSTALLED_COPY" "$@"
   fi
 
   trap 'error "update-release stopped during ${STEP} (line ${LINENO})."; exit 1' ERR
@@ -1512,11 +2294,15 @@ main() {
   chmod 700 "$STATE_DIR"
   take_run_lock
   check_setup || exit 1
+  if [[ "$mode" != health ]]; then check_transaction; fi
   # Called plainly, not in a condition, so errexit and the ERR trap stay in force inside them. The
   # checks they call with "|| exit 1" run without both, so those test every step themselves.
   case "$mode" in
     record) record "$2" ;;
     preflight) preflight_cmd "$2" ;;
+    apply) apply_cmd "$2" ;;
+    rollback) rollback_cmd ;;
+    health) health_cmd ;;
     *) nightly ;;
   esac
 }
