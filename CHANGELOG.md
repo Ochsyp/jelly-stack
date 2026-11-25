@@ -196,8 +196,8 @@ Compared with the files the host runs now:
 - `update-release.sh --status` says when it cannot read `/etc/jelly-stack` or a file it shows,
   instead of leaving the hold and skip lines out, and prints every stored line as plain text.
 - The release updater installs the release it chose once the preflight passed, between 04:55 and
-  06:15 and under the stack's update lock, with image-backup idle. It recreates only the services whose
-  config changed, restarts those whose config files changed, restarts Squid last, runs the
+  06:15 and under the stack's update lock, with image-backup idle. It recreates only the services
+  whose config changed, restarts those whose config files changed, restarts Squid last, runs the
   release's firewall script and then a health gate of up to five minutes and a one-minute soak.
   Any failure, an error or TERM rolls back to the previous release, puts the failed one on the
   failed list and pages. New modes: `--apply vX.Y.Z` (majors too, as a transient systemd unit),

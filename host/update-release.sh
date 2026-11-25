@@ -1575,16 +1575,18 @@ ap_host_files() {
   done
 }
 
-# Put back the cron and unit files ap_host_files replaced, and remove those it added.
+# Put back the cron and unit files ap_host_files replaced, and remove those it added. A replaced
+# unit, which the install enabled, is enabled again as its old [Install] section says.
 ap_restore_host_files() {
   local dst name tmp reload=0 ok=0
+  local -a units=()
   touch "$AP_DIR/host-replaced" "$AP_DIR/host-added" || return 1
   while IFS= read -r dst; do
     [[ -n "$dst" ]] || continue
     name="${dst##*/}"
     tmp="${dst%/*}/.$name.new"
     { cp -p -- "$AP_DIR/host-old/$name" "$tmp" && mv -f -- "$tmp" "$dst"; } || ok=1
-    if [[ "$dst" == "$UNIT_DIR"/* ]]; then reload=1; fi
+    if [[ "$dst" == "$UNIT_DIR"/* ]]; then reload=1; units+=("$name"); fi
   done < "$AP_DIR/host-replaced"
   while IFS= read -r dst; do
     [[ -n "$dst" ]] || continue
@@ -1596,6 +1598,9 @@ ap_restore_host_files() {
     rm -f -- "$dst" || ok=1
   done < "$AP_DIR/host-added"
   if (( reload )); then systemctl daemon-reload >> "$AP_DIR/detail" 2>&1 || ok=1; fi
+  for name in "${units[@]}"; do
+    systemctl reenable "$name" >> "$AP_DIR/detail" 2>&1 || ok=1
+  done
   return "$ok"
 }
 
@@ -1628,7 +1633,8 @@ ap_containers() {
     ap_compose up -d --no-deps --no-build --pull never "${AP_RECREATE[@]}" || rc=$?
     if (( rc != 0 )); then
       if ! pf_docker "$PF_QUERY_TIMEOUT" info > /dev/null 2>&1; then AP_TRANSIENT=1; fi
-      warn "$COMPONENT: Compose could not recreate$(spaced "${AP_RECREATE[@]}")"
+      svc="$(spaced "${AP_RECREATE[@]}")"
+      warn "$COMPONENT: Compose could not recreate ${svc:1:${#svc}-2}"
       return 1
     fi
   fi
@@ -1823,19 +1829,25 @@ ap_cleanup() {
   AP_DIR=''
 }
 
+# True when the clock is inside the install window; otherwise a [WARN] that release V waits.
+in_window() {
+  local now
+  now="$(date +%H%M)"
+  if (( 10#$now < 10#$APPLY_START || 10#$now >= 10#$APPLY_DEADLINE )); then
+    warn "$COMPONENT: it is ${now:0:2}:${now:2:2}, outside the install window ${APPLY_START:0:2}:${APPLY_START:2:2}-${APPLY_DEADLINE:0:2}:${APPLY_DEADLINE:2:2}, so v$1 is not installed now"
+    return 1
+  fi
+}
+
 # Install verified release V at COMMIT over WAS at WAS_COMMIT, after a passed preflight. NIGHTLY
 # is 1 for the nightly run, which installs nothing past the deadline. Sets AP_RESULT to installed
 # or waits; returns 1 when it refuses before anything changed. A failure after that ends the run
 # in ap_exit.
 apply_release() {
-  local v="$1" commit="$2" was="$3" was_commit="$4" nightly="$5" head changed now
+  local v="$1" commit="$2" was="$3" was_commit="$4" nightly="$5" head changed
   STEP='APPLY'
   AP_RESULT=waits
-  now="$(date +%H%M)"
-  if (( nightly )) && (( 10#$now < 10#$APPLY_START || 10#$now >= 10#$APPLY_DEADLINE )); then
-    warn "$COMPONENT: it is ${now:0:2}:${now:2:2}, outside the install window ${APPLY_START:0:2}:${APPLY_START:2:2}-${APPLY_DEADLINE:0:2}:${APPLY_DEADLINE:2:2}, so v$v is not installed now"
-    return 0
-  fi
+  if (( nightly )) && ! in_window "$v"; then return 0; fi
   exec 8> "$DOCKER_LOCK"
   if ! flock -w 600 8; then
     warn "$COMPONENT: the update lock stayed held for 10 minutes; v$v is not installed tonight"
@@ -1846,6 +1858,8 @@ apply_release() {
     warn "$COMPONENT: image-backup is running; v$v is not installed tonight"
     return 0
   fi
+  # Again: the wait for the lock can take up to 10 minutes.
+  if (( nightly )) && ! in_window "$v"; then return 0; fi
   head="$(git_r -C "$STACK_DIR" rev-parse HEAD 2>/dev/null)" || head=''
   changed="$(git_r --no-optional-locks -C "$STACK_DIR" status --porcelain --untracked-files=no 2>/dev/null)" || changed=unreadable
   if [[ "$head" != "$was_commit" ]]; then
@@ -1879,8 +1893,9 @@ apply_release() {
     ap_cleanup
     return 1
   fi
-  printf 'version=%s\nwas=%s\nold=%s\nnew=%s\nstarted=%s\n' "$v" "$was" "$was_commit" "$commit" \
-    "$(date +'%Y-%m-%d %H:%M:%S')" > "$TRANSACTION"
+  # dir names the folder a repair needs: the replaced host files and the carried host-only files.
+  printf 'version=%s\nwas=%s\nold=%s\nnew=%s\nstarted=%s\ndir=%s\n' "$v" "$was" "$was_commit" "$commit" \
+    "$(date +'%Y-%m-%d %H:%M:%S')" "$AP_DIR" > "$TRANSACTION"
   trap ap_exit EXIT
   trap 'exit 143' TERM
   trap '' HUP INT

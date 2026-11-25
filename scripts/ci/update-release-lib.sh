@@ -329,11 +329,12 @@ seed_installed() {
   } > "$STATE/seen-tags"
 }
 
-# Run the copy with "$@"; RC gets its exit status. Bounded, so a hang fails the case.
+# Run the copy with "$@"; RC gets its exit status. Bounded, so a hang fails the case: by
+# RUN_UR_LIMIT seconds, 120 unless the harness sets more.
 run_ur() {
-  timeout 120 bash "$COPY" "$@" > "$SCRATCH/out" 2>&1
+  timeout "${RUN_UR_LIMIT:-120}" bash "$COPY" "$@" > "$SCRATCH/out" 2>&1
   RC=$?
-  [[ "$RC" != 124 ]] || fail 'the run did not end within 120s'
+  [[ "$RC" != 124 ]] || fail "the run did not end within ${RUN_UR_LIMIT:-120}s"
 }
 
 fail() {

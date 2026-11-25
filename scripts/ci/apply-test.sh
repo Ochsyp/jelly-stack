@@ -12,6 +12,9 @@
 #   bash scripts/ci/apply-test.sh
 # -------------------------------------------------------
 
+# A failed install runs the health gate twice, each up to 60 rounds against the stub Docker;
+# that takes this harness about a minute each on a slow machine.
+RUN_UR_LIMIT=300
 # shellcheck source=scripts/ci/preflight-lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/preflight-lib.sh"
 
@@ -189,6 +192,29 @@ expect_no_error
 [[ "$(g -C "$STACK" rev-parse HEAD)" == "$V100" ]] || fail 'HEAD moved'
 end
 
+pf_begin 'not tonight: the window closed while the run waited for the lock'
+pf_release
+printf 'echo 0616 > %q\n' "$SCRATCH/clock" > "$SCRATCH/on-docker-lock"
+run_ur
+expect_rc 75
+expect_warn 'outside the install window 04:55-06:15'
+expect_no_error
+[[ "$(g -C "$STACK" rev-parse HEAD)" == "$V100" ]] || fail 'HEAD moved'
+[[ ! -e "$STATE/transaction" ]] || fail 'a transaction was written'
+end
+
+pf_begin 'rollback: a changed unit the install enabled is enabled again as the old file says'
+install_host_files
+change_service grafana
+printf 'Description=demo\n' >> "$WORK/host/demo.service"
+pf_release
+echo stopped > "$F/break-grafana"
+run_ur
+expect_rolled_back GATE
+cmp -s "$R/etc/systemd/system/demo.service" "$STACK/host/demo.service" || fail 'the old unit was not put back'
+grep -qx 'reenable demo.service' "$SCRATCH/systemctl.log" 2>/dev/null || fail 'the restored unit was not enabled again'
+end
+
 pf_begin 'not tonight: after 06:15 nothing is installed'
 pf_release
 echo 0616 > "$SCRATCH/clock"
@@ -353,6 +379,7 @@ pf_release
 printf 'touch %q %q\n' "$F/up-fails" "$F/docker-down-once" > "$SCRATCH/on-docker-lock"
 run_ur
 expect_rolled_back CONTAINERS
+expect_warn 'Compose could not recreate grafana$'
 [[ ! -e "$STATE/failed" ]] || fail 'a release Docker could not start went on the failed list'
 end
 
@@ -365,6 +392,8 @@ expect_rc 1
 expect_error 'rollback to v1\.0\.0 failed during GATE; the stack needs manual repair'
 grep -qx 'rollback=failed' "$STATE/transaction" 2>/dev/null || fail 'the transaction does not say the rollback failed'
 [[ -d "$(find "$STATE" -maxdepth 1 -name '.apply.*' | head -n 1)" ]] || fail 'the copies for the repair were removed'
+kept="$(sed -n 's/^dir=//p' "$STATE/transaction" 2>/dev/null)"
+[[ -n "$kept" && -d "$kept" ]] || fail 'the transaction does not name the folder with the copies for the repair'
 lines="$(wc -l < "$F/docker.log")"
 : > "$LOG"
 run_ur

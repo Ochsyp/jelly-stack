@@ -183,8 +183,12 @@ installed by hand.
 ## Manual repair
 
 When a rollback failed, look at `/var/lib/jelly-stack/apply-detail` and the `[WARN]` lines of the
-night, and bring the stack back to the release `--status` names. Then
-`sudo update-release.sh --health` must pass, and you remove the transaction:
+night, and bring the stack back to the release `--status` names. The line `dir=` in
+`/var/lib/jelly-stack/transaction` names the folder that holds what a repair needs:
+`host-old/` the cron and unit files the install replaced, `carry/` the host-only files it
+carried across, and `uncarry/` the host copies it moved aside. Copy out what you need first: the
+next install deletes that folder. Then `sudo update-release.sh --health` must pass, and you move
+the transaction aside:
 `sudo mv /var/lib/jelly-stack/transaction /var/lib/jelly-stack/transaction.repaired`. The last
 resort is the image the 03:00 backup took the same night.
 
