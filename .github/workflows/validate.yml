@@ -127,6 +127,8 @@ jobs:
         run: |
           sudo install -D -m 0755 host/update-firewall.sh /srv/jelly-stack/host/update-firewall.sh
           systemd-analyze verify --recursive-errors=one ./host/update-firewall.service
+          sudo install -D -m 0755 host/update-release.sh /usr/local/lib/jelly-stack/update-release.sh
+          systemd-analyze verify --recursive-errors=one ./host/update-release-recover.service
 
   grafana:
     runs-on: ubuntu-24.04

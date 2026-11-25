@@ -202,8 +202,15 @@ Compared with the files the host runs now:
   Any failure, an error or TERM rolls back to the previous release, puts the failed one on the
   failed list and pages. New modes: `--apply vX.Y.Z` (majors too, as a transient systemd unit),
   `--rollback` and `--health`. A release can turn a tracked file host-only: the install carries
-  the host's copy across. Recovery after a power cut and the guards in the other jobs follow in
-  the next step; until then a leftover transaction stops every run (phase 25d).
+  the host's copy across (phase 25d).
+- An install that a power cut or a kill stopped is finished, when its gate had passed, or undone
+  from the copies it kept: at boot by the new `update-release-recover.service`, which runs
+  `update-release.sh --recover`, or by the next nightly run. An undone release goes on the failed
+  list. A stale `.git/index.lock` is removed only when no git process runs. While an install is
+  unfinished, `update-containers.sh` logs an `[ERROR]` and does nothing, and the two watchdogs
+  stay silent. `--status` shows an unfinished install (phase 25d, part 2).
+- A rollback enables a replaced unit again only when the install had enabled it, and a failed
+  re-enable is a `[WARN]` instead of a failed rollback (review of pull request 9).
 - The six small points of the review of pull request 8: a night on which git lists the
   repository ends the "git fails" count; a stop that cannot save its notices only warns; a
   timed-out git call in checks 13 and 14 waits instead of refusing; a manual run never pages for
@@ -533,7 +540,8 @@ it:
    check completes after the bootstrap; silence it until then.
 
 Phase 25, the release check: nothing to do by hand. The v1.0.0 bootstrap installs the updater
-and its files in `/etc/jelly-stack` and `/var/lib/jelly-stack`. The updater needs
+and its files in `/etc/jelly-stack` and `/var/lib/jelly-stack`, and installs and enables
+`update-release-recover.service`. The updater needs
 `/srv/jelly-stack` and its `.git` owned by root, and `.git` and its config writable by root
 alone; the bootstrap leaves them so. Until then the 04:57 line of `/etc/cron.d/jelly-stack` finds
 no updater and runs nothing. `jelly-stack-release-check-stale` fires as soon as Grafana loads

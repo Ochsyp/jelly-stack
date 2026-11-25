@@ -160,6 +160,11 @@ recover() {
   success "pihole-exporter recovered after ${waited}s."
 }
 
+# An unfinished install of a release owns the stack until update-release.sh --recover has run;
+# a repair now would work on a half-installed release. Silent: the updater pages for it.
+TRANSACTION="/var/lib/jelly-stack/transaction"
+[[ ! -e "$TRANSACTION" ]] || exit 0
+
 # Checked rather than assumed: `flock -n || exit 0` cannot tell a held lock from a
 # missing binary, and the latter would silently disable the watchdog for good.
 STEP='LOCK'

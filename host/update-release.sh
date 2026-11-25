@@ -16,6 +16,7 @@
 #   update-release.sh --apply vX.Y.Z       install a newer sealed release now, a major too
 #   update-release.sh --rollback           go back to the previous release
 #   update-release.sh --health             the health gate on the running stack; changes nothing
+#   update-release.sh --recover            finish or undo an install a power cut stopped; the boot unit runs it
 #   update-release.sh --status             what is installed, held, skipped or failed; changes nothing
 #   update-release.sh --record vX.Y.Z      the bootstrap: check vX.Y.Z's seal and record it as installed
 #
@@ -1334,7 +1335,7 @@ pf_write_result() {
 # ignored, so a closed terminal cannot stop an install halfway.
 
 AP_DIR=''; AP_V=''; AP_WAS=''; AP_OLD=''; AP_NEW=''; AP_T0=''; AP_CHILD=''; AP_FAILED=''
-AP_RESULT=''; AP_ROLLBACK=0; AP_TRANSIENT=0; AP_FW=0
+AP_RESULT=''; AP_ROLLBACK=0; AP_TRANSIENT=0; AP_FW=0; AP_SEAL=''
 AP_RECREATE=(); AP_RESTART=(); AP_ADDED=()
 
 ap_mark() { printf '%s\n' "$1" >> "$TRANSACTION"; }
@@ -1572,11 +1573,13 @@ ap_host_files() {
   systemctl daemon-reload >> "$AP_DIR/detail" 2>&1 || return 1
   for name in "${units[@]}"; do
     systemctl enable "$name" >> "$AP_DIR/detail" 2>&1 || return 1
+    printf '%s\n' "$name" >> "$AP_DIR/host-enabled"
   done
 }
 
 # Put back the cron and unit files ap_host_files replaced, and remove those it added. A replaced
-# unit, which the install enabled, is enabled again as its old [Install] section says.
+# unit the install enabled is enabled again as its old [Install] section says; one it never got
+# to enable stays as it was. A unit that cannot be enabled again is a [WARN]: the stack is back.
 ap_restore_host_files() {
   local dst name tmp reload=0 ok=0
   local -a units=()
@@ -1599,7 +1602,10 @@ ap_restore_host_files() {
   done < "$AP_DIR/host-added"
   if (( reload )); then systemctl daemon-reload >> "$AP_DIR/detail" 2>&1 || ok=1; fi
   for name in "${units[@]}"; do
-    systemctl reenable "$name" >> "$AP_DIR/detail" 2>&1 || ok=1
+    grep -qxF -- "$name" "$AP_DIR/host-enabled" 2>/dev/null || continue
+    if ! systemctl reenable "$name" >> "$AP_DIR/detail" 2>&1; then
+      warn "$COMPONENT: could not enable $name again; check it with systemctl status $name"
+    fi
   done
   return "$ok"
 }
@@ -1629,10 +1635,14 @@ ap_containers() {
         for (p in changed) if (p == rel || index(p, rel "/") == 1) hit[container[$2]] = 1
       }
       END { for (c in hit) if (c != "squid") print c }' "$AP_DIR/changed" "$AP_DIR/new" | sort)
+  # Kept for --recover, which has nothing else to tell what this install touched.
+  printf '%s\n' "${AP_RECREATE[@]}" > "$AP_DIR/recreate"
+  printf '%s\n' "${AP_RESTART[@]}" > "$AP_DIR/restart"
+  printf '%s\n' "${AP_ADDED[@]}" > "$AP_DIR/added"
   if (( ${#AP_RECREATE[@]} )); then
     ap_compose up -d --no-deps --no-build --pull never "${AP_RECREATE[@]}" || rc=$?
     if (( rc != 0 )); then
-      if ! pf_docker "$PF_QUERY_TIMEOUT" info > /dev/null 2>&1; then AP_TRANSIENT=1; fi
+      if ! pf_docker "$PF_QUERY_TIMEOUT" info > /dev/null 2>&1; then AP_TRANSIENT=1; ap_mark transient=1; fi
       svc="$(spaced "${AP_RECREATE[@]}")"
       warn "$COMPONENT: Compose could not recreate ${svc:1:${#svc}-2}"
       return 1
@@ -1657,6 +1667,7 @@ ap_firewall() {
     AP_FW=1
   fi
   (( AP_FW )) || return 0
+  tx_has fw=1 || ap_mark fw=1
   if [[ "$(spaced "${AP_RECREATE[@]}")" != *' squid '* ]] &&
      ! pf_docker "$AP_UP_TIMEOUT" restart squid >> "$AP_DIR/detail" 2>&1; then
     warn "$COMPONENT: Squid does not restart"
@@ -1698,19 +1709,24 @@ ap_finish() {
     { cp -- "$STACK_DIR/host/update-release.sh" "$tmp" && chmod 0755 "$tmp" && mv -f -- "$tmp" "$INSTALLED_COPY"; } || return 1
     ap_mark updater=installed
   fi
-  now="$(date +'%Y-%m-%d %H:%M:%S')"
-  floor="$(state_get floor)"
-  if [[ "${AP_V%%.*}" != "${AP_WAS%%.*}" ]] && newer "$AP_V" "$AP_WAS"; then floor="$AP_V"; fi
-  prev_v="$AP_WAS"; prev_c="$AP_OLD"
-  if (( AP_ROLLBACK )); then prev_v=''; prev_c=''; fi
-  printf 'version=%s\ncommit=%s\nseal=%s\nprevious_version=%s\nprevious_commit=%s\nfloor=%s\nrecorded=%s\n' \
-    "$AP_V" "$AP_NEW" "${SEALS[$AP_V]:-}" "$prev_v" "$prev_c" "$floor" "$now" > "$STATE_DIR/.$COMPONENT.state.new" || return 1
-  mv -f "$STATE_DIR/.$COMPONENT.state.new" "$STATE_DIR/$COMPONENT.state" || return 1
-  if (( AP_ROLLBACK )); then
-    printf '%s %s rolled back to v%s by hand (was v%s)\n' "$now" "$COMPONENT" "$AP_V" "$AP_WAS" >> "$STATE_DIR/history"
-    printf '%s v%s %s ROLLBACK\n' "$COMPONENT" "$AP_WAS" "${now%% *}" >> "$STATE_DIR/failed"
-  else
-    printf '%s %s installed v%s (was v%s, commit %s)\n' "$now" "$COMPONENT" "$AP_V" "$AP_WAS" "${AP_NEW:0:12}" >> "$STATE_DIR/history"
+  # recorded=1 says the state and the history are written, so a finish that runs again after a
+  # power cut does not add their lines twice.
+  if ! tx_has recorded=1; then
+    now="$(date +'%Y-%m-%d %H:%M:%S')"
+    floor="$(state_get floor)"
+    if [[ "${AP_V%%.*}" != "${AP_WAS%%.*}" ]] && newer "$AP_V" "$AP_WAS"; then floor="$AP_V"; fi
+    prev_v="$AP_WAS"; prev_c="$AP_OLD"
+    if (( AP_ROLLBACK )); then prev_v=''; prev_c=''; fi
+    printf 'version=%s\ncommit=%s\nseal=%s\nprevious_version=%s\nprevious_commit=%s\nfloor=%s\nrecorded=%s\n' \
+      "$AP_V" "$AP_NEW" "$AP_SEAL" "$prev_v" "$prev_c" "$floor" "$now" > "$STATE_DIR/.$COMPONENT.state.new" || return 1
+    mv -f "$STATE_DIR/.$COMPONENT.state.new" "$STATE_DIR/$COMPONENT.state" || return 1
+    if (( AP_ROLLBACK )); then
+      printf '%s %s rolled back to v%s by hand (was v%s)\n' "$now" "$COMPONENT" "$AP_V" "$AP_WAS" >> "$STATE_DIR/history"
+      printf '%s v%s %s ROLLBACK\n' "$COMPONENT" "$AP_WAS" "${now%% *}" >> "$STATE_DIR/failed"
+    else
+      printf '%s %s installed v%s (was v%s, commit %s)\n' "$now" "$COMPONENT" "$AP_V" "$AP_WAS" "${AP_NEW:0:12}" >> "$STATE_DIR/history"
+    fi
+    ap_mark recorded=1
   fi
   rm -f "$TRANSACTION"
   if (( AP_ROLLBACK )); then
@@ -1874,8 +1890,11 @@ apply_release() {
   AP_DIR="$(mktemp -d "$STATE_DIR/.apply.XXXXXXXX")"
   ( umask 077; : > "$AP_DIR/detail" )
   AP_V="$v"; AP_WAS="$was"; AP_OLD="$was_commit"; AP_NEW="$commit"; AP_FAILED=''; AP_TRANSIENT=0; AP_FW=0
+  AP_SEAL="${SEALS[$v]:-}"
   AP_RECREATE=(); AP_RESTART=(); AP_ADDED=()
   AP_T0="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  printf '%s\n' "${PF_CARRY[@]}" > "$AP_DIR/carry-list"
+  printf '%s\n' "${PF_UNCARRY[@]}" > "$AP_DIR/uncarry-list"
   ap_write_hasher
   if ! ap_model "$AP_DIR/old"; then
     error "$COMPONENT: Compose's model of the installed v$was cannot be read; v$v is not installed"
@@ -1894,7 +1913,9 @@ apply_release() {
     return 1
   fi
   # dir names the folder a repair needs: the replaced host files and the carried host-only files.
-  printf 'version=%s\nwas=%s\nold=%s\nnew=%s\nstarted=%s\ndir=%s\n' "$v" "$was" "$was_commit" "$commit" \
+  # With seal and mode, --recover can finish or undo the install without the network.
+  printf 'version=%s\nwas=%s\nold=%s\nnew=%s\nseal=%s\nmode=%s\nstarted=%s\ndir=%s\n' "$v" "$was" \
+    "$was_commit" "$commit" "$AP_SEAL" "$( (( AP_ROLLBACK )) && echo rollback || echo install)" \
     "$(date +'%Y-%m-%d %H:%M:%S')" "$AP_DIR" > "$TRANSACTION"
   trap ap_exit EXIT
   trap 'exit 143' TERM
@@ -1963,7 +1984,7 @@ plain_lines() {
 # --status: print, change nothing, take no lock and write no log. Without root it may not read
 # the state or settings folder, or a file in them, and says so instead of leaving lines out.
 status() {
-  local version line path
+  local version line path step
   for path in "$STATE_DIR" "$ETC_DIR"; do
     if [[ -d "$path" && ! ( -r "$path" && -x "$path" ) ]]; then
       echo "update-release.sh --status: cannot read $path; run it with sudo" >&2
@@ -1971,7 +1992,7 @@ status() {
     fi
   done
   for path in "$STATE_DIR/$COMPONENT.state" "$ETC_DIR/skip" "$STATE_DIR/failed" "$STATE_DIR/notices" \
-              "$STATE_DIR/preflight-result"; do
+              "$STATE_DIR/preflight-result" "$TRANSACTION"; do
     if [[ -e "$path" && ! -r "$path" ]]; then
       echo "update-release.sh --status: cannot read $path; run it with sudo" >&2
       return 1
@@ -1991,6 +2012,14 @@ status() {
       plain "skip line that names no release, so nothing is installed: $line"
     fi
   done < <(policy_lines "$ETC_DIR/skip")
+  if [[ -e "$TRANSACTION" ]]; then
+    if tx_has rollback=failed; then
+      plain "install: the rollback of v$(tx_get version) to v$(tx_get was) failed; the stack needs manual repair"
+    else
+      step="$(tx_get step)"
+      plain "install: v$(tx_get version) over v$(tx_get was) did not finish (${step:+step }${step:-before its checkout}); run update-release.sh --recover"
+    fi
+  fi
   plain_lines 'failed: ' "$STATE_DIR/failed"
   plain_lines 'notice since ' "$STATE_DIR/notices"
   plain_lines 'preflight: ' "$STATE_DIR/preflight-result"
@@ -2139,14 +2168,93 @@ rollback_cmd() {
   if [[ "$AP_RESULT" == waits ]]; then exit 75; fi
 }
 
-# Stop when an install did not finish: until it is repaired, no run may change the stack.
+# When an install did not finish: the nightly run and --recover finish or undo it and end there;
+# any other mode stops. After a failed rollback every mode stops until a repair by hand.
 check_transaction() {
   [[ -e "$TRANSACTION" ]] || return 0
   if tx_has rollback=failed; then
     error "$COMPONENT: the rollback of v$(clean "$(tx_get version)") to v$(clean "$(tx_get was)") failed; the stack needs manual repair (docs/releases.md)"
-  else
-    error "$COMPONENT: an install of v$(clean "$(tx_get version)") did not finish; the stack needs manual repair (docs/releases.md)"
+    exit 1
   fi
+  if [[ "$MODE" == check || "$MODE" == recover ]]; then
+    recover_install
+  fi
+  error "$COMPONENT: an install of v$(clean "$(tx_get version)") did not finish; run update-release.sh --recover first"
+  exit 1
+}
+
+# Finish or undo the install the transaction describes, after a power cut, a kill or a crash
+# stopped it; then exit. One whose gate passed is finished; any other is rolled back from the
+# copies and lists its folder kept, and goes on the failed list, so a release that stops the host
+# is not tried again by itself. Needs no network. Exits 0 finished, 1 rolled back or failed, 75
+# when the update lock stays held.
+recover_install() {
+  local x step
+  STEP='RECOVER'
+  AP_V="$(tx_get version)"; AP_WAS="$(tx_get was)"; AP_OLD="$(tx_get old)"; AP_NEW="$(tx_get new)"
+  AP_SEAL="$(tx_get seal)"; AP_DIR="$(tx_get dir)"
+  if [[ ! "$AP_V" =~ ^$SEMVER$ || ! "$AP_WAS" =~ ^$SEMVER$ || ! "$AP_OLD" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ||
+        ! "$AP_NEW" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ || "$AP_DIR" != "$STATE_DIR"/.apply.* || ! -d "$AP_DIR" ]]; then
+    AP_DIR=''
+    error "$COMPONENT: $TRANSACTION does not describe an install this updater can finish or undo; the stack needs manual repair (docs/releases.md)"
+    exit 1
+  fi
+  exec 8> "$DOCKER_LOCK"
+  if ! flock -w 600 8; then
+    warn "$COMPONENT: the update lock stayed held for 10 minutes; the unfinished install of v$AP_V waits"
+    exit 75
+  fi
+  # As an install: no undo while the image is taken, which would copy a half-undone stack.
+  exec 7> "$BACKUP_LOCK"
+  if ! flock -n 7; then
+    warn "$COMPONENT: image-backup is running; the unfinished install of v$AP_V waits"
+    exit 75
+  fi
+  # The killed run's git may have left its lock. Removed only when no git runs, so a live one
+  # never loses it.
+  if [[ -e "$STACK_DIR/.git/index.lock" ]]; then
+    if pgrep -x git > /dev/null 2>&1; then
+      error "$COMPONENT: a git process holds $STACK_DIR/.git/index.lock; the unfinished install of v$AP_V waits"
+      exit 1
+    fi
+    rm -f -- "$STACK_DIR/.git/index.lock"
+    warn "$COMPONENT: removed a stale .git/index.lock in $STACK_DIR"
+  fi
+  # As ap_exit: every step from here checks itself, and nothing may cut the repair short. Before
+  # the lists are read: an empty one makes grep fail, and a subshell would print the ERR trap's
+  # line into the list.
+  trap - ERR
+  trap '' TERM HUP INT
+  set +eE
+  # Read the lists back, leaving out the empty line an empty list was written as.
+  mapfile -t AP_RECREATE < <(grep -v '^$' "$AP_DIR/recreate" 2>/dev/null)
+  mapfile -t AP_RESTART < <(grep -v '^$' "$AP_DIR/restart" 2>/dev/null)
+  mapfile -t AP_ADDED < <(grep -v '^$' "$AP_DIR/added" 2>/dev/null)
+  mapfile -t PF_CARRY < <(grep -v '^$' "$AP_DIR/carry-list" 2>/dev/null)
+  mapfile -t PF_UNCARRY < <(grep -v '^$' "$AP_DIR/uncarry-list" 2>/dev/null)
+  AP_FW=0; AP_ROLLBACK=0; AP_TRANSIENT=0
+  AP_T0="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  if tx_has fw=1; then AP_FW=1; fi
+  if tx_has mode=rollback; then AP_ROLLBACK=1; fi
+  if tx_has transient=1; then AP_TRANSIENT=1; fi
+  step="$(tx_get step)"
+  if tx_has gate=passed; then
+    warn "$COMPONENT: the install of v$AP_V stopped after its gate; finishing it"
+    if ! ap_finish; then
+      error "$COMPONENT: v$AP_V passed its gate, but its state could not be written; nothing runs until that is repaired"
+      ap_cleanup
+      exit 1
+    fi
+    ap_cleanup
+    exit 0
+  fi
+  warn "$COMPONENT: the install of v$AP_V stopped during ${step:-CHECKOUT}; undoing it"
+  AP_FAILED="${step:-CHECKOUT}"
+  for x in "${PF_CARRY[@]}"; do
+    [[ -f "$AP_DIR/carry/$x" && ! -e "$STACK_DIR/$x" ]] && cp -p -- "$AP_DIR/carry/$x" "$STACK_DIR/$x"
+  done
+  ap_rollback
+  ap_cleanup
   exit 1
 }
 
@@ -2266,7 +2374,7 @@ main() {
       mode="${1#--}"
       [[ "${2:-}" =~ ^v$SEMVER$ ]] || usage 64
       ;;
-    --rollback|--health) mode="${1#--}" ;;
+    --rollback|--health|--recover) mode="${1#--}" ;;
     -h|--help) usage 0 ;;
     *) usage 64 ;;
   esac
@@ -2303,6 +2411,8 @@ main() {
     apply) apply_cmd "$2" ;;
     rollback) rollback_cmd ;;
     health) health_cmd ;;
+    # check_transaction has finished or undone an unfinished install; without one, nothing to do.
+    recover) return 0 ;;
     *) nightly ;;
   esac
 }

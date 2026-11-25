@@ -97,6 +97,8 @@ check "updater harness" bash scripts/ci/update-release-test.sh
 check "preflight harness" bash scripts/ci/preflight-test.sh
 # The install, the health gate and the rollback against the same stubs.
 check "install harness" bash scripts/ci/apply-test.sh
+# The other jobs stand still while an install of a release is unfinished.
+check "guards harness" bash scripts/ci/guards-test.sh
 
 optional shellcheck "ShellCheck" shellcheck -x -S warning "${SCRIPTS[@]}"
 optional yamllint "yamllint" yamllint -f parsable "${YAMLS[@]}"

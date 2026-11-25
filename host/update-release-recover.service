@@ -1,0 +1,24 @@
+# -------------------------------------------------------
+# Jelly Stack release recovery
+#
+# Runs the installed release updater with --recover once at boot. An install that a power cut or
+# a kill stopped is finished, when its health gate had passed, or undone; without one it does
+# nothing. Until then the container update and the watchdogs leave the stack alone.
+# -------------------------------------------------------
+
+[Unit]
+Description=Jellystack release recovery
+# The undo recreates containers and reruns the firewall script, so Docker and the boot firewall
+# come first.
+After=docker.service update-firewall.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/jelly-stack/update-release.sh --recover
+# A backstop past the longest undo: the health gate takes up to 6 minutes and the firewall
+# script up to 35.
+TimeoutStartSec=50min
+
+[Install]
+WantedBy=multi-user.target
