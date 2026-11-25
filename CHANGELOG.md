@@ -112,6 +112,20 @@ the first, and from then on the host installs only sealed releases (see
   host's steps once the repository is public (phase 25f).
 - `scripts/check-consistency.sh` checks that every updater option and every `/etc/jelly-stack`
   and `/var/lib/jelly-stack` file the docs name exists in `host/update-release.sh` (phase 25f).
+- `docs/bootstrap.md`, the runbook that moves a host from its pre-import files to a root-owned
+  checkout of the first sealed release in one sitting. It covers:
+  - the trust anchor, the read-only deploy key and GitHub's pinned host key;
+  - the seal checked by hand, and the updater installed from the verified tree;
+  - a review of every change git would make, and the host-only files built from the host's own
+    values;
+  - the preflight, root-only backups and the checkout;
+  - the cron file, both units and `--record`;
+  - a check after every step, and a full rollback.
+
+  It also says which secrets the backup image exposed and how to replace the image. Values only
+  one host knows stay in its own note. `check-consistency.sh` checks that the helpers the
+  runbook loads are exactly those `docs/bootstrap-helpers.sh` defines, and that every rule uid it
+  names exists (phase 25f).
 
 ### Changed
 

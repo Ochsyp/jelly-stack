@@ -508,8 +508,9 @@ updater_paths() {
     sed -e 'p' -e 's/\$COMPONENT/jelly-stack/;p' -e 's/jelly-stack\.state/image-backup.state/' | sort -u
 }
 
-# Paths the docs may name that only the owner creates: a repaired transaction moved aside.
-OWNER_PATHS='/var/lib/jelly-stack/transaction.repaired'
+# Paths the docs may name that only the owner creates: a repaired transaction moved aside, and
+# the public half of the deploy key, which ssh-keygen writes beside it.
+OWNER_PATHS="/var/lib/jelly-stack/transaction.repaired${NL}/etc/jelly-stack/deploy_key.pub"
 
 # Print a problem for each /etc/jelly-stack or /var/lib/jelly-stack file the docs ($2 and on)
 # name that the updater $1 never names.
@@ -556,6 +557,63 @@ CHECKS=$(( CHECKS + 1 ))
 while read -r problem; do
   [[ -z "$problem" ]] || fail "$problem"
 done < <(doc_problems "$UPDATER" "${DOCS[@]}")
+
+# -------------------------------------------------------
+# The bootstrap runbook. The owner runs it once, on the live host, so a helper it loads that the
+# helpers file lacks, or a rule uid its rollback deletes that no rule has, fails mid-sitting.
+# -------------------------------------------------------
+
+RUNBOOK=docs/bootstrap.md
+HELPERS=docs/bootstrap-helpers.sh
+RULES_FILE=grafana/provisioning/alerting/rules.yaml
+
+# Print a problem for each difference between the helpers the runbook $1 loads (its one line
+# `type ... >/dev/null && echo 'helpers: loaded'`) and the functions the helpers file $2 defines.
+runbook_helper_problems() {
+  local runbook="$1" helpers="$2" loads defines name
+  loads="$( { grep -E "^type .* >/dev/null && echo 'helpers: loaded'\$" "$runbook" || true; } |
+    sed -e 's/^type //' -e "s| >/dev/null && echo 'helpers: loaded'\$||" | tr ' ' '\n' | grep . | sort -u || true)"
+  defines="$( { grep -oE '^[A-Za-z_][A-Za-z0-9_]*\(\)' "$helpers" || true; } | sed 's/()$//' | sort -u)"
+  if [[ -z "$loads" ]]; then
+    echo "$runbook: no line \`type <helpers> >/dev/null && echo 'helpers: loaded'\`"
+    return 0
+  fi
+  for name in $loads; do
+    grep -qxF -- "$name" <<< "$defines" || echo "$runbook loads $name, which $helpers does not define"
+  done
+  for name in $defines; do
+    grep -qxF -- "$name" <<< "$loads" || echo "$helpers defines $name, which $runbook does not load"
+  done
+}
+
+# Print a problem for each rule uid the runbook $1 names that is no rule of the rules file $2.
+runbook_uid_problems() {
+  local runbook="$1" rules="$2" known uid
+  known="$( { grep -oE '^[[:space:]]*- uid: [a-z0-9-]+' "$rules" || true; } | awk '{ print $3 }')"
+  { grep -oE 'uid: jelly-stack-[a-z0-9-]+' "$runbook" || true; } | awk '{ print $2 }' | sort -u |
+    while read -r uid; do
+      grep -qxF -- "$uid" <<< "$known" || echo "$runbook: uid $uid, which no rule in $rules has"
+    done
+}
+
+printf '%s\n' 'f() { :; }' 'g() { :; }' > "$SCRATCH/helpers.sh"
+printf '%s\n' 'text' "type f h >/dev/null && echo 'helpers: loaded'" "'    uid: jelly-stack-no-such-rule'" \
+  "'    uid: jelly-stack-mount-missing'" > "$SCRATCH/runbook.md"
+selftest "helpers the runbook and the helpers file disagree on" 2 \
+  "$(runbook_helper_problems "$SCRATCH/runbook.md" "$SCRATCH/helpers.sh" | wc -l | tr -d ' ')"
+selftest "a runbook without its helpers line" 1 \
+  "$(runbook_helper_problems "$SCRATCH/none.md" "$SCRATCH/helpers.sh" | wc -l | tr -d ' ')"
+selftest "rule uids no rule has" "$SCRATCH/runbook.md: uid jelly-stack-no-such-rule, which no rule in $RULES_FILE has" \
+  "$(runbook_uid_problems "$SCRATCH/runbook.md" "$RULES_FILE")"
+
+CHECKS=$(( CHECKS + 1 ))
+if [[ ! -f "$RUNBOOK" ]]; then
+  fail "$RUNBOOK is missing"
+else
+  while read -r problem; do
+    [[ -z "$problem" ]] || fail "$problem"
+  done < <(runbook_helper_problems "$RUNBOOK" "$HELPERS"; runbook_uid_problems "$RUNBOOK" "$RULES_FILE")
+fi
 
 if (( FAILED )); then
   exit 1
