@@ -7,10 +7,11 @@ and documents how the pieces fit together. Image versions are not pinned: most s
 track `:latest` and are re-pulled nightly.
 
 > **Status:** configuration imported; the release path is built. Once v1.0.0 is out, the host
-> joins through a one-time bootstrap and from then on installs only releases the owner sealed
-> (see [docs/releases.md](docs/releases.md)). Every pull request and every push to `main` is
-> checked by `.github/workflows/validate.yml`, and `bash scripts/check-local.sh` runs the same
-> checks that need no container. Architecture documentation and diagrams follow.
+> joins through a one-time bootstrap ([docs/bootstrap.md](docs/bootstrap.md)) and from then on
+> installs only releases the owner sealed (see [docs/releases.md](docs/releases.md)). Every pull
+> request and every push to `main` is checked by `.github/workflows/validate.yml`, and
+> `bash scripts/check-local.sh` runs the same checks that need no container. Architecture
+> documentation and diagrams follow.
 
 ## Services
 
@@ -65,7 +66,7 @@ API keys, certificates, logs) is excluded by `.gitignore` and never leaves the h
 | `prometheus/`, `loki/`, `promtail/`, `grafana/provisioning/` | Monitoring, provisioned dashboards and alert rules |
 | `examples/` | Sanitised seed configs for apps that rewrite their own files (Jackett, Tdarr) |
 | `host/` | Host automation: the update scripts, the release updater, the watchdogs, the cron jobs, the boot firewall unit, and a reference copy of `/etc/fstab` |
-| `docs/` | How releases are made and reach the host (`docs/releases.md`), and the helpers of the one-time bootstrap (`docs/bootstrap-helpers.sh`) |
+| `docs/` | How releases are made and reach the host (`docs/releases.md`), and the one-time bootstrap with its helpers (`docs/bootstrap.md`, `docs/bootstrap-helpers.sh`) |
 
 ## Host automation
 

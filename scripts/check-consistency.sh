@@ -508,8 +508,9 @@ updater_paths() {
     sed -e 'p' -e 's/\$COMPONENT/jelly-stack/;p' -e 's/jelly-stack\.state/image-backup.state/' | sort -u
 }
 
-# Paths the docs may name that only the owner creates: a repaired transaction moved aside.
-OWNER_PATHS='/var/lib/jelly-stack/transaction.repaired'
+# Paths the docs may name that only the owner creates: a repaired transaction moved aside, and
+# the public half of the deploy key, which ssh-keygen writes beside it.
+OWNER_PATHS="/var/lib/jelly-stack/transaction.repaired${NL}/etc/jelly-stack/deploy_key.pub"
 
 # Print a problem for each /etc/jelly-stack or /var/lib/jelly-stack file the docs ($2 and on)
 # name that the updater $1 never names.
