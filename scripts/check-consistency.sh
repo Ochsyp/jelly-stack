@@ -468,6 +468,95 @@ CHECKS=$(( CHECKS + 1 ))
 IGNORED="$(tracked_ignored .)"
 [[ -z "$IGNORED" ]] || fail "tracked files that .gitignore also matches: ${IGNORED//$NL/, }"
 
+# -------------------------------------------------------
+# The docs and the updater. The owner runs the docs' commands on the host, so an option the
+# updater lacks, or a host file it never reads, sends the owner the wrong way. The CHANGELOG is
+# history and may name what is gone.
+# -------------------------------------------------------
+
+UPDATER=host/update-release.sh
+# The documents whose commands and paths must match the updater.
+mapfile -t DOCS < <(git ls-files -- README.md CONTRIBUTING.md SECURITY.md 'docs/*.md')
+
+# The options main() in the updater $1 takes: the patterns of its first case, and --component.
+updater_options() {
+  sed -n '/^main() {$/,/^}$/p' "$1" | sed -n '/case "${1:-}" in/,/esac/p' | grep -oE -- '--[a-z-]+' | sort -u
+  sed -n '/^main() {$/,/^}$/p' "$1" | grep -oE -- '== --[a-z-]+' | sed 's/^== //' | sort -u
+}
+
+# Print a problem for each option the docs ($2 and on) give update-release.sh that the updater
+# $1 does not take. An option counts when it follows update-release.sh on the same line.
+doc_option_problems() {
+  local updater="$1" known opt doc
+  shift
+  known="$(updater_options "$updater")"
+  # A document that names no option is no fault: grep's status 1 must not end the loop.
+  for doc in "$@"; do
+    { grep -oE 'update-release\.sh( +[^ `|]+)*' "$doc" || true; } | { grep -oE -- ' --[a-z-]+' || true; } |
+      sed 's/^ //' | sort -u |
+      while read -r opt; do
+        grep -qxF -- "$opt" <<< "$known" || echo "$doc: update-release.sh $opt, which the updater does not take"
+      done
+  done
+}
+
+# The host files the updater $1 names: each "$ETC_DIR/x" or "$STATE_DIR/x" as its full path, with
+# $COMPONENT as either component.
+updater_paths() {
+  grep -oE '\$(ETC_DIR|STATE_DIR)/[A-Za-z0-9._$-]+' "$1" |
+    sed -e 's|^\$ETC_DIR/|/etc/jelly-stack/|' -e 's|^\$STATE_DIR/|/var/lib/jelly-stack/|' |
+    sed -e 'p' -e 's/\$COMPONENT/jelly-stack/;p' -e 's/jelly-stack\.state/image-backup.state/' | sort -u
+}
+
+# Paths the docs may name that only the owner creates: a repaired transaction moved aside.
+OWNER_PATHS='/var/lib/jelly-stack/transaction.repaired'
+
+# Print a problem for each /etc/jelly-stack or /var/lib/jelly-stack file the docs ($2 and on)
+# name that the updater $1 never names.
+doc_path_problems() {
+  local updater="$1" known path doc
+  shift
+  known="$(updater_paths "$updater")$NL$OWNER_PATHS"
+  for doc in "$@"; do
+    { grep -oE '/(etc|var/lib)/jelly-stack/[A-Za-z0-9._-]*[A-Za-z0-9_-]' "$doc" || true; } | sort -u |
+      while read -r path; do
+        grep -qxF -- "$path" <<< "$known" || echo "$doc: $path, which the updater never names"
+      done
+  done
+}
+
+printf '%s\n' 'Run `sudo update-release.sh --check` or `update-release.sh --record vX.Y.Z --component image-backup`.' \
+  'Then `sudo /usr/local/lib/jelly-stack/update-release.sh --undo` and `update-release.sh --status`.' \
+  'Read /etc/jelly-stack/remote, /var/lib/jelly-stack/jelly-stack.state and /etc/jelly-stack/hold.' \
+  'Then /etc/jelly-stack/tokens and /var/lib/jelly-stack/lastrun.' > "$SCRATCH/doc.md"
+selftest "options the updater lacks" "$SCRATCH/doc.md: update-release.sh --undo, which the updater does not take" \
+  "$(doc_option_problems "$UPDATER" "$SCRATCH/doc.md")"
+selftest "host files the updater never names" 2 "$(doc_path_problems "$UPDATER" "$SCRATCH/doc.md" | wc -l | tr -d ' ')"
+
+# Both checks over the documents $2 and on, against the updater $1.
+doc_problems() {
+  local updater="$1"
+  shift
+  doc_option_problems "$updater" "$@"
+  doc_path_problems "$updater" "$@"
+}
+
+# A document with no match must not end the check before the next one: read the problems the way
+# the real check below reads them, not through a command substitution, which drops errexit.
+: > "$SCRATCH/none.md"
+SELF_PROBLEMS=()
+while read -r problem; do
+  SELF_PROBLEMS+=("$problem")
+done < <(doc_problems "$UPDATER" "$SCRATCH/none.md" "$SCRATCH/doc.md")
+selftest "a document with no match before one with problems" 3 "${#SELF_PROBLEMS[@]}"
+
+CHECKS=$(( CHECKS + 1 ))
+(( ${#DOCS[@]} )) || fail "no tracked document to check against the updater"
+(( $(updater_options "$UPDATER" | wc -l) >= 9 )) || fail "$UPDATER: fewer than nine options found; the pattern no longer matches main()"
+while read -r problem; do
+  [[ -z "$problem" ]] || fail "$problem"
+done < <(doc_problems "$UPDATER" "${DOCS[@]}")
+
 if (( FAILED )); then
   exit 1
 fi

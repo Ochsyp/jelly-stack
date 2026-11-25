@@ -12,8 +12,11 @@ This holds for the maintainer too.
    [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/), for example
    `fix: alert when a data mount is missing`.
 3. Add an entry for the change under `## [Unreleased]` in [CHANGELOG.md](CHANGELOG.md), on the
-   same branch. Name every step the host needs: a new `.env` key, a host-only file, a container
-   to recreate.
+   same branch. Under `### Migration`, name every step the host needs before or after the
+   install: a new `.env` key, a new host-only file, a step by hand. The preflight refuses a
+   release whose host files or `.env` keys are missing, so a new one must be named there. A
+   change that needs a step by hand, migrates data or removes what the host relies on makes the
+   next release a major, and its Migration notes are required.
 4. Run `bash scripts/check-local.sh`. It runs every check that needs no container;
    `.github/workflows/validate.yml` runs the rest in CI (nginx, Squid, Promtail, blackbox,
    LogQL, systemd and a Grafana provisioning smoke test).
@@ -23,10 +26,24 @@ This holds for the maintainer too.
 
 One pull request holds one phase or one change.
 
-## Deploying
+## Releasing
 
-Nothing deploys automatically. After a merge, bring `/srv/jelly-stack` on the host to the merged
-`main` and follow the deploy steps in the pull request and its changelog entry.
+A merge changes nothing on the host. The host installs only releases the maintainer sealed, and
+joins once, through the bootstrap in [docs/bootstrap.md](docs/bootstrap.md).
+[docs/releases.md](docs/releases.md) gives every step with its checks:
+
+1. A session opens the release pull request `chore/release-X.Y.Z`: `VERSION` and the dated
+   CHANGELOG section. The maintainer reviews and squash-merges it.
+2. The maintainer publishes the release `vX.Y.Z` on that merge commit, checks it, and seals it by
+   hand from their own clone: the annotated tag `seal/vX.Y.Z`, signed with the offline release
+   key, with the message `jelly-stack vX.Y.Z`.
+3. The host installs a patch or minor release at night by itself. A major waits until the
+   maintainer has read its Migration notes and runs `--apply`.
+
+Never delete a published release, and never move or delete a seal. Sessions prepare release pull
+requests; they never create a tag or a seal, and never publish, edit or delete a release.
+
+## What stays out of the repository
 
 Keep the stack's domain names, the subtitle, indexer and tracker sites, secrets, addresses and
 disk IDs out of the repository. They belong in `.env` or in the host-only files the README lists,

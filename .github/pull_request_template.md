@@ -4,15 +4,16 @@
 
 <!-- The phase of the redesign this pull request holds, or "none". -->
 
-## Deploy on the host
+## Migration on the host
 
-<!-- Files to copy, .env keys or host-only files to add, containers to recreate, checks to run
-afterwards. "None" when the host needs nothing. -->
+<!-- What the host needs before or after it installs the release that carries this change: a new
+.env key, a new host-only file, a step by hand. "None" when the host needs nothing. A change
+that needs a step by hand makes the next release a major. -->
 
 ## Checklist
 
 - [ ] One phase or one change in this pull request
-- [ ] `CHANGELOG.md` has an entry under Unreleased, with the deploy steps
+- [ ] `CHANGELOG.md` has an entry under Unreleased, with any host step under `### Migration`
 - [ ] `bash scripts/check-local.sh` passes
 - [ ] CI (`validate.yml` and the secret scan) passes
 - [ ] No domain names, personal paths, host names, addresses, disk IDs or secrets in the change
