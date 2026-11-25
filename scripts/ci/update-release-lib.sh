@@ -152,6 +152,19 @@ exec "$REAL" "$@"
 EOF
 } > "$BIN/chmod"
 command -v sleep > "$SCRATCH/real-sleep-path"
+# rm: the real one, except that removing the transaction hangs while hang-at-rm-transaction
+# exists: the point where the state is written and the install is all but done.
+REAL_RM="$(command -v rm)"
+{
+  printf '#!/bin/bash\nREAL=%q\n' "$REAL_RM"
+  cat <<'EOF'
+if [[ "${!#}" == */transaction && -e "$JSU_T/hang-at-rm-transaction" ]]; then
+  touch "$JSU_T/rm-reached"
+  exec "$(cat "$JSU_T/real-sleep-path")" 30
+fi
+exec "$REAL" "$@"
+EOF
+} > "$BIN/rm"
 # systemd-run: logs its arguments, then runs the command after its options the way a transient
 # unit would, with INVOCATION_ID set.
 cat > "$BIN/systemd-run" <<'EOF'
@@ -198,7 +211,7 @@ exec "$REAL" "$@"
 EOF
 } > "$BIN/bash"
 chmod +x "$BIN/ssh" "$BIN/curl" "$BIN/flock" "$BIN/bash" "$BIN/date" "$BIN/sleep" "$BIN/systemctl" \
-  "$BIN/systemd-run" "$BIN/iptables" "$BIN/pgrep" "$BIN/chmod" "$SCRATCH/fake-keygen" "$SCRATCH/fsmonitor"
+  "$BIN/systemd-run" "$BIN/iptables" "$BIN/pgrep" "$BIN/chmod" "$BIN/rm" "$SCRATCH/fake-keygen" "$SCRATCH/fsmonitor"
 # A folder a caller could put first on PATH, with that verifier under the name git runs.
 mkdir -p "$SCRATCH/caller-bin"
 cp "$SCRATCH/fake-keygen" "$SCRATCH/caller-bin/ssh-keygen"
@@ -317,7 +330,8 @@ begin() {
     "$SCRATCH/backup-lock-held" "$SCRATCH/clock" "$SCRATCH/sleep.log" "$SCRATCH/systemctl.log" \
     "$SCRATCH/systemctl-fails" "$SCRATCH/systemd-run.log" "$SCRATCH/iptables.log" \
     "$SCRATCH/drop-missing" "$SCRATCH/on-docker-lock" "$BIN/git" "$SCRATCH"/systemctl-fail-once-* \
-    "$SCRATCH/pgrep.log" "$SCRATCH/git-running" "$SCRATCH/hang-at-finish" "$SCRATCH/finish-reached"
+    "$SCRATCH/pgrep.log" "$SCRATCH/git-running" "$SCRATCH/hang-at-finish" "$SCRATCH/finish-reached" \
+    "$SCRATCH/hang-at-rm-transaction" "$SCRATCH/rm-reached"
   g -C "$WORK" checkout -q main 2>/dev/null
   g -C "$WORK" reset -q --hard "$V100"
   g -C "$WORK" tag -l | while read -r t; do g -C "$WORK" tag -d "$t" >/dev/null; done

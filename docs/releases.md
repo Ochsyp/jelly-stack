@@ -197,8 +197,11 @@ stack's update lock and then:
   on the failed list, so a release that stops the host is not tried again by itself;
 - removes a `.git/index.lock` the stopped git left, but only when no git process runs.
 
-It needs no network. A nightly run that recovered installs nothing more that night. After a
-failed rollback, `--recover` stops too: that needs a repair by hand.
+It needs no network, and waits while image-backup runs. A nightly run that recovered installs
+nothing more that night. After a failed rollback, `--recover` stops too: that needs a repair by
+hand. The undo's gate compares with the containers as they ran before the install; after a
+reboot, a container that Docker does not start again by itself fails it, and the repair is by
+hand.
 
 ## Manual repair
 

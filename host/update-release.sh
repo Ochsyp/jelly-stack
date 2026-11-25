@@ -1709,19 +1709,24 @@ ap_finish() {
     { cp -- "$STACK_DIR/host/update-release.sh" "$tmp" && chmod 0755 "$tmp" && mv -f -- "$tmp" "$INSTALLED_COPY"; } || return 1
     ap_mark updater=installed
   fi
-  now="$(date +'%Y-%m-%d %H:%M:%S')"
-  floor="$(state_get floor)"
-  if [[ "${AP_V%%.*}" != "${AP_WAS%%.*}" ]] && newer "$AP_V" "$AP_WAS"; then floor="$AP_V"; fi
-  prev_v="$AP_WAS"; prev_c="$AP_OLD"
-  if (( AP_ROLLBACK )); then prev_v=''; prev_c=''; fi
-  printf 'version=%s\ncommit=%s\nseal=%s\nprevious_version=%s\nprevious_commit=%s\nfloor=%s\nrecorded=%s\n' \
-    "$AP_V" "$AP_NEW" "$AP_SEAL" "$prev_v" "$prev_c" "$floor" "$now" > "$STATE_DIR/.$COMPONENT.state.new" || return 1
-  mv -f "$STATE_DIR/.$COMPONENT.state.new" "$STATE_DIR/$COMPONENT.state" || return 1
-  if (( AP_ROLLBACK )); then
-    printf '%s %s rolled back to v%s by hand (was v%s)\n' "$now" "$COMPONENT" "$AP_V" "$AP_WAS" >> "$STATE_DIR/history"
-    printf '%s v%s %s ROLLBACK\n' "$COMPONENT" "$AP_WAS" "${now%% *}" >> "$STATE_DIR/failed"
-  else
-    printf '%s %s installed v%s (was v%s, commit %s)\n' "$now" "$COMPONENT" "$AP_V" "$AP_WAS" "${AP_NEW:0:12}" >> "$STATE_DIR/history"
+  # recorded=1 says the state and the history are written, so a finish that runs again after a
+  # power cut does not add their lines twice.
+  if ! tx_has recorded=1; then
+    now="$(date +'%Y-%m-%d %H:%M:%S')"
+    floor="$(state_get floor)"
+    if [[ "${AP_V%%.*}" != "${AP_WAS%%.*}" ]] && newer "$AP_V" "$AP_WAS"; then floor="$AP_V"; fi
+    prev_v="$AP_WAS"; prev_c="$AP_OLD"
+    if (( AP_ROLLBACK )); then prev_v=''; prev_c=''; fi
+    printf 'version=%s\ncommit=%s\nseal=%s\nprevious_version=%s\nprevious_commit=%s\nfloor=%s\nrecorded=%s\n' \
+      "$AP_V" "$AP_NEW" "$AP_SEAL" "$prev_v" "$prev_c" "$floor" "$now" > "$STATE_DIR/.$COMPONENT.state.new" || return 1
+    mv -f "$STATE_DIR/.$COMPONENT.state.new" "$STATE_DIR/$COMPONENT.state" || return 1
+    if (( AP_ROLLBACK )); then
+      printf '%s %s rolled back to v%s by hand (was v%s)\n' "$now" "$COMPONENT" "$AP_V" "$AP_WAS" >> "$STATE_DIR/history"
+      printf '%s v%s %s ROLLBACK\n' "$COMPONENT" "$AP_WAS" "${now%% *}" >> "$STATE_DIR/failed"
+    else
+      printf '%s %s installed v%s (was v%s, commit %s)\n' "$now" "$COMPONENT" "$AP_V" "$AP_WAS" "${AP_NEW:0:12}" >> "$STATE_DIR/history"
+    fi
+    ap_mark recorded=1
   fi
   rm -f "$TRANSACTION"
   if (( AP_ROLLBACK )); then
@@ -1979,7 +1984,7 @@ plain_lines() {
 # --status: print, change nothing, take no lock and write no log. Without root it may not read
 # the state or settings folder, or a file in them, and says so instead of leaving lines out.
 status() {
-  local version line path
+  local version line path step
   for path in "$STATE_DIR" "$ETC_DIR"; do
     if [[ -d "$path" && ! ( -r "$path" && -x "$path" ) ]]; then
       echo "update-release.sh --status: cannot read $path; run it with sudo" >&2
@@ -2011,7 +2016,8 @@ status() {
     if tx_has rollback=failed; then
       plain "install: the rollback of v$(tx_get version) to v$(tx_get was) failed; the stack needs manual repair"
     else
-      plain "install: v$(tx_get version) over v$(tx_get was) did not finish (step $(tx_get step)); run update-release.sh --recover"
+      step="$(tx_get step)"
+      plain "install: v$(tx_get version) over v$(tx_get was) did not finish (${step:+step }${step:-before its checkout}); run update-release.sh --recover"
     fi
   fi
   plain_lines 'failed: ' "$STATE_DIR/failed"
@@ -2196,6 +2202,12 @@ recover_install() {
   exec 8> "$DOCKER_LOCK"
   if ! flock -w 600 8; then
     warn "$COMPONENT: the update lock stayed held for 10 minutes; the unfinished install of v$AP_V waits"
+    exit 75
+  fi
+  # As an install: no undo while the image is taken, which would copy a half-undone stack.
+  exec 7> "$BACKUP_LOCK"
+  if ! flock -n 7; then
+    warn "$COMPONENT: image-backup is running; the unfinished install of v$AP_V waits"
     exit 75
   fi
   # The killed run's git may have left its lock. Removed only when no git runs, so a live one

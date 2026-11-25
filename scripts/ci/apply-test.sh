@@ -629,6 +629,56 @@ cmp -s "$INSTALLED" "$STACK/host/update-release.sh" || fail "the installed updat
 [[ "$(ups_of grafana)" == 1 ]] || fail 'a finished install was undone'
 end
 
+pf_begin 'recovery waits while image-backup runs, then undoes the install'
+killed_at_firewall
+touch "$SCRATCH/backup-lock-held"
+run_ur
+expect_rc 75
+expect_warn 'image-backup is running'
+[[ -e "$STATE/transaction" ]] || fail 'the transaction went while image-backup ran'
+[[ "$(ups_of grafana)" == 1 ]] || fail 'a container was recreated while image-backup ran'
+rm -f "$SCRATCH/backup-lock-held"
+: > "$LOG"
+run_ur --recover
+expect_rolled_back FIREWALL
+end
+
+pf_begin '--recover after a kill at the very end writes history once'
+change_service grafana
+pf_release
+touch "$SCRATCH/hang-at-rm-transaction"
+kill_install "$SCRATCH/rm-reached"
+rm -f "$SCRATCH/hang-at-rm-transaction"
+[[ "$(state_value version)" == 1.1.0 ]] || fail 'the state was not written before the kill'
+: > "$LOG"
+run_ur --recover
+expect_rc 0
+[[ "$(grep -c 'installed v1.1.0' "$STATE/history")" == 1 ]] || fail "history has $(grep -c 'installed v1.1.0' "$STATE/history") install lines"
+[[ ! -e "$STATE/transaction" ]] || fail 'the transaction was left behind'
+end
+
+pf_begin '--recover after a kill during the rollback rolls back again'
+change_service grafana
+sed -i 's/firewall v1/firewall v2/' "$WORK/host/update-firewall.sh"
+pf_release
+echo stopped > "$F/break-grafana"
+echo 20 > "$F/hang-firewall-v1"
+kill_install "$F/started"
+rm -f "$F/hang-firewall-v1"
+grep -qx 'rollback=started' "$STATE/transaction" 2>/dev/null || fail 'the kill did not come during the rollback'
+: > "$LOG"
+run_ur --recover
+expect_rolled_back GATE
+end
+
+pf_begin '--status: an install killed before its first step'
+seed_installed
+mkdir -p "$STATE/.apply.x"
+printf 'version=1.1.0\nwas=1.0.0\ndir=%s\n' "$STATE/.apply.x" > "$STATE/transaction"
+run_ur --status
+expect_out 'install: v1.1.0 over v1.0.0 did not finish (before its checkout); run update-release.sh --recover'
+end
+
 pf_begin '--recover removes a stale git lock when no git process runs'
 killed_at_firewall
 touch "$STACK/.git/index.lock"

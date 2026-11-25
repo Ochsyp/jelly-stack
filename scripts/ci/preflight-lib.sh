@@ -59,8 +59,11 @@ case "${1:-}" in
   --fingerprint) cat "$F/fw-fingerprint" 2>/dev/null; exit 0 ;;
   --applied) cat "$F/fw-applied" 2>/dev/null; exit 0 ;;
 esac
-echo 'firewall v1' >> "$F/firewall-runs"
+tag='firewall v1'
+echo "$tag" >> "$F/firewall-runs"
 if [[ -e "$F/firewall-hang" ]]; then touch "$F/started"; exec "$(cat "$F/real-sleep")" "$(cat "$F/firewall-hang")"; fi
+# hang-firewall-v1 hangs only the release this script came with, as in the rollback's run.
+if [[ -e "$F/hang-${tag// /-}" ]]; then touch "$F/started"; exec "$(cat "$F/real-sleep")" "$(cat "$F/hang-${tag// /-}")"; fi
 if [[ -e "$F/firewall-fails-always" ]]; then exit 1; fi
 if [[ -e "$F/firewall-fails" ]]; then rm -f "$F/firewall-fails"; exit 1; fi
 if [[ -e "$F/firewall-stale" ]]; then rm -f "$F/firewall-stale"; exit 0; fi
