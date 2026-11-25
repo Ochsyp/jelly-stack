@@ -248,6 +248,16 @@ expect_rolled_back CHECKOUT
 expect_failed_listed CHECKOUT
 end
 
+pf_begin "rollback fails at its own checkout, and the repair line says so"
+pf_release
+git_fails checkout
+echo partial-always > "$F/git-fail-checkout"
+run_ur
+rm -f "$BIN/git"
+expect_rc 1
+expect_error 'rollback to v1\.0\.0 failed during ROLLBACK CHECKOUT; the stack needs manual repair'
+end
+
 pf_begin 'rollback: a recreated container does not run again; host files and the firewall go back'
 install_host_files
 change_service grafana
@@ -329,9 +339,8 @@ end
 pf_begin 'rollback: Docker stops answering before any container changed, and the release is not failed'
 change_service grafana
 pf_release
-printf 'touch %q %q\n' "$F/up-fails" "$F/docker-down" > "$SCRATCH/on-docker-lock"
+printf 'touch %q %q\n' "$F/up-fails" "$F/docker-down-once" > "$SCRATCH/on-docker-lock"
 run_ur
-rm -f "$F/up-fails" "$F/docker-down"
 expect_rolled_back CONTAINERS
 [[ ! -e "$STATE/failed" ]] || fail 'a release Docker could not start went on the failed list'
 end

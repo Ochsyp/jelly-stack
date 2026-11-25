@@ -1701,7 +1701,8 @@ ap_finish() {
 # failure while Docker did not answer at the recreate leaves the release off the failed list.
 ap_rollback() {
   local step="${AP_FAILED:-$STEP}" x ok=0 head now added
-  STEP='ROLLBACK'
+  # STEP names the first part of the rollback that failed, for the "manual repair" line.
+  STEP='ROLLBACK CHECKOUT'
   ap_mark rollback=started
   head="$(git_r -C "$STACK_DIR" rev-parse HEAD 2>/dev/null)" || head=''
   for x in "${PF_CARRY[@]}"; do ap_keep "$x" "$AP_OLD" || ok=1; done
@@ -1717,7 +1718,7 @@ ap_rollback() {
   for x in "${PF_UNCARRY[@]}"; do
     if [[ -f "$AP_DIR/uncarry/$x" ]]; then cp -p -- "$AP_DIR/uncarry/$x" "$STACK_DIR/$x" || ok=1; fi
   done
-  STEP='ROLLBACK HOSTFILES'
+  if (( ok == 0 )); then STEP='ROLLBACK HOSTFILES'; fi
   ap_restore_host_files || ok=1
   if (( ok == 0 )); then
     STEP='ROLLBACK CONTAINERS'

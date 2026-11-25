@@ -126,6 +126,12 @@ case "$1" in
   version) [[ ! -e "$F/docker-down" ]] || { echo 'Cannot connect to the Docker daemon' >&2; exit 1; } ;;
   info)
     [[ ! -e "$F/docker-down" ]] || { echo 'Cannot connect to the Docker daemon' >&2; exit 1; }
+    # Docker away for one question only, as during a restart of the daemon.
+    if [[ -e "$F/docker-down-once" ]]; then
+      rm -f "$F/docker-down-once"
+      echo 'Cannot connect to the Docker daemon' >&2
+      exit 1
+    fi
     printf '%s\n' "$DOCKER_ROOT"
     ;;
   compose)
@@ -153,7 +159,8 @@ case "$1" in
       if [[ -n "$marker" ]]; then cat "$F/model-$marker.json"; else cat "$F/model.json"; fi
     fi
     if [[ " $* " == *' up '* ]]; then
-      [[ ! -e "$F/up-fails" ]] || { echo 'up failed' >&2; exit 1; }
+      # Fails once: the rollback's up after it works.
+      if [[ -e "$F/up-fails" ]]; then rm -f "$F/up-fails"; echo 'up failed' >&2; exit 1; fi
       after=''
       for a in "$@"; do
         if [[ -n "$after" ]]; then touch_container "$a"; fi
@@ -447,7 +454,7 @@ expect_waits() {
 }
 # Put a git in front of the real one that fails for each subcommand named: with the status its
 # file git-fail-SUB holds, 128 when empty. A file holding "partial" first changes README.md, as a
-# checkout that stopped halfway leaves it.
+# checkout that stopped halfway leaves it, and fails only once.
 git_fails() {
   local sub
   {
@@ -456,7 +463,13 @@ git_fails() {
 for a in "$@"; do
   if [[ -e "$F/git-fail-$a" ]]; then
     code="$(cat "$F/git-fail-$a")"
-    if [[ "$code" == partial ]]; then echo 'half written' >> "$STACK/README.md"; code=128; fi
+    # A checkout that stops halfway does so once; the rollback's checkout after it works, unless
+    # the file says partial-always.
+    if [[ "$code" == partial* ]]; then
+      echo 'half written' >> "$STACK/README.md"
+      if [[ "$code" == partial ]]; then rm -f "$F/git-fail-$a"; fi
+      code=128
+    fi
     echo "fatal: a planted failure of $a" >&2
     exit "${code:-128}"
   fi
