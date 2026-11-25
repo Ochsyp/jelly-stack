@@ -19,6 +19,8 @@
 #   update-release.sh --recover            finish or undo an install a power cut stopped; the boot unit runs it
 #   update-release.sh --status             what is installed, held, skipped or failed; changes nothing
 #   update-release.sh --record vX.Y.Z      the bootstrap: check vX.Y.Z's seal and record it as installed
+#   update-release.sh --record vX.Y.Z --component image-backup
+#                                          the same for /opt/image-backup, at its switch-on
 #
 # Exit status: 0 done, 1 a check failed, an install was rolled back or the run stopped, 64 a usage
 # error, 75 another run holds the lock, or the preflight or an install waits for the host.
@@ -53,6 +55,8 @@ BACKUP_LOCK="/run/image-backup.lock"
 # Where a release's cron and unit files are installed.
 CRON_DIR="/etc/cron.d"
 UNIT_DIR="/etc/systemd/system"
+# image-backup's checkout, the second component; cron runs it through /usr/local/sbin/image-backup.
+IB_DIR="/opt/image-backup"
 
 # The one component this version handles; image-backup's follows in a later version.
 COMPONENT="jelly-stack"
@@ -60,6 +64,11 @@ COMPONENT="jelly-stack"
 TRANSACTION="$STATE_DIR/transaction"
 # The mode of this run; only the nightly one (check) keeps the night counts of notices.
 MODE=''
+# The settings of the component a run works on; use_image_backup switches them. With
+# SEAL_OPTIONAL a signed release tag counts without a seal tag, as image-backup's releases are.
+REMOTE_FILE="$ETC_DIR/remote"
+DEPLOY_KEY="$ETC_DIR/deploy_key"
+SEAL_OPTIONAL=0
 
 # X.Y.Z without leading zeros, as image-backup's tools/release-meta reads it.
 SEMVER='(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})'
@@ -226,19 +235,19 @@ newer() {
 # file:// or a transport helper such as ext:: is refused.
 read_remote() {
   local url
-  url="$(head -n 1 "$ETC_DIR/remote" 2>/dev/null)" || url=""
+  url="$(head -n 1 "$REMOTE_FILE" 2>/dev/null)" || url=""
   url="${url%$'\r'}"
   if [[ "$url" =~ ^git@github\.com:[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ||
         "$url" =~ ^ssh://git@github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
     TRANSPORT=ssh
-    if [[ ! -s "$ETC_DIR/deploy_key" || ! -s "$ETC_DIR/known_hosts" ]]; then
-      error "$COMPONENT: the remote is SSH, but $ETC_DIR/deploy_key or $ETC_DIR/known_hosts is missing"
+    if [[ ! -s "$DEPLOY_KEY" || ! -s "$ETC_DIR/known_hosts" ]]; then
+      error "$COMPONENT: the remote is SSH, but $DEPLOY_KEY or $ETC_DIR/known_hosts is missing"
       return 1
     fi
   elif [[ "$url" =~ ^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
     TRANSPORT=https
   else
-    error "$COMPONENT: $ETC_DIR/remote names no GitHub repository over SSH or HTTPS ('$(clean "$url")'); refusing it"
+    error "$COMPONENT: $REMOTE_FILE names no GitHub repository over SSH or HTTPS ('$(clean "$url")'); refusing it"
     return 1
   fi
   REMOTE="$url"
@@ -251,7 +260,7 @@ read_remote() {
 # the run lock for good.
 git_r() {
   GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 LC_ALL=C \
-  GIT_SSH_VARIANT=ssh GIT_SSH_COMMAND="ssh -F /dev/null -o IdentitiesOnly=yes -o IdentityFile=$ETC_DIR/deploy_key -o UserKnownHostsFile=$ETC_DIR/known_hosts -o GlobalKnownHostsFile=/dev/null -o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=30" \
+  GIT_SSH_VARIANT=ssh GIT_SSH_COMMAND="ssh -F /dev/null -o IdentitiesOnly=yes -o IdentityFile=$DEPLOY_KEY -o UserKnownHostsFile=$ETC_DIR/known_hosts -o GlobalKnownHostsFile=/dev/null -o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=30" \
     timeout "$NETWORK_TIMEOUT" git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c core.pager=cat \
       -c advice.detachedHead=false -c protocol.allow=never -c "protocol.${TRANSPORT:-none}.allow=always" \
       -c credential.helper= -c core.askPass= -c gpg.program=false -c gpg.x509.program=false \
@@ -295,19 +304,25 @@ installed_copy_matches() {
 # must accept it as root's (it refuses one another user owns), the run must be at its top, and no
 # one but root may write its .git or its config, which could make git run a program.
 check_setup() {
-  local out
   if [[ ! -s "$ETC_DIR/allowed_signers" ]]; then
     error "$COMPONENT: $ETC_DIR/allowed_signers is missing or empty, so no seal can be checked"
     return 1
   fi
   read_remote || return 1
-  if ! out="$(git_r -C "$STACK_DIR" rev-parse --git-dir 2>&1)" || [[ "$out" != .git ]]; then
-    error "$COMPONENT: $STACK_DIR is not a git checkout root can use ($(clean "$(head -n 1 <<< "$out")")); the bootstrap makes it one, and root must own it and its .git"
+  check_checkout "$STACK_DIR"
+}
+
+# True when DIR is a checkout root's git accepts, at its top, whose .git and config no one but
+# root may write; otherwise an [ERROR].
+check_checkout() {
+  local dir="$1" out
+  if ! out="$(git_r -C "$dir" rev-parse --git-dir 2>&1)" || [[ "$out" != .git ]]; then
+    error "$COMPONENT: $dir is not a git checkout root can use ($(clean "$(head -n 1 <<< "$out")")); the bootstrap makes it one, and root must own it and its .git"
     return 1
   fi
-  if [[ ! -O "$STACK_DIR/.git" || ! -O "$STACK_DIR/.git/config" ]] ||
-     [[ -n "$(find "$STACK_DIR/.git" "$STACK_DIR/.git/config" -maxdepth 0 -perm /022 2>/dev/null)" ]]; then
-    error "$COMPONENT: $STACK_DIR/.git or its config is not root's alone; root runs git there, so no one else may write them"
+  if [[ ! -O "$dir/.git" || ! -O "$dir/.git/config" ]] ||
+     [[ -n "$(find "$dir/.git" "$dir/.git/config" -maxdepth 0 -perm /022 2>/dev/null)" ]]; then
+    error "$COMPONENT: $dir/.git or its config is not root's alone; root runs git there, so no one else may write them"
     return 1
   fi
 }
@@ -401,17 +416,19 @@ clear_scratch_refs() {
   done
 }
 
-# Fetch release V's two tags and main into refs/jsu/. No + and no --force: nothing is ever
-# fetched over a ref that is already there.
+# Fetch release V's tags and main into refs/jsu/: the release tag, and its seal tag when the
+# repository lists one. No + and no --force: nothing is ever fetched over a ref that is already
+# there.
 fetch_release() {
   local v="$1"
+  local -a refspecs=(refs/heads/main:refs/jsu/main "refs/tags/v$v:refs/jsu/release")
+  if [[ -n "${SEALS[$v]:-}" ]]; then refspecs+=("refs/tags/seal/v$v:refs/jsu/seal"); fi
   if ! clear_scratch_refs; then
     error "$COMPONENT: could not empty refs/jsu/ in $STACK_DIR"
     return 1
   fi
   if ! run_logged FETCH git_r -C "$STACK_DIR" fetch --quiet --no-tags \
-       --no-write-fetch-head "$REMOTE" refs/heads/main:refs/jsu/main \
-       "refs/tags/v$v:refs/jsu/release" "refs/tags/seal/v$v:refs/jsu/seal"; then
+       --no-write-fetch-head "$REMOTE" "${refspecs[@]}"; then
     git_failed "$RUN_OUT" FETCH \
       "$COMPONENT: could not fetch v$v, and the cause lasts (see the [FETCH] lines); no release check until that is fixed" \
       "$COMPONENT: could not fetch v$v; no release check tonight" \
@@ -420,43 +437,61 @@ fetch_release() {
   fi
 }
 
-# Check release V as this host trusts it, after fetch_release, and set VERIFIED_COMMIT. On a
-# failure, log an [ERROR] that names the check and return 1. Text taken from the seal before its
-# signature is checked is quoted with clean().
+# Check release V as this host trusts it, after fetch_release, and set VERIFIED_COMMIT. The signed
+# object is the seal tag seal/vV; without one, and only where SEAL_OPTIONAL allows it, the release
+# tag vV itself. On a failure, log an [ERROR] that names the check and return 1. Text taken from
+# the tag before its signature is checked is quoted with clean().
 verify_release() {
-  local v="$1" seal_obj rel_obj type body header commit subject out rc=0 rel_commit version
+  local v="$1" seal_obj rel_obj obj name type body header commit subject out rc=0 rel_commit version
   STEP='VERIFY'
   seal_obj="$(git_r -C "$STACK_DIR" rev-parse --verify --quiet refs/jsu/seal)" || seal_obj=""
   rel_obj="$(git_r -C "$STACK_DIR" rev-parse --verify --quiet refs/jsu/release)" || rel_obj=""
-  if [[ "$seal_obj" != "${SEALS[$v]:-}" || "$rel_obj" != "${RELEASES[$v]:-}" ]]; then
+  if [[ "$seal_obj" != "${SEALS[$v]:-}" || -z "$rel_obj" || "$rel_obj" != "${RELEASES[$v]:-}" ]]; then
     refuse "$v" "the fetched tags differ from the ones the repository listed"; return 1
   fi
-  type="$(git_r -C "$STACK_DIR" cat-file -t "$seal_obj")"
-  [[ "$type" == tag ]] || { refuse "$v" "seal/v$v is not an annotated tag but a $type"; return 1; }
-  body="$(git_r -C "$STACK_DIR" cat-file tag "$seal_obj")"
+  if [[ -n "$seal_obj" ]]; then
+    obj="$seal_obj"; name="seal/v$v"
+  elif (( SEAL_OPTIONAL )); then
+    obj="$rel_obj"; name="v$v"
+  else
+    refuse "$v" "it has no seal/v$v"; return 1
+  fi
+  type="$(git_r -C "$STACK_DIR" cat-file -t "$obj")"
+  [[ "$type" == tag ]] || { refuse "$v" "$name is not an annotated tag but a $type"; return 1; }
+  body="$(git_r -C "$STACK_DIR" cat-file tag "$obj")"
   header="$(sed '/^$/q' <<< "$body")"
-  grep -qx 'type commit' <<< "$header" || { refuse "$v" "seal/v$v does not tag a commit"; return 1; }
-  if ! grep -qxF "tag seal/v$v" <<< "$header"; then
-    refuse "$v" "the object under seal/v$v names another tag: '$(clean "$(sed -n '/^tag /{s///p;q}' <<< "$header")")'"
+  grep -qx 'type commit' <<< "$header" || { refuse "$v" "$name does not tag a commit"; return 1; }
+  if ! grep -qxF "tag $name" <<< "$header"; then
+    refuse "$v" "the object under $name names another tag: '$(clean "$(sed -n '/^tag /{s///p;q}' <<< "$header")")'"
     return 1
   fi
   subject="$(sed -n '/^$/{n;p;q}' <<< "$body")"
   if [[ "$subject" != "$COMPONENT v$v" ]]; then
-    refuse "$v" "seal/v$v's message is '$(clean "$subject")', not '$COMPONENT v$v'"; return 1
+    refuse "$v" "$name's message is '$(clean "$subject")', not '$COMPONENT v$v'"; return 1
   fi
-  out="$(git_r -C "$STACK_DIR" verify-tag --raw "$seal_obj" 2>&1)" || rc=$?
+  out="$(git_r -C "$STACK_DIR" verify-tag --raw "$obj" 2>&1)" || rc=$?
   if (( rc != 0 )) || [[ ! "$(head -n 1 <<< "$out")" =~ $GOOD_SIGNATURE_RE ]]; then
-    refuse "$v" "seal/v$v has no good signature by the release key ($(clean "$(head -n 1 <<< "$out")"))"; return 1
+    refuse "$v" "$name has no good signature by the release key ($(clean "$(head -n 1 <<< "$out")"))"; return 1
   fi
   commit="$(sed -n 's/^object //p' <<< "$header")"
   rel_commit="$(git_r -C "$STACK_DIR" rev-parse --verify --quiet 'refs/jsu/release^{commit}')" || rel_commit=""
-  [[ "$rel_commit" == "$commit" ]] || { refuse "$v" "v$v and seal/v$v name different commits"; return 1; }
+  [[ "$rel_commit" == "$commit" ]] || { refuse "$v" "v$v and $name name different commits"; return 1; }
   if ! git_r -C "$STACK_DIR" merge-base --is-ancestor "$commit" refs/jsu/main; then
     refuse "$v" "its commit ${commit:0:12} is not on main"; return 1
   fi
-  version="$(git_r -C "$STACK_DIR" show "$commit:VERSION" 2>/dev/null)" || version=""
+  version="$(release_version "$commit")"
   [[ "$version" == "$v" ]] || { refuse "$v" "VERSION at its commit says '$(clean "$version")'"; return 1; }
   VERIFIED_COMMIT="$commit"
+}
+
+# The version COMMIT says it is: the file VERSION for the stack, the line VERSION="X.Y.Z" of the
+# script for image-backup.
+release_version() {
+  if [[ "$COMPONENT" == image-backup ]]; then
+    git_r -C "$STACK_DIR" show "$1:image-backup" 2>/dev/null | sed -n 's/^VERSION="\([^"]*\)"$/\1/p' | head -n 1
+  else
+    git_r -C "$STACK_DIR" show "$1:VERSION" 2>/dev/null
+  fi
 }
 
 # Log why release $1 is refused.
@@ -466,14 +501,16 @@ refuse() {
   error "$COMPONENT: refusing v$v: $*"
 }
 
-# Make verified release V's two tags real tags in the checkout and remember them. A tag that is
-# already there must name the same object; it is never moved.
+# Make verified release V's tags real tags in the checkout and remember them: the release tag, and
+# its seal tag when it has one. A tag that is already there must name the same object; it is never
+# moved.
 adopt_release() {
   local v="$1" ref obj have zero
   STEP='ADOPT'
   zero="$(git_r -C "$STACK_DIR" hash-object --stdin < /dev/null | tr '0-9a-f' '0')"
   for ref in "refs/tags/v$v" "refs/tags/seal/v$v"; do
-    obj="${REFS[$ref]}"
+    obj="${REFS[$ref]:-}"
+    [[ -n "$obj" ]] || continue
     have="$(git_r -C "$STACK_DIR" rev-parse --verify --quiet "$ref")" || have=""
     if [[ -z "$have" ]]; then
       if ! git_r -C "$STACK_DIR" update-ref "$ref" "$obj" "$zero"; then
@@ -501,12 +538,13 @@ check_release() {
 # still name COMMIT.
 check_installed_tags() {
   local v="$1" commit="$2"
-  if [[ -z "${RELEASES[$v]:-}" || -z "${SEALS[$v]:-}" ]]; then
+  if [[ -z "${RELEASES[$v]:-}" ]] || { [[ -z "${SEALS[$v]:-}" ]] && (( ! SEAL_OPTIONAL )); }; then
     error "$COMPONENT: the repository no longer lists v$v or seal/v$v, the installed release; stopping"
     return 1
   fi
   if grep -qxF -- "$COMPONENT refs/tags/v$v ${RELEASES[$v]}" "$STATE_DIR/seen-tags" 2>/dev/null &&
-     grep -qxF -- "$COMPONENT refs/tags/seal/v$v ${SEALS[$v]}" "$STATE_DIR/seen-tags" 2>/dev/null; then
+     { [[ -z "${SEALS[$v]:-}" ]] ||
+       grep -qxF -- "$COMPONENT refs/tags/seal/v$v ${SEALS[$v]}" "$STATE_DIR/seen-tags" 2>/dev/null; }; then
     return 0
   fi
   warn "$COMPONENT: $STATE_DIR/seen-tags lacks the tags of v$v, the installed release; checking v$v again"
@@ -1962,6 +2000,169 @@ health_cmd() {
 }
 
 # =======================================================
+#                     IMAGE-BACKUP
+# =======================================================
+
+# image-backup, the nightly disk image tool, is a second component, switched off until the file
+# below names its repository. Its releases are signed tags vX.Y.Z, or have a seal tag. The install
+# is a checkout of $IB_DIR while no backup runs, then checks of the script cron runs from there.
+IB_SWITCH="$ETC_DIR/image-backup.remote"
+
+# Point every per-component setting at image-backup.
+use_image_backup() {
+  COMPONENT="image-backup"
+  STACK_DIR="$IB_DIR"
+  REMOTE_FILE="$IB_SWITCH"
+  DEPLOY_KEY="$ETC_DIR/image-backup.deploy_key"
+  SEAL_OPTIONAL=1
+}
+
+# KEY's value in image-backup's state file, or nothing.
+ib_state() {
+  sed -n "s/^$1=//p" "$STATE_DIR/image-backup.state" 2>/dev/null | tail -n 1 || true
+}
+
+# ", image-backup vX.Y.Z" for the completion line, once the component is on and recorded.
+ib_completion() {
+  local v
+  [[ -e "$IB_SWITCH" ]] || return 0
+  v="$(ib_state version)" || v=''
+  if [[ -n "$v" ]]; then printf ', image-backup v%s' "$v"; fi
+}
+
+# The image-backup part of a nightly run, when it is switched on. It runs in a subshell with that
+# component's settings, so its errors and stops never reach the stack's part, which runs after it.
+# The notices it raised come back through a file.
+ib_nightly_part() {
+  local first key file="$STATE_DIR/.notices.image-backup"
+  [[ -e "$IB_SWITCH" ]] || return 0
+  rm -f -- "$file"
+  (
+    use_image_backup
+    RELEASES=(); SEALS=(); REFS=(); RAISED=()
+    ib_nightly || true
+    {
+      for key in "${!RAISED[@]}"; do printf '%s\t%s\n' "${RAISED[$key]}" "$key"; done
+      # A settled notice comes back marked "-".
+      for key in "${!SETTLED[@]}"; do printf '%s\t%s\n' - "$key"; done
+    } > "$file"
+  ) || true
+  if [[ -f "$file" ]]; then
+    while IFS=$'\t' read -r first key; do
+      if [[ -z "$key" ]]; then continue; fi
+      if [[ "$first" == - ]]; then SETTLED[$key]=1; else RAISED[$key]="$first"; fi
+    done < "$file"
+    rm -f -- "$file"
+  fi
+}
+
+# image-backup's nightly check, with its settings in place: the newest signed release in the
+# installed major, under the same skip, failed and hold rules as the stack, then the install. It
+# runs inside a condition, so every step checks itself.
+ib_nightly() {
+  local installed commit major v line chosen='' pending=''
+  STEP='IMAGE-BACKUP'
+  read_remote || return 1
+  check_checkout "$STACK_DIR" || return 1
+  installed="$(state_get version)"
+  commit="$(state_get commit)"
+  if [[ ! "$installed" =~ ^$SEMVER$ || ! "$commit" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]]; then
+    error "$COMPONENT: switched on, but no version is recorded; record the one in $IB_DIR with --record vX.Y.Z --component image-backup"
+    return 1
+  fi
+  list_remote || return 1
+  check_seen || return 1
+  check_installed_tags "$installed" "$commit" || return 1
+  # The hold file, or a skip line that names no release, holds image-backup too; the stack's part
+  # logs why.
+  [[ ! -e "$ETC_DIR/hold" ]] || return 0
+  while IFS= read -r line; do
+    skip_line_ok "$line" || return 0
+  done < <(policy_lines "$ETC_DIR/skip")
+  major="${installed%%.*}"
+  for v in $(printf '%s\n' "${!RELEASES[@]}" | sort -t. -k1,1n -k2,2n -k3,3n); do
+    newer "$v" "$installed" || continue
+    if listed "$ETC_DIR/skip" "$COMPONENT v$v"; then
+      info "$COMPONENT: v$v is on the skip list; passing it over"
+      continue
+    fi
+    if [[ -f "$STATE_DIR/failed" ]] &&
+       awk -v c="$COMPONENT" -v r="v$v" '$1 == c && $2 == r { f = 1 } END { exit !f }' "$STATE_DIR/failed"; then
+      info "$COMPONENT: v$v failed before and is not retried; delete its line in $STATE_DIR/failed to retry it"
+      continue
+    fi
+    if [[ "${v%%.*}" == "$major" ]]; then chosen="$v"; else pending="$v"; fi
+  done
+  if [[ -n "$pending" ]] && check_release "$pending"; then
+    notice "major $COMPONENT v$pending" "$PENDING_NIGHTS" \
+      "$COMPONENT: v$pending is a major release and needs manual steps; staying on v$installed"
+  fi
+  [[ -n "$chosen" ]] || return 0
+  check_release "$chosen" || return 1
+  ib_install "$chosen" "$VERIFIED_COMMIT" "$installed" "$commit"
+}
+
+# Check out release V at COMMIT in $IB_DIR while image-backup's lock is free, then check the
+# script: bash -n, -h, and --version, which must print V. On a failure, back to WAS at WAS_COMMIT,
+# the failed list and an [ERROR].
+ib_install() {
+  local v="$1" commit="$2" was="$3" was_commit="$4" step='' now head changed
+  exec 7> "$BACKUP_LOCK"
+  if ! flock -n 7; then
+    warn "$COMPONENT: image-backup is running; v$v waits until the next night"
+    return 0
+  fi
+  STEP='IB-INSTALL'
+  # The checkout must be the recorded release, untouched: a failure would go back with --force,
+  # which would throw away an edit by hand.
+  head="$(git_r -C "$IB_DIR" rev-parse HEAD 2>/dev/null)" || head=''
+  changed="$(git_r --no-optional-locks -C "$IB_DIR" status --porcelain --untracked-files=no 2>/dev/null)" || changed=unreadable
+  if [[ "$head" != "$was_commit" ]]; then
+    refuse "$v" "HEAD of $IB_DIR is ${head:0:12}, not the recorded ${was_commit:0:12}"
+    exec 7>&-
+    return 1
+  fi
+  if [[ -n "$changed" ]]; then
+    refuse "$v" "tracked files changed in $IB_DIR: $(clean "$(cut -c4- <<< "$changed" | tr '\n' ' ')")"
+    exec 7>&-
+    return 1
+  fi
+  # cron runs the script directly, so it must be stored executable.
+  if ! run_logged CHECKOUT git_r -C "$IB_DIR" checkout --quiet --no-overwrite-ignore --detach "$commit"; then
+    step=CHECKOUT
+  elif [[ "$(git_r -C "$IB_DIR" ls-tree HEAD -- image-backup 2>/dev/null | awk '{ print $1 }')" != 100755 ]]; then
+    step=MODE
+  elif ! bash -n "$IB_DIR/image-backup" > /dev/null 2>&1; then
+    step=SYNTAX
+  elif ! timeout 60 bash "$IB_DIR/image-backup" -h > /dev/null 2>&1; then
+    step=HELP
+  elif [[ "$(timeout 60 bash "$IB_DIR/image-backup" --version 2>/dev/null)" != "image-backup $v" ]]; then
+    step=VERSION
+  fi
+  now="$(date +'%Y-%m-%d %H:%M:%S')"
+  if [[ -z "$step" ]] &&
+     ! { printf 'version=%s\ncommit=%s\nseal=%s\nrecorded=%s\n' "$v" "$commit" "${SEALS[$v]:-}" "$now" \
+           > "$STATE_DIR/.image-backup.state.new" &&
+         mv -f "$STATE_DIR/.image-backup.state.new" "$STATE_DIR/image-backup.state"; } 2>/dev/null; then
+    step=STATE
+  fi
+  if [[ -n "$step" ]]; then
+    if git_r -C "$IB_DIR" checkout --quiet --force --detach "$was_commit" > /dev/null 2>&1; then
+      error "$COMPONENT: v$v failed during $step; back on v$was"
+    else
+      error "$COMPONENT: v$v failed during $step, and going back to v$was failed too; check $IB_DIR by hand"
+    fi
+    printf '%s v%s %s %s\n' "$COMPONENT" "$v" "${now%% *}" "$step" >> "$STATE_DIR/failed"
+    printf '%s %s failed v%s during %s, back on v%s\n' "$now" "$COMPONENT" "$v" "$step" "$was" >> "$STATE_DIR/history"
+    exec 7>&-
+    return 1
+  fi
+  printf '%s %s installed v%s (was v%s, commit %s)\n' "$now" "$COMPONENT" "$v" "$was" "${commit:0:12}" >> "$STATE_DIR/history"
+  success "$COMPONENT: v$v installed (was v$was)"
+  exec 7>&-
+}
+
+# =======================================================
 #                        MODES
 # =======================================================
 
@@ -1992,7 +2193,7 @@ status() {
     fi
   done
   for path in "$STATE_DIR/$COMPONENT.state" "$ETC_DIR/skip" "$STATE_DIR/failed" "$STATE_DIR/notices" \
-              "$STATE_DIR/preflight-result" "$TRANSACTION"; do
+              "$STATE_DIR/preflight-result" "$TRANSACTION" "$STATE_DIR/image-backup.state"; do
     if [[ -e "$path" && ! -r "$path" ]]; then
       echo "update-release.sh --status: cannot read $path; run it with sudo" >&2
       return 1
@@ -2003,6 +2204,13 @@ status() {
     plain "$COMPONENT: v$version installed (commit $(state_get commit | cut -c1-12), recorded $(state_get recorded))"
   else
     echo "$COMPONENT: no version recorded"
+  fi
+  if [[ ! -e "$IB_SWITCH" ]]; then
+    echo "image-backup: switched off ($IB_SWITCH does not exist)"
+  elif [[ -n "$(ib_state version)" ]]; then
+    plain "image-backup: v$(ib_state version) installed (commit $(ib_state commit | cut -c1-12), recorded $(ib_state recorded))"
+  else
+    echo "image-backup: switched on, but no version is recorded"
   fi
   if [[ -e "$ETC_DIR/hold" ]]; then echo "hold: $ETC_DIR/hold is present; nothing is installed"; fi
   while IFS= read -r line; do
@@ -2048,7 +2256,7 @@ record() {
   fi
   list_remote || exit 1
   check_seen || exit 1
-  if [[ -z "${RELEASES[$v]:-}" || -z "${SEALS[$v]:-}" ]]; then
+  if [[ -z "${RELEASES[$v]:-}" ]] || { [[ -z "${SEALS[$v]:-}" ]] && (( ! SEAL_OPTIONAL )); }; then
     error "$COMPONENT: the repository has no sealed release v$v"
     exit 1
   fi
@@ -2064,10 +2272,11 @@ record() {
     error "$COMPONENT: tracked files changed in $STACK_DIR: $(cut -c4- <<< "$changed" | tr '\n' ' ')"
     exit 1
   fi
-  check_installed_copy "$VERIFIED_COMMIT" "$v" || exit 1
+  # The updater copy is the stack's; image-backup has none.
+  if [[ "$COMPONENT" == jelly-stack ]]; then check_installed_copy "$VERIFIED_COMMIT" "$v" || exit 1; fi
   printf '%s %s recorded v%s (commit %s)\n' "$(date +'%Y-%m-%d %H:%M:%S')" "$COMPONENT" "$v" \
     "${VERIFIED_COMMIT:0:12}" >> "$STATE_DIR/history"
-  printf 'version=%s\ncommit=%s\nseal=%s\nrecorded=%s\n' "$v" "$VERIFIED_COMMIT" "${SEALS[$v]}" \
+  printf 'version=%s\ncommit=%s\nseal=%s\nrecorded=%s\n' "$v" "$VERIFIED_COMMIT" "${SEALS[$v]:-}" \
     "$(date +'%Y-%m-%d %H:%M:%S')" > "$STATE_DIR/.$COMPONENT.state.new"
   mv -f "$STATE_DIR/.$COMPONENT.state.new" "$STATE_DIR/$COMPONENT.state"
   success "$COMPONENT: recorded v$v as installed (commit ${VERIFIED_COMMIT:0:12})"
@@ -2172,14 +2381,15 @@ rollback_cmd() {
 # any other mode stops. After a failed rollback every mode stops until a repair by hand.
 check_transaction() {
   [[ -e "$TRANSACTION" ]] || return 0
+  # The transaction is always the stack's, whichever component this run works on.
   if tx_has rollback=failed; then
-    error "$COMPONENT: the rollback of v$(clean "$(tx_get version)") to v$(clean "$(tx_get was)") failed; the stack needs manual repair (docs/releases.md)"
+    error "jelly-stack: the rollback of v$(clean "$(tx_get version)") to v$(clean "$(tx_get was)") failed; the stack needs manual repair (docs/releases.md)"
     exit 1
   fi
   if [[ "$MODE" == check || "$MODE" == recover ]]; then
     recover_install
   fi
-  error "$COMPONENT: an install of v$(clean "$(tx_get version)") did not finish; run update-release.sh --recover first"
+  error "jelly-stack: an install of v$(clean "$(tx_get version)") did not finish; run update-release.sh --recover first"
   exit 1
 }
 
@@ -2271,6 +2481,8 @@ stop_run() {
 # nothing is checked or chosen. A refused or waiting release gets no completion line.
 nightly() {
   local installed commit major v line newest="" chosen="" pending="" ready="" held=""
+  # image-backup first, in a subshell, so neither component can stop the other.
+  ib_nightly_part
   STEP='CHECK'
   installed="$(state_get version)"
   commit="$(state_get commit)"
@@ -2357,7 +2569,7 @@ nightly() {
   fi
 
   save_notices
-  success "Release check complete: $COMPONENT v$installed installed${ready:+, v$ready ready}${held:+, on hold}."
+  success "Release check complete: $COMPONENT v$installed installed${ready:+, v$ready ready}${held:+, on hold}$(ib_completion)."
 }
 
 # =======================================================
@@ -2378,7 +2590,11 @@ main() {
     -h|--help) usage 0 ;;
     *) usage 64 ;;
   esac
-  if [[ "$mode" == record || "$mode" == preflight || "$mode" == apply ]]; then
+  if [[ "$mode" == record && $# == 4 ]]; then
+    # --record vX.Y.Z --component image-backup: the one place the component is named by hand.
+    [[ "$3" == --component && "$4" == image-backup ]] || usage 64
+    use_image_backup
+  elif [[ "$mode" == record || "$mode" == preflight || "$mode" == apply ]]; then
     (( $# == 2 )) || usage 64
   else
     (( $# <= 1 )) || usage 64

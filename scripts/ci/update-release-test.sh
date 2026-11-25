@@ -982,6 +982,315 @@ run_ur --frobnicate
 expect_rc 64
 end
 
+# =======================================================
+#                 IMAGE-BACKUP COMPONENT
+# =======================================================
+
+IB_WORK="$SCRATCH/ib-work"
+IB_BASE="$SCRATCH/ib-base.git"
+IB_REMOTE="$SCRATCH/ib-remote.git"
+IB="$R/opt/image-backup"
+
+# A stand-in for image-backup: its version in the script, and -h and --version answering as the
+# real one does, or failing on a flag file.
+ib_script() {
+  printf '#!/bin/bash\nVERSION="%s"\n' "$1" > "$IB_WORK/image-backup"
+  cat >> "$IB_WORK/image-backup" <<'EOF'
+case "${1:-}" in
+  -h) [[ ! -e "$JSU_T/ib-h-fails" ]] || exit 1; echo 'usage: image-backup IMAGE'; exit 0 ;;
+  --version)
+    if [[ -e "$JSU_T/ib-wrong-version" ]]; then echo 'image-backup 9.9.9'; else printf 'image-backup %s\n' "$VERSION"; fi
+    exit 0 ;;
+esac
+exit 64
+EOF
+  chmod +x "$IB_WORK/image-backup"
+}
+
+# Commit image-backup VER on main in $IB_WORK and tag it. FORM signed: an annotated vVER signed
+# with KEY and message MSG, as image-backup releases are today; seal: a lightweight vVER and a
+# signed seal/vVER; plain: a lightweight vVER only.
+ib_release() {
+  local ver="$1" form="${2:-signed}" msg="${3:-image-backup v$1}" key="${4:-release}"
+  ib_script "$ver"
+  g -C "$IB_WORK" add image-backup
+  # Stored executable, as cron runs it, also where the file system has no modes.
+  g -C "$IB_WORK" update-index --chmod=+x image-backup
+  g -C "$IB_WORK" commit -q -m "release $ver"
+  case "$form" in
+    signed) g -C "$IB_WORK" -c gpg.format=ssh -c user.signingKey="$KEYS/$key" tag -s -m "$msg" "v$ver" ;;
+    seal)
+      g -C "$IB_WORK" tag "v$ver"
+      g -C "$IB_WORK" -c gpg.format=ssh -c user.signingKey="$KEYS/$key" tag -s -m "$msg" "seal/v$ver"
+      ;;
+    plain) g -C "$IB_WORK" tag "v$ver" ;;
+  esac
+}
+g init -q "$IB_WORK"
+ib_release 1.0.0
+g init -q --bare "$IB_BASE"
+g -C "$IB_WORK" push -q "$IB_BASE" main --tags 2>/dev/null
+
+# Switch image-backup on for this case: a fresh remote, /opt/image-backup at v1.0.0 and v1.0.0
+# recorded. "off" leaves the switch file out; "unrecorded" records nothing.
+ib_begin() {
+  local t
+  g -C "$IB_WORK" checkout -q main 2>/dev/null
+  g -C "$IB_WORK" reset -q --hard v1.0.0
+  for t in $(g -C "$IB_WORK" tag -l); do g -C "$IB_WORK" tag -d "$t" > /dev/null; done
+  g -C "$IB_WORK" fetch -q "$IB_BASE" 'refs/tags/*:refs/tags/*'
+  rm -rf -- "$IB_REMOTE"
+  cp -r "$IB_BASE" "$IB_REMOTE"
+  printf '%s\n' "$IB_REMOTE" > "$SCRATCH/ib-remote-path"
+  mkdir -p "$(dirname "$IB")"
+  g clone -q "$IB_BASE" "$IB"
+  g -C "$IB" checkout -q --detach v1.0.0
+  [[ "${1:-}" != off ]] || return 0
+  printf 'git@github.com:example/image-backup.git\n' > "$ETC/image-backup.remote"
+  printf 'not a real key\n' > "$ETC/image-backup.deploy_key"
+  [[ "${1:-}" != unrecorded ]] || return 0
+  printf 'version=1.0.0\ncommit=%s\nrecorded=2000-01-01 00:00:00\n' "$(g -C "$IB" rev-parse HEAD)" \
+    > "$STATE/image-backup.state"
+  echo "image-backup refs/tags/v1.0.0 $(g -C "$IB_REMOTE" rev-parse refs/tags/v1.0.0)" >> "$STATE/seen-tags"
+}
+ib_push() { g -C "$IB_WORK" push -q "$IB_REMOTE" main --tags 2>/dev/null || fail 'the image-backup push failed'; }
+ib_state() { sed -n "s/^$1=//p" "$STATE/image-backup.state" 2>/dev/null; }
+ib_head_is() { [[ "$(g -C "$IB" rev-parse HEAD)" == "$(g -C "$IB_REMOTE" rev-parse "v$1^{commit}")" ]]; }
+# Not installed: v1.0.0 stays checked out and recorded.
+expect_ib_kept() {
+  ib_head_is 1.0.0 || fail '/opt/image-backup moved'
+  [[ "$(ib_state version)" == 1.0.0 ]] || fail "image-backup.state records v$(ib_state version)"
+}
+
+begin 'image-backup: switched off, it fetches nothing'
+seed_installed
+ib_begin off
+ib_release 1.1.0; ib_push
+run_ur
+expect_rc 0
+! grep -q 'image-backup' "$SCRATCH/ssh.log" 2>/dev/null || fail 'the run reached the image-backup repository'
+ib_head_is 1.0.0 || fail '/opt/image-backup moved'
+expect_log 'Release check complete: jelly-stack v1.0.0 installed.'
+end
+
+begin 'image-backup: a signed release installs'
+seed_installed
+ib_begin
+ib_release 1.1.0; ib_push
+run_ur
+expect_rc 0
+expect_no_error
+expect_log 'image-backup: v1.1.0 installed (was v1.0.0)'
+expect_log 'Release check complete: jelly-stack v1.0.0 installed, image-backup v1.1.0.'
+ib_head_is 1.1.0 || fail '/opt/image-backup is not at v1.1.0'
+[[ "$(ib_state version)" == 1.1.0 ]] || fail "image-backup.state records v$(ib_state version)"
+grep -q 'image-backup installed v1.1.0' "$STATE/history" 2>/dev/null || fail 'history lacks the install'
+end
+
+begin 'image-backup: a release with a seal tag installs'
+seed_installed
+ib_begin
+ib_release 1.1.0 seal; ib_push
+run_ur
+expect_rc 0
+expect_log 'image-backup: v1.1.0 installed (was v1.0.0)'
+ib_head_is 1.1.0 || fail '/opt/image-backup is not at v1.1.0'
+end
+
+for refused in "message:signed:jelly-stack v1.1.0:release:message" "key:signed:image-backup v1.1.0:mallory:signature" \
+               "unsigned:plain:::not an annotated tag"; do
+  IFS=: read -r name form msg key why <<< "$refused"
+  begin "image-backup: refused, $name"
+  seed_installed
+  ib_begin
+  ib_release 1.1.0 "$form" "${msg:-image-backup v1.1.0}" "${key:-release}"; ib_push
+  run_ur
+  expect_error "image-backup: refusing v1\.1\.0: .*$why"
+  expect_ib_kept
+  expect_log 'Release check complete: jelly-stack v1.0.0 installed, image-backup v1.0.0.'
+  end
+done
+
+begin 'image-backup: refused, a release that is not on main'
+seed_installed
+ib_begin
+g -C "$IB_WORK" checkout -q -b side
+ib_release 1.1.0
+g -C "$IB_WORK" checkout -q main
+ib_push
+run_ur
+expect_error 'image-backup: refusing v1\.1\.0: .*not on main'
+expect_ib_kept
+end
+
+begin 'image-backup: a major is only reported'
+seed_installed
+ib_begin
+ib_release 2.0.0; ib_push
+run_ur
+expect_rc 0
+expect_warn 'image-backup: v2\.0\.0 is a major release'
+expect_ib_kept
+end
+
+begin 'image-backup: while a backup runs, the release waits a night'
+seed_installed
+ib_begin
+ib_release 1.1.0; ib_push
+touch "$SCRATCH/backup-lock-held"
+run_ur
+expect_rc 0
+expect_no_error
+expect_warn 'image-backup is running; v1\.1\.0 waits'
+expect_ib_kept
+end
+
+for check in "VERSION:ib-wrong-version" "HELP:ib-h-fails"; do
+  begin "image-backup: a failed ${check%%:*} check goes back to the old release"
+  seed_installed
+  ib_begin
+  ib_release 1.1.0; ib_push
+  touch "$SCRATCH/${check#*:}"
+  run_ur
+  expect_error "image-backup: v1\.1\.0 failed during ${check%%:*}; back on v1\.0\.0"
+  expect_ib_kept
+  grep -q "^image-backup v1.1.0 .* ${check%%:*}$" "$STATE/failed" 2>/dev/null || fail 'the failed list lacks v1.1.0'
+  rm -f "$SCRATCH/${check#*:}"
+  end
+done
+
+begin 'image-backup: a script that fails bash -n goes back to the old release'
+seed_installed
+ib_begin
+ib_release 1.1.0
+printf 'if then\n' >> "$IB_WORK/image-backup"
+g -C "$IB_WORK" commit -q -am 'broken'
+g -C "$IB_WORK" tag -d v1.1.0 > /dev/null
+g -C "$IB_WORK" -c gpg.format=ssh -c user.signingKey="$KEYS/release" tag -s -m 'image-backup v1.1.0' v1.1.0
+ib_push
+run_ur
+expect_error 'image-backup: v1\.1\.0 failed during SYNTAX; back on v1\.0\.0'
+expect_ib_kept
+end
+
+begin 'image-backup: the skip and failed lists apply'
+seed_installed
+ib_begin
+ib_release 1.1.0; ib_push
+printf 'image-backup v1.1.0\n' > "$ETC/skip"
+run_ur
+expect_ib_kept
+rm -f "$ETC/skip"
+printf 'image-backup v1.1.0 2000-01-01 VERSION\n' > "$STATE/failed"
+run_ur
+expect_ib_kept
+end
+
+begin 'image-backup: switched on, but nothing recorded'
+seed_installed
+ib_begin unrecorded
+run_ur
+expect_error 'image-backup: switched on, but no version is recorded'
+expect_log 'Release check complete: jelly-stack v1.0.0 installed.'
+end
+
+begin 'image-backup: --record --component image-backup records the checkout'
+seed_installed
+ib_begin unrecorded
+run_ur --record v1.0.0 --component image-backup
+expect_rc 0
+[[ "$(ib_state version)" == 1.0.0 ]] || fail "image-backup.state records '$(ib_state version)'"
+grep -q '^image-backup refs/tags/v1.0.0 ' "$STATE/seen-tags" || fail 'seen-tags lacks the image-backup tag'
+end
+
+begin 'image-backup: --status shows both components'
+seed_installed
+ib_begin
+run_ur --status
+expect_out 'jelly-stack: v1.0.0 installed'
+expect_out 'image-backup: v1.0.0 installed'
+rm -f "$ETC/image-backup.remote"
+run_ur --status
+expect_out 'image-backup: switched off'
+end
+
+begin 'image-backup: its failure never blocks the stack'
+release 1.1.0; push_case
+seed_installed
+ib_begin
+touch "$SCRATCH/ib-fail"
+run_ur
+expect_rc 0
+expect_warn 'image-backup: could not reach the repository'
+expect_would 1.1.0
+expect_complete
+end
+
+begin 'image-backup: an edit by hand in /opt/image-backup stops the install and is kept'
+seed_installed
+ib_begin
+ib_release 1.1.0; ib_push
+printf '# edited by hand\n' >> "$IB/image-backup"
+run_ur
+expect_error 'image-backup: refusing v1\.1\.0: tracked files changed in'
+tail -n 1 "$IB/image-backup" | grep -qx '# edited by hand' || fail 'the edit by hand was lost'
+[[ "$(ib_state version)" == 1.0.0 ]] || fail "image-backup.state records v$(ib_state version)"
+end
+
+begin 'image-backup: a release whose script is not executable goes back'
+seed_installed
+ib_begin
+ib_release 1.1.0
+g -C "$IB_WORK" update-index --chmod=-x image-backup
+g -C "$IB_WORK" commit -q -m 'not executable'
+g -C "$IB_WORK" tag -d v1.1.0 > /dev/null
+g -C "$IB_WORK" -c gpg.format=ssh -c user.signingKey="$KEYS/release" tag -s -m 'image-backup v1.1.0' v1.1.0
+ib_push
+run_ur
+expect_error 'image-backup: v1\.1\.0 failed during MODE; back on v1\.0\.0'
+expect_ib_kept
+end
+
+begin 'image-backup: a state it cannot write goes back'
+seed_installed
+ib_begin
+ib_release 1.1.0; ib_push
+mkdir -p "$STATE/.image-backup.state.new"
+run_ur
+expect_error 'image-backup: v1\.1\.0 failed during STATE; back on v1\.0\.0'
+expect_ib_kept
+end
+
+begin "image-backup: a night that lists it ends its fault, though the stack's part stops"
+seed_installed
+ib_begin
+printf '%s\tgit fails image-backup\n' "$(date -d '1 day ago' +%F)" > "$STATE/notices"
+sed -i 's/^\(jelly-stack refs\/tags\/v1.0.0 \).*/\1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/' "$STATE/seen-tags"
+run_ur
+expect_rc 1
+! grep -q 'git fails image-backup' "$STATE/notices" 2>/dev/null || fail 'the image-backup fault outlived a night that listed it'
+end
+
+begin "image-backup: --record names the stack's unfinished install as the stack's"
+seed_installed
+ib_begin unrecorded
+printf 'version=1.1.0\nwas=1.0.0\n' > "$STATE/transaction"
+run_ur --record v1.0.0 --component image-backup
+expect_rc 1
+expect_error 'jelly-stack: an install of v1\.1\.0 did not finish'
+end
+
+begin "image-backup: the stack's stop never blocks it"
+seed_installed
+ib_begin
+ib_release 1.1.0; ib_push
+sed -i 's/^\(jelly-stack refs\/tags\/v1.0.0 \).*/\1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/' "$STATE/seen-tags"
+run_ur
+expect_rc 1
+expect_error 'moved upstream'
+ib_head_is 1.1.0 || fail 'image-backup was not installed'
+end
+
 echo
 if (( FAILURES )); then
   echo "$FAILURES updater check(s) failed."

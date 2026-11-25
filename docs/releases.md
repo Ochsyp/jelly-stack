@@ -215,6 +215,56 @@ the transaction aside:
 `sudo mv /var/lib/jelly-stack/transaction /var/lib/jelly-stack/transaction.repaired`. The last
 resort is the image the 03:00 backup took the same night.
 
+## image-backup
+
+The updater can keep image-backup, the nightly disk image tool, up to date as a second component.
+It is off until `/etc/jelly-stack/image-backup.remote` names image-backup's repository; without
+that file nothing changes. Once on, each nightly run, before the stack's part:
+
+- takes the newest release in the installed major. It counts when the release tag `vX.Y.Z` is
+  itself an annotated tag signed with the release key, with the message `image-backup vX.Y.Z`,
+  or when a `seal/vX.Y.Z` tag says so. A major is only reported; the skip list, the failed list
+  and the hold file apply;
+- checks it out in `/opt/image-backup`, only while no backup holds `/run/image-backup.lock`
+  (otherwise it waits a night);
+- runs `bash -n` on the script, then `image-backup -h`, then `image-backup --version`, which must
+  print `image-backup X.Y.Z`. On a failure it checks out the previous release again, puts the new
+  one on the failed list and logs an `[ERROR]`.
+
+An image-backup failure never stops the stack's part, and the other way round. The completion
+line names both components.
+
+### Switching on image-backup
+
+Do this after the first release of image-backup's fresh public repository, outside 02:55-04:30
+so no backup runs. Its history is new, so the old checkout cannot fetch it: you clone afresh. In
+the commands, OWNER stands for the repository's account and X.Y.Z for its release.
+
+1. Move the old checkout aside: `sudo mv /opt/image-backup /opt/image-backup.old`. Then
+   `ls -d /opt/image-backup.old` prints that folder.
+2. Clone the repository without a checkout:
+   `sudo git clone --no-checkout https://github.com/OWNER/image-backup.git /opt/image-backup`.
+   It ends with `done.`.
+3. Check the release's signature:
+   `sudo git -C /opt/image-backup -c gpg.ssh.allowedSignersFile=/etc/jelly-stack/allowed_signers verify-tag vX.Y.Z`.
+   It prints `Good "git" signature for maintainer with ED25519 key SHA256:` and the key.
+4. Check out the release while no backup runs:
+   `sudo flock -n /run/image-backup.lock git -C /opt/image-backup checkout --detach vX.Y.Z`. It
+   prints `HEAD is now at`; nothing means a backup runs, so try again later.
+5. Check the script: `/usr/local/sbin/image-backup --version` prints `image-backup X.Y.Z`.
+6. Name the repository:
+   `echo 'https://github.com/OWNER/image-backup.git' | sudo tee /etc/jelly-stack/image-backup.remote`.
+   It prints the address back.
+7. Record the release:
+   `sudo /usr/local/lib/jelly-stack/update-release.sh --record vX.Y.Z --component image-backup`.
+   It ends with `image-backup: recorded vX.Y.Z as installed`.
+8. Check: `sudo /usr/local/lib/jelly-stack/update-release.sh --status` prints
+   `image-backup: vX.Y.Z installed`.
+
+Keep `/opt/image-backup.old` until the next morning's backup has succeeded. A repository that is
+still private needs `git@github.com:OWNER/image-backup.git` in step 6, and a read-only deploy key
+in `/etc/jelly-stack/image-backup.deploy_key`; then step 2 uses that key too.
+
 ## Commands
 
 | Command | Does |
@@ -227,6 +277,7 @@ resort is the image the 03:00 backup took the same night.
 | `sudo /usr/local/lib/jelly-stack/update-release.sh --rollback` | Go back to the previous release, never below the floor, and put the current one on the failed list. Runs like `--apply` |
 | `sudo /usr/local/lib/jelly-stack/update-release.sh --health` | The health gate on the stack as it runs: every container running, and healthy when it has a health check; changes nothing |
 | `sudo /usr/local/lib/jelly-stack/update-release.sh --recover` | Finish or undo an install a power cut stopped, as the boot unit does; without one it does nothing |
+| `sudo /usr/local/lib/jelly-stack/update-release.sh --record vX.Y.Z --component image-backup` | Record the release checked out in `/opt/image-backup`, at image-backup's switch-on |
 
 cron runs the installed copy, never the one in the stack folder, so a release cannot change the
 code that checks it.
@@ -239,8 +290,10 @@ code that checks it.
 | `/etc/jelly-stack/remote` | The repository's address |
 | `/etc/jelly-stack/deploy_key`, `known_hosts` | Read access over SSH, and GitHub's host key |
 | `/etc/jelly-stack/hold`, `skip` | The owner's controls |
+| `/etc/jelly-stack/image-backup.remote`, `image-backup.deploy_key` | image-backup's repository, which switches the component on, and its key while that repository is private |
 | `/srv/jelly-stack/.git` | The checkout the updater reads; root's alone |
 | `/var/lib/jelly-stack/jelly-stack.state` | The installed version and commit, the previous ones, and the floor |
+| `/var/lib/jelly-stack/image-backup.state` | image-backup's installed version and commit, once it is on |
 | `/var/lib/jelly-stack/transaction` | Only while an install runs, or after one a power cut stopped or that needs repair |
 | `/etc/systemd/system/update-release-recover.service` | Runs `--recover` at boot; installed and enabled like the other units |
 | `/var/lib/jelly-stack/apply-detail` | The last install's tool output; root only |
