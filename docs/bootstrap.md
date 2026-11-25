@@ -32,6 +32,10 @@ Values only this host knows stay in your own host note, never in this repository
 - In the commands, `OWNER` stands for the repository's account. `REL` holds the release, for
   example `v1.0.0`; step 2.3 writes it, with its commit `C`, into a file every later session
   reads. If the bootstrap uses a release after v1.0.0, read its `### Migration` notes first.
+- Steps 1.4 to 2.4 set the shell variables `SSHCMD`, `REL`, `S` and `C`, which only that shell
+  keeps. Run them in one session. If it ends, set them again as those steps do, before you go on:
+  `SSHCMD` and `REL` as in step 1.4, `S=/root/jelly-bootstrap/staging`, and `C` as in step 2.2
+  once the clone exists.
 - From step 2.3 on, start every session with:
 
   ```bash
@@ -654,9 +658,8 @@ For each `-` line you want to keep:
   it, and every later release too.
 
 To bootstrap from a newer release while the tracked files on disk are still the host's (before
-step 7.4, or after "From step 7.4 on" in "Rollback" restored them):
-1. Move `.git` and `.gitignore` aside as "Before step 7.4" in "Rollback" says.
-2. Start again at step 1.4 with the new `REL`.
+step 7.4, or after "From step 7.4 on" in "Rollback" restored them), follow "To try again" at the
+end of "Rollback", with the new `REL`.
 
 Never run Part 5 or 6 again on a tree that holds a release's files.
 
@@ -1553,15 +1556,17 @@ Then expire the silence from step 7.1.
 This covers the checkout or any later step, Part 9 included. Do it in one sitting, holding the
 lock as in step 7.3.
 
-1. **Stop the updater first,** so that nothing installs or rolls back on its own:
+1. **Stop the updater first,** so that nothing installs or rolls back on its own. Its state
+   moves aside too, so that a second attempt can record the release again:
 
    ```bash
    sudo touch /etc/jelly-stack/hold
    sudo test -e /usr/local/lib/jelly-stack/update-release.sh && sudo mv /usr/local/lib/jelly-stack/update-release.sh "$BAK/update-release.sh.bootstrap"
-   ls /usr/local/lib/jelly-stack/
+   sudo test -e /var/lib/jelly-stack && sudo mv /var/lib/jelly-stack "$BAK/state.bootstrap.$(date +%Y%m%d-%H%M%S)"
+   ls /usr/local/lib/jelly-stack/; ls -d /var/lib/jelly-stack 2>/dev/null
    ```
 
-   Check: the `ls` prints nothing.
+   Check: both `ls` commands print nothing.
 
 2. **Restore every file from the tarball,** with its owner and mode:
 
@@ -1574,7 +1579,9 @@ lock as in step 7.3.
      done
    ```
 
-   Check: `files: restored`. This also brings back the old root copies if Part 9 moved them. If
+   Check: `files: restored`. This also brings back the old root copies if Part 9 moved them, but
+   not an old image-backup copy: `.gitignore` covers it, so it stays in `$BAK/old-root`, where
+   nothing needs it. If
    step 6.1 left dated copies (`pre-checkout.<date>.tgz`), the oldest holds the host's files
    from before any checkout.
 
@@ -1687,8 +1694,23 @@ lock as in step 7.3.
    step 7.13, with the old paths `/srv/jelly-stack/squid-watchdog.sh` and
    `/srv/jelly-stack/pihole-exporter-watchdog.sh`. Then expire the silence from step 7.1.
 
-Keep `.git` if you want to try again; it changes nothing that runs. To undo the bootstrap
-completely, after the files are restored:
+Keep `.git` if you want to try again; it changes nothing that runs.
+
+**To try again** after either rollback, with the same release or a newer one:
+1. Move `.git` and `.gitignore` aside as "Before step 7.4" says, if they are still there.
+2. Run step 0.4 for the stack's state. Its `ls` now also names what the first attempt left:
+   - `/etc/jelly-stack`, with `hold` in it after a rollback from step 7.4 on;
+   - `/usr/local/lib/jelly-stack`.
+
+   Both are expected.
+3. Start again at step 1.4. Step 2.4 installs the updater again.
+4. Before step 7.15, remove the hold with `sudo rm /etc/jelly-stack/hold`.
+
+On the repeat, step 5.1 prints `STOP: GRAFANA_HOST is already set`, and step 6.1
+`STOP: cloudflared.before exists`. Both are expected; the rest of each step's checks still
+apply.
+
+To undo the bootstrap completely, after the files are restored:
 - move `.git` and `.gitignore` aside, and give the folder back to its owner, as "Before step
   7.4" says;
 - leave the other files the checkout added (`host/`, `scripts/`, `docs/`, `examples/` and the
