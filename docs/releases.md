@@ -19,7 +19,8 @@ bootstrap in [bootstrap.md](bootstrap.md); after that it changes only through se
 ## What the host checks
 
 The host trusts one file, `/etc/jelly-stack/allowed_signers`: one line, the principal
-`maintainer` and the public half of the release key. Root owns it, and the updater never takes it
+`maintainer` and the public half of the release key, and a second such line only while keys
+change (see "A new release key"). Root owns it, and the updater never takes it
 from the repository. A release counts only when:
 
 - `seal/vX.Y.Z` is an annotated tag whose header names `seal/vX.Y.Z` and a commit;
@@ -93,8 +94,8 @@ release without a seal, and from the third night that is an `[ERROR]`.
    4. `git show 'vX.Y.Z:VERSION'` prints `X.Y.Z`.
    5. `git log --oneline 'seal/vW..vX.Y.Z'` lists only commits you merged for this release. For
       the first release, `git log --oneline 'vX.Y.Z'` lists the whole history.
-   6. `gh release view vX.Y.Z --json isDraft,isPrerelease` prints
-      `{"isDraft":false,"isPrerelease":false}`.
+   6. `gh release view vX.Y.Z --json isDraft,isPrerelease --jq '.isDraft, .isPrerelease'` prints
+      `false` twice: the release is neither a draft nor a pre-release.
 4. **Seal.**
    `git -c gpg.format=ssh -c user.signingKey=RELEASE_KEY tag -s -m 'jelly-stack vX.Y.Z' seal/vX.Y.Z 'vX.Y.Z^{commit}'`
    asks for the key's passphrase and prints nothing.

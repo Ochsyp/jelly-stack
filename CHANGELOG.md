@@ -300,11 +300,11 @@ Compared with the files the host runs now:
   that; for it the mount is the only protection. Before the image moved into that folder, every
   container that mounts the disk could read it, since image-backup 1.0.0 never set its mode, and
   a container whose user could write to the image or to `/mnt/media` could change or replace it;
-  Jellyfin could change it until the mount. The bootstrap runbook says what that means for the secrets
-  in it and for the image and its copies. cAdvisor, which is privileged, and Promtail, which
-  holds the Docker socket, can still reach the image as root, as they can every host file; phase
-  16 takes that up. node-exporter mounts `/` too, but runs as `nobody`, which the folder's mode
-  keeps out.
+  Jellyfin could change it until the mount. The bootstrap runbook, `docs/bootstrap.md`, says
+  what that means for the secrets in it and for the image and its copies. cAdvisor, which is
+  privileged, and Promtail, which holds the Docker socket, can still reach the image as root, as
+  they can every host file; phase 16 takes that up. node-exporter mounts `/` too, but runs as
+  `nobody`, which the folder's mode keeps out.
 
 ### Migration
 

@@ -490,8 +490,10 @@ doc_option_problems() {
   local updater="$1" known opt doc
   shift
   known="$(updater_options "$updater")"
+  # A document that names no option is no fault: grep's status 1 must not end the loop.
   for doc in "$@"; do
-    grep -oE 'update-release\.sh( +[^ `|]+)*' "$doc" | grep -oE -- ' --[a-z-]+' | sed 's/^ //' | sort -u |
+    { grep -oE 'update-release\.sh( +[^ `|]+)*' "$doc" || true; } | { grep -oE -- ' --[a-z-]+' || true; } |
+      sed 's/^ //' | sort -u |
       while read -r opt; do
         grep -qxF -- "$opt" <<< "$known" || echo "$doc: update-release.sh $opt, which the updater does not take"
       done
@@ -516,7 +518,7 @@ doc_path_problems() {
   shift
   known="$(updater_paths "$updater")$NL$OWNER_PATHS"
   for doc in "$@"; do
-    grep -oE '/(etc|var/lib)/jelly-stack/[A-Za-z0-9._-]*[A-Za-z0-9_-]' "$doc" | sort -u |
+    { grep -oE '/(etc|var/lib)/jelly-stack/[A-Za-z0-9._-]*[A-Za-z0-9_-]' "$doc" || true; } | sort -u |
       while read -r path; do
         grep -qxF -- "$path" <<< "$known" || echo "$doc: $path, which the updater never names"
       done
@@ -531,12 +533,29 @@ selftest "options the updater lacks" "$SCRATCH/doc.md: update-release.sh --undo,
   "$(doc_option_problems "$UPDATER" "$SCRATCH/doc.md")"
 selftest "host files the updater never names" 2 "$(doc_path_problems "$UPDATER" "$SCRATCH/doc.md" | wc -l | tr -d ' ')"
 
+# Both checks over the documents $2 and on, against the updater $1.
+doc_problems() {
+  local updater="$1"
+  shift
+  doc_option_problems "$updater" "$@"
+  doc_path_problems "$updater" "$@"
+}
+
+# A document with no match must not end the check before the next one: read the problems the way
+# the real check below reads them, not through a command substitution, which drops errexit.
+: > "$SCRATCH/none.md"
+SELF_PROBLEMS=()
+while read -r problem; do
+  SELF_PROBLEMS+=("$problem")
+done < <(doc_problems "$UPDATER" "$SCRATCH/none.md" "$SCRATCH/doc.md")
+selftest "a document with no match before one with problems" 3 "${#SELF_PROBLEMS[@]}"
+
 CHECKS=$(( CHECKS + 1 ))
 (( ${#DOCS[@]} )) || fail "no tracked document to check against the updater"
 (( $(updater_options "$UPDATER" | wc -l) >= 9 )) || fail "$UPDATER: fewer than nine options found; the pattern no longer matches main()"
 while read -r problem; do
   [[ -z "$problem" ]] || fail "$problem"
-done < <(doc_option_problems "$UPDATER" "${DOCS[@]}"; doc_path_problems "$UPDATER" "${DOCS[@]}")
+done < <(doc_problems "$UPDATER" "${DOCS[@]}")
 
 if (( FAILED )); then
   exit 1
