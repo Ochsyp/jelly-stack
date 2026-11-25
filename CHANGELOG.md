@@ -239,7 +239,8 @@ Compared with the files the host runs now:
 - CONTRIBUTING's "Deploying" became "Releasing": a merge changes nothing on the host, which
   installs only sealed releases; host steps go under `### Migration`, required for a major.
   SECURITY.md describes the sealed releases and the deploy key. The README names the recovery
-  unit and the installs at 04:57 (phase 25f).
+  unit and the installs at 04:57. The pull request template asks for Migration on the host
+  instead of deploy steps (phase 25f).
 - The CHANGELOG's deploy steps gave way to a `### Migration` section that points to the
   bootstrap runbook (phase 25f).
 
