@@ -646,7 +646,7 @@ version_problems() {
   grep -qE "^\[Unreleased\]: https://github\.com/[^ ]+/compare/v${v//./\\.}\.\.\.HEAD$" "$log" ||
     echo "$log: no link '[Unreleased]: .../compare/v$v...HEAD'"
   grep -qE "^\[${v//./\\.}\]: https://github\.com/[^ ]+(/releases/tag/|/compare/v[0-9.]+\.\.\.)v${v//./\\.}$" "$log" ||
-    echo "$log: no link '[$v]: .../releases/tag/v$v'"
+    echo "$log: no link '[$v]: .../releases/tag/v$v' or '[$v]: .../compare/vW...v$v'"
 }
 
 printf '1.0.1\n' > "$SCRATCH/VERSION"
@@ -660,6 +660,17 @@ selftest "a version and CHANGELOG that agree" 0 \
   "$(version_problems "$SCRATCH/VERSION" "$SCRATCH/CHANGELOG.md" | wc -l | tr -d ' ')"
 printf 'v1.0.0\n' > "$SCRATCH/VERSION"
 selftest "a version with a v" 1 "$(version_problems "$SCRATCH/VERSION" "$SCRATCH/CHANGELOG.md" | wc -l | tr -d ' ')"
+printf '1.0.0\n' > "$SCRATCH/VERSION"
+sed -i '/^## \[Unreleased\]$/d' "$SCRATCH/CHANGELOG.md"
+selftest "a CHANGELOG without its [Unreleased] section" 1 \
+  "$(version_problems "$SCRATCH/VERSION" "$SCRATCH/CHANGELOG.md" | wc -l | tr -d ' ')"
+printf '%s\n' '## [Unreleased]' '## [1.0.1] - 2026-12-02' \
+  '[Unreleased]: https://github.com/o/r/compare/v1.0.1...HEAD' \
+  '[1.0.1]: https://github.com/o/r/compare/v1.0.0..v1.0.1' > "$SCRATCH/CHANGELOG.md"
+printf '1.0.1\n' > "$SCRATCH/VERSION"
+selftest "a broken compare link names both forms" \
+  "$SCRATCH/CHANGELOG.md: no link '[1.0.1]: .../releases/tag/v1.0.1' or '[1.0.1]: .../compare/vW...v1.0.1'" \
+  "$(version_problems "$SCRATCH/VERSION" "$SCRATCH/CHANGELOG.md")"
 
 CHECKS=$(( CHECKS + 1 ))
 while read -r problem; do
