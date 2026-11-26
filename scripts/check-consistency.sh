@@ -615,6 +615,57 @@ else
   done < <(runbook_helper_problems "$RUNBOOK" "$HELPERS"; runbook_uid_problems "$RUNBOOK" "$RULES_FILE")
 fi
 
+# -------------------------------------------------------
+# The release version. The updater refuses a seal whose commit's VERSION differs from the tag, and
+# the release notes are the CHANGELOG's newest dated section, so the two must name one version.
+# -------------------------------------------------------
+
+# Print a problem for each way the version file $1 and the CHANGELOG $2 disagree: VERSION is one
+# X.Y.Z line; the CHANGELOG opens with an [Unreleased] section, its newest dated section is
+# `## [X.Y.Z] - YYYY-MM-DD` for that version, and its links point [Unreleased] at the changes
+# since vX.Y.Z and [X.Y.Z] at the release.
+version_problems() {
+  local vfile="$1" log="$2" v first newest
+  if [[ ! -f "$vfile" ]]; then
+    echo "$vfile is missing"
+    return 0
+  fi
+  v="$(tr -d '\r' < "$vfile")"
+  if [[ ! "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    echo "$vfile holds '$v', not one X.Y.Z line"
+    return 0
+  fi
+  first="$( { grep -E '^## \[' "$log" || true; } | head -n 1)"
+  [[ "$first" == '## [Unreleased]' ]] || echo "$log: the first section is '$first', not '## [Unreleased]'"
+  newest="$( { grep -E '^## \[[0-9]' "$log" || true; } | head -n 1)"
+  if [[ ! "$newest" =~ ^'## ['([0-9]+\.[0-9]+\.[0-9]+)'] - '[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
+    echo "$log: no dated section '## [X.Y.Z] - YYYY-MM-DD' (found '$newest')"
+  elif [[ "${BASH_REMATCH[1]}" != "$v" ]]; then
+    echo "$log: the newest section is ${BASH_REMATCH[1]}, but $vfile says $v"
+  fi
+  grep -qE "^\[Unreleased\]: https://github\.com/[^ ]+/compare/v${v//./\\.}\.\.\.HEAD$" "$log" ||
+    echo "$log: no link '[Unreleased]: .../compare/v$v...HEAD'"
+  grep -qE "^\[${v//./\\.}\]: https://github\.com/[^ ]+(/releases/tag/|/compare/v[0-9.]+\.\.\.)v${v//./\\.}$" "$log" ||
+    echo "$log: no link '[$v]: .../releases/tag/v$v'"
+}
+
+printf '1.0.1\n' > "$SCRATCH/VERSION"
+printf '%s\n' '# Changelog' '' '## [Unreleased]' '' '## [1.0.0] - 2026-11-26' '' \
+  '[Unreleased]: https://github.com/o/r/compare/v1.0.0...HEAD' \
+  '[1.0.0]: https://github.com/o/r/releases/tag/v1.0.0' > "$SCRATCH/CHANGELOG.md"
+selftest "a version the CHANGELOG does not carry" 3 \
+  "$(version_problems "$SCRATCH/VERSION" "$SCRATCH/CHANGELOG.md" | wc -l | tr -d ' ')"
+printf '1.0.0\n' > "$SCRATCH/VERSION"
+selftest "a version and CHANGELOG that agree" 0 \
+  "$(version_problems "$SCRATCH/VERSION" "$SCRATCH/CHANGELOG.md" | wc -l | tr -d ' ')"
+printf 'v1.0.0\n' > "$SCRATCH/VERSION"
+selftest "a version with a v" 1 "$(version_problems "$SCRATCH/VERSION" "$SCRATCH/CHANGELOG.md" | wc -l | tr -d ' ')"
+
+CHECKS=$(( CHECKS + 1 ))
+while read -r problem; do
+  [[ -z "$problem" ]] || fail "$problem"
+done < <(version_problems VERSION CHANGELOG.md)
+
 if (( FAILED )); then
   exit 1
 fi
