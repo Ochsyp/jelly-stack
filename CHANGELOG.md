@@ -1,12 +1,14 @@
 # Changelog
 
 All notable changes to this project are listed here. The format follows
-[Keep a Changelog](https://keepachangelog.com/en/1.1.0/). There are no releases yet: v1.0.0 is
-the first, and from then on the host installs only sealed releases (see
-[docs/releases.md](docs/releases.md)). A change that needs a step on the host names it under
-`### Migration`.
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the versions follow
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html). The host installs only sealed
+releases (see [docs/releases.md](docs/releases.md)). A change that needs a step on the host
+names it under `### Migration`.
 
 ## [Unreleased]
+
+## [1.0.0] - 2026-12-04
 
 ### Added
 
@@ -126,6 +128,8 @@ the first, and from then on the host installs only sealed releases (see
   one host knows stay in its own note. `check-consistency.sh` checks that the helpers the
   runbook loads are exactly those `docs/bootstrap-helpers.sh` defines, and that every rule uid it
   names exists (phase 25f).
+- `scripts/check-consistency.sh` checks that `VERSION` and the CHANGELOG name one release: its
+  newest dated section and the links to the release and to the changes since it.
 
 ### Changed
 
@@ -348,4 +352,5 @@ through the bootstrap in [docs/bootstrap.md](docs/bootstrap.md), which covers ev
 listed above. The deploy steps that stood here until then, one block per phase, are in this
 file's history.
 
-[Unreleased]: https://github.com/Ochsyp/jelly-stack/commits/main
+[Unreleased]: https://github.com/Ochsyp/jelly-stack/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/Ochsyp/jelly-stack/releases/tag/v1.0.0
