@@ -289,6 +289,11 @@ Compared with the files the host runs now:
   runs inside another unit, such as a CI runner's step or a shell a service started. Before, any
   `INVOCATION_ID` made it skip the unit, so a closed terminal could stop the install halfway.
   It now skips only inside its own unit, which `systemd-run` marks with `JELLY_STACK_UNIT`.
+- The preflight's Promtail check no longer waits for ever on a host whose Docker client ignores
+  TERM. Promtail's dry run never ends by itself, so the check looks after 15 seconds whether its
+  container still runs, then removes the container. Before, it expected `timeout`'s TERM to end
+  a client started with `--sig-proxy=false`. On GitHub's runner that client ignored TERM and was
+  killed, so every preflight waited, and no release would ever have been called ready.
 
 ### Security
 

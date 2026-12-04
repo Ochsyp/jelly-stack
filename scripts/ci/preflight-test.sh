@@ -657,7 +657,7 @@ pf_begin 'waits: a Promtail that never started is no pass'
 pf_release
 touch "$F/promtail-never-starts"
 run_ur --preflight v1.1.0
-expect_waits 'promtail check never started'
+expect_waits 'promtail check did not keep running for 15 seconds'
 end
 
 pf_begin 'every Compose call on the model enables every profile'
