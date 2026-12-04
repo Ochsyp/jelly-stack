@@ -295,7 +295,8 @@ Compared with the files the host runs now:
   a client started with `--sig-proxy=false`. On GitHub's runner that client ignored TERM and was
   killed, so every preflight waited, and no release would ever have been called ready.
   The test bed's real-Docker cases use the real `sleep` for that wait, as a host does, and its
-  stand-in Docker answers at once and takes a moment to start the check container.
+  stand-in Docker answers at once and takes a moment to start the check container. The
+  real-Docker harness's nightly case stops at "would install", as the stand-in harness's does.
 
 ### Security
 

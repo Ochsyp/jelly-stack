@@ -12,6 +12,10 @@
 # -------------------------------------------------------
 
 JSU_EXTRA_TOOLS='python3 env df mktemp cp wc basename dirname tail head docker systemd-analyze openssl tar'
+# The nightly run stops at "would install", as in preflight-test.sh: this harness tests the
+# preflight, and apply-test.sh tests the install. The test bed's clock says 05:00, inside the
+# install window, so without this the nightly case would install on the runner.
+JSU_NIGHTLY_APPLY=0
 
 # The first release is this repository. The cron line for the installed updater goes, because
 # the fixture's updater names a scratch path, and the mask checker looks at the scratch disk.
