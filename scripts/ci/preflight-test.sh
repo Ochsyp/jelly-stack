@@ -644,6 +644,15 @@ docker_log_has "source=$STACK/nginx/conf.host,target=/etc/nginx/conf.d,readonly"
 docker_log_has "source=$STACK/nginx/certs,target=/etc/nginx/certs,readonly" || fail 'the certificates were not mounted'
 end
 
+# A Docker client started with --sig-proxy=false ignores TERM, so the check must not rely on a
+# signal to end it: the dry run passes, and its container is removed.
+pf_begin 'a Promtail dry run whose client ignores TERM passes, and its container goes'
+pf_release
+run_ur --preflight v1.1.0
+expect_passed
+grep -qE '^rm -f jsu-check-[0-9]+-promtail$' "$F/docker.log" || fail 'the Promtail check container was not removed'
+end
+
 pf_begin 'waits: a Promtail that never started is no pass'
 pf_release
 touch "$F/promtail-never-starts"

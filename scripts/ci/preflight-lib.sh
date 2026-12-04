@@ -201,8 +201,13 @@ case "$1" in
       exit 0
     fi
     name="$4"
+    # A check container the client in the background is still creating shows up within moments,
+    # as on a real host within the 15 seconds the preflight waits.
     if [[ "$name" == jsu-check-* ]]; then
-      if grep -qxF -- "$name" "$F/containers" 2>/dev/null; then echo true; exit 0; fi
+      for _ in $(seq 30); do
+        if grep -qxF -- "$name" "$F/containers" 2>/dev/null; then echo true; exit 0; fi
+        "$(cat "$F/real-sleep")" 0.1
+      done
       echo "No such object: $name" >&2
       exit 1
     fi
@@ -262,6 +267,11 @@ case "$1" in
     if [[ "$tool" == promtail && -e "$F/promtail-never-starts" ]]; then exit 124; fi
     # A container that TERM ended, as a restart of Docker ends every container.
     if [[ -e "$F/term-$tool" ]]; then exit 143; fi
+    # A tool that rejects its config ends at once, so its container never counts as running.
+    if [[ -e "$F/fail-$tool" ]]; then
+      echo 'config error near planted-secret-value'
+      exit 1
+    fi
     printf '%s\n' "$name" >> "$F/containers"
     # A client that forwards TERM to a PID 1 that ignores it: only KILL ends it.
     if [[ -e "$F/deaf-$tool" ]]; then
@@ -273,12 +283,13 @@ case "$1" in
       touch "$F/started"
       exec "$(cat "$F/real-sleep")" 60
     fi
-    if [[ -e "$F/fail-$tool" ]]; then
-      echo 'config error near planted-secret-value'
-      exit 1
+    # A promtail dry run that works keeps running. Its client, started with --sig-proxy=false,
+    # ignores TERM as Docker's does, and ends only when its container is removed.
+    if [[ "$tool" == promtail ]]; then
+      trap '' TERM
+      while grep -qxF -- "$name" "$F/containers" 2>/dev/null; do "$(cat "$F/real-sleep")" 0.1; done
+      exit 137
     fi
-    # A promtail dry run that works keeps running until the timeout ends it.
-    if [[ "$tool" == promtail ]]; then exit 124; fi
     grep -vxF -- "$name" "$F/containers" > "$F/containers.new" || true
     mv -f "$F/containers.new" "$F/containers"
     ;;
