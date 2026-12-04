@@ -285,6 +285,10 @@ Compared with the files the host runs now:
   installed updater, as a host always has one before a preflight. Before, `systemd-analyze`
   refused the unit on GitHub's runner, which has no `/usr/local/lib/jelly-stack`, and every case
   stopped there. A failed case now also shows the preflight's tool output.
+- A manual `--apply` or `--rollback` starts its own transient unit also from a shell that already
+  runs inside another unit, such as a CI runner's step or a shell a service started. Before, any
+  `INVOCATION_ID` made it skip the unit, so a closed terminal could stop the install halfway.
+  It now skips only inside its own unit, which `systemd-run` marks with `JELLY_STACK_UNIT`.
 
 ### Security
 

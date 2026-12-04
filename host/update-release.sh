@@ -2606,10 +2606,13 @@ main() {
     return 0
   fi
   # An install by hand runs as a transient unit of the installed copy, so a closed terminal or a
-  # dropped SSH session cannot stop it halfway. systemd sets INVOCATION_ID in every unit.
-  if [[ ( "$mode" == apply || "$mode" == rollback ) && -z "${INVOCATION_ID:-}" ]]; then
+  # dropped SSH session cannot stop it halfway. Inside that unit, systemd sets INVOCATION_ID and
+  # the JELLY_STACK_UNIT that systemd-run hands on. INVOCATION_ID alone says only that some unit
+  # started this process, as for a CI runner's step or a shell a service started.
+  if [[ ( "$mode" == apply || "$mode" == rollback ) &&
+        ( "${JELLY_STACK_UNIT:-}" != "jelly-stack-$mode" || -z "${INVOCATION_ID:-}" ) ]]; then
     exec systemd-run --quiet --wait --collect --pipe --unit="jelly-stack-$mode" --property=KillMode=mixed \
-      "$INSTALLED_COPY" "$@"
+      --setenv="JELLY_STACK_UNIT=jelly-stack-$mode" "$INSTALLED_COPY" "$@"
   fi
 
   trap 'error "update-release stopped during ${STEP} (line ${LINENO})."; exit 1' ERR
