@@ -616,7 +616,7 @@ save_notices() {
 # go only to the root-only detail file, and Compose's model, which holds every secret, only
 # through a pipe.
 
-PF_V=''; PF_COMMIT=''; PF_DIR=''; PF_TREE=''; PF_CONF=''; PF_CHILD=''; PF_DOCKER_ROOT=''
+PF_V=''; PF_COMMIT=''; PF_DIR=''; PF_TREE=''; PF_CONF=''; PF_CHILD=''; PF_SLEEP=''; PF_DOCKER_ROOT=''
 PF_RESULT=''; PF_IMAGE=''; PF_REFUSED=0; PF_WAITS=0; PF_EXTRACTED=0; PF_HOST_BAD=0
 PF_PULL_DEADLINE=0
 PF_ARGS=(); PF_HOSTS=(); PF_CARRY=(); PF_UNCARRY=()
@@ -671,8 +671,16 @@ pf_sweep() {
 
 # Runs on every way out: keeps the last 64 KiB of tool output for root and removes the scratch.
 pf_cleanup() {
-  trap - EXIT INT TERM HUP
-  if [[ -n "$PF_CHILD" ]]; then kill "$PF_CHILD" 2>/dev/null || true; fi
+  # A second stop signal must not cut the clean-up short: it is ignored until the sweep is done.
+  trap - EXIT
+  trap '' INT TERM HUP
+  if [[ -n "$PF_SLEEP" ]]; then kill "$PF_SLEEP" 2>/dev/null || true; fi
+  # Wait for the killed client before the sweep: a Docker client may ignore TERM and create its
+  # container after a sweep that came too early. timeout's -k bounds the wait.
+  if [[ -n "$PF_CHILD" ]]; then
+    kill "$PF_CHILD" 2>/dev/null || true
+    wait "$PF_CHILD" 2>/dev/null || true
+  fi
   pf_sweep
   if [[ -n "$PF_DIR" && -d "$PF_DIR" ]]; then
     if [[ -f "$PF_DIR/detail" ]]; then
@@ -682,6 +690,7 @@ pf_cleanup() {
     rm -rf -- "$PF_DIR"
   fi
   PF_DIR=''
+  trap - INT TERM HUP
 }
 
 # Check 1: extract the release with read-tree and checkout-index, which unlike git archive honour
@@ -1237,7 +1246,7 @@ pf_host() {
 # there, nginx and Squid would pass on the default in their image. Docker's own options come
 # before --, the tool's arguments after it.
 pf_tool() {
-  local tool="$1" service="$2" mode="$3" config="$4" rc=0 secs="$PF_TOOL_TIMEOUT" state
+  local tool="$1" service="$2" mode="$3" config="$4" rc=0 secs="$PF_TOOL_TIMEOUT"
   local waits="$PF_WAITS" refused="$PF_REFUSED" name="jsu-check-$$-$1"
   local -a opts=()
   shift 4
@@ -1264,24 +1273,65 @@ pf_tool() {
     PF_HOSTS=()
     return 0
   fi
-  if [[ "$mode" == stays ]]; then secs="$PF_PROMTAIL_SECONDS"; fi
+  if [[ "$mode" == stays ]]; then
+    pf_stays "$tool" "$name" "${opts[@]}" -- "$@"
+    PF_HOSTS=()
+    return 0
+  fi
   pf_long "$secs" run --rm --name "$name" --network none --pull never --log-driver none --sig-proxy=false \
     --security-opt no-new-privileges "${PF_HOSTS[@]}" "${PF_ARGS[@]}" "${opts[@]}" "$PF_IMAGE" "$@" || rc=$?
   PF_HOSTS=()
-  # The timeout alone proves nothing: Docker may still have been creating the container.
-  if [[ "$mode:$rc" == stays:124 ]]; then
-    state="$(pf_docker "$PF_QUERY_TIMEOUT" inspect -f '{{.State.Running}}' "$name" 2>/dev/null)" || state=""
-    if [[ "$state" != true ]]; then
-      pf_wait "the $tool check never started"
-      return 0
-    fi
-  fi
   case "$mode:$rc" in
-    exits:0|stays:124) ;;
+    exits:0) ;;
     *:124|*:137) pf_wait "the $tool check did not finish within $secs seconds" ;;
     *:125) pf_wait "Docker could not start the $tool check" ;;
     # HUP, INT or TERM, as a restart of Docker sends: the tool never finished, so nothing is known.
     *:129|*:130|*:143) pf_wait "the $tool check was stopped by a signal" ;;
+    *) pf_refuse "$tool rejects the release's config; see $STATE_DIR/preflight-detail" ;;
+  esac
+}
+
+# A check whose tool runs until it is stopped, as Promtail's dry run does: it passes when the
+# container still runs after PF_PROMTAIL_SECONDS. The check then removes the container, which
+# ends the client too. It sends the client no signal: a Docker client started with
+# --sig-proxy=false may ignore TERM and wait for its container, so a timeout would only kill it.
+# The overall limit stays as a backstop for a client that hangs.
+pf_stays() {
+  local tool="$1" name="$2" rc=0 state alive=0
+  local -a opts=()
+  shift 2
+  while [[ "$1" != -- ]]; do
+    opts+=("$1")
+    shift
+  done
+  shift
+  timeout -k "$PF_KILL_AFTER" "$PF_TOOL_TIMEOUT" env -i PATH="$PATH" HOME=/root LC_ALL=C docker run --rm \
+    --name "$name" --network none --pull never --log-driver none --sig-proxy=false \
+    --security-opt no-new-privileges "${PF_HOSTS[@]}" "${PF_ARGS[@]}" "${opts[@]}" "$PF_IMAGE" "$@" \
+    >> "$PF_DIR/detail" 2>&1 < /dev/null &
+  PF_CHILD=$!
+  # In the background, so a stop signal is handled at once, not after the sleep.
+  sleep "$PF_PROMTAIL_SECONDS" &
+  PF_SLEEP=$!
+  wait "$PF_SLEEP" || true
+  PF_SLEEP=''
+  # A pass needs the client still attached: one that failed at once, for example on a name a
+  # leftover container still holds, must not pass on that container.
+  if kill -0 "$PF_CHILD" 2>/dev/null; then alive=1; fi
+  state="$(pf_docker "$PF_QUERY_TIMEOUT" inspect -f '{{.State.Running}}' "$name" 2>/dev/null)" || state=""
+  pf_docker "$PF_QUERY_TIMEOUT" rm -f "$name" > /dev/null 2>&1 || true
+  wait "$PF_CHILD" || rc=$?
+  PF_CHILD=''
+  if (( alive )) && [[ "$state" == true ]]; then
+    return 0
+  fi
+  # Otherwise the client's status says why: the tool ended by itself with its own status, or the
+  # container never started, or something killed it, and the client ended at the backstop.
+  case "$rc" in
+    124|137) pf_wait "the $tool check did not keep running for $PF_PROMTAIL_SECONDS seconds" ;;
+    125) pf_wait "Docker could not start the $tool check" ;;
+    # HUP, INT or TERM, as a restart of Docker sends: the tool never finished, so nothing is known.
+    129|130|143) pf_wait "the $tool check was stopped by a signal" ;;
     *) pf_refuse "$tool rejects the release's config; see $STATE_DIR/preflight-detail" ;;
   esac
 }
@@ -2606,10 +2656,13 @@ main() {
     return 0
   fi
   # An install by hand runs as a transient unit of the installed copy, so a closed terminal or a
-  # dropped SSH session cannot stop it halfway. systemd sets INVOCATION_ID in every unit.
-  if [[ ( "$mode" == apply || "$mode" == rollback ) && -z "${INVOCATION_ID:-}" ]]; then
+  # dropped SSH session cannot stop it halfway. Inside that unit, systemd sets INVOCATION_ID and
+  # the JELLY_STACK_UNIT that systemd-run hands on. INVOCATION_ID alone says only that some unit
+  # started this process, as for a CI runner's step or a shell a service started.
+  if [[ ( "$mode" == apply || "$mode" == rollback ) &&
+        ( "${JELLY_STACK_UNIT:-}" != "jelly-stack-$mode" || -z "${INVOCATION_ID:-}" ) ]]; then
     exec systemd-run --quiet --wait --collect --pipe --unit="jelly-stack-$mode" --property=KillMode=mixed \
-      "$INSTALLED_COPY" "$@"
+      --setenv="JELLY_STACK_UNIT=jelly-stack-$mode" "$INSTALLED_COPY" "$@"
   fi
 
   trap 'error "update-release stopped during ${STEP} (line ${LINENO})."; exit 1' ERR

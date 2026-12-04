@@ -38,7 +38,7 @@ EOF
     > "$WORK/scripts/ci/check-image-mask.py"
   printf 'stream {\n  upstream t {\n    server tdarr:8266;\n  }\n}\n' > "$WORK/nginx/nginx.conf"
   printf '# a vhost\n' > "$WORK/nginx/conf.d/a.conf"
-  printf 'acl localnet src 172.20.0.0/16\nacl tdarr src tdarr\nacl grafana src grafana\n' > "$WORK/squid/squid.conf"
+  printf 'acl localnet src 192.0.2.0/24\nacl tdarr src tdarr\nacl grafana src grafana\n' > "$WORK/squid/squid.conf"
   printf 'global: {}\n' > "$WORK/prometheus/prometheus.yml"
   printf 'modules: {}\n' > "$WORK/prometheus/blackbox_exporter.yml"
   printf 'server: {}\n' > "$WORK/loki/loki-config.yml"
@@ -201,6 +201,8 @@ case "$1" in
       exit 0
     fi
     name="$4"
+    # Answers at once, as Docker does: a check container its client has not created yet is no
+    # such object.
     if [[ "$name" == jsu-check-* ]]; then
       if grep -qxF -- "$name" "$F/containers" 2>/dev/null; then echo true; exit 0; fi
       echo "No such object: $name" >&2
@@ -262,6 +264,14 @@ case "$1" in
     if [[ "$tool" == promtail && -e "$F/promtail-never-starts" ]]; then exit 124; fi
     # A container that TERM ended, as a restart of Docker ends every container.
     if [[ -e "$F/term-$tool" ]]; then exit 143; fi
+    # A tool that rejects its config ends at once, so its container never counts as running.
+    if [[ -e "$F/fail-$tool" ]]; then
+      echo 'config error near planted-secret-value'
+      exit 1
+    fi
+    # Docker takes a moment to create and start a container; the Promtail check, which looks at
+    # its container while the client runs, must give it that time.
+    if [[ "$tool" == promtail ]]; then "$(cat "$F/real-sleep")" 0.5; fi
     printf '%s\n' "$name" >> "$F/containers"
     # A client that forwards TERM to a PID 1 that ignores it: only KILL ends it.
     if [[ -e "$F/deaf-$tool" ]]; then
@@ -273,12 +283,13 @@ case "$1" in
       touch "$F/started"
       exec "$(cat "$F/real-sleep")" 60
     fi
-    if [[ -e "$F/fail-$tool" ]]; then
-      echo 'config error near planted-secret-value'
-      exit 1
+    # A promtail dry run that works keeps running. Its client, started with --sig-proxy=false,
+    # ignores TERM as Docker's does, and ends only when its container is removed.
+    if [[ "$tool" == promtail ]]; then
+      trap '' TERM
+      while grep -qxF -- "$name" "$F/containers" 2>/dev/null; do "$(cat "$F/real-sleep")" 0.1; done
+      exit 137
     fi
-    # A promtail dry run that works keeps running until the timeout ends it.
-    if [[ "$tool" == promtail ]]; then exit 124; fi
     grep -vxF -- "$name" "$F/containers" > "$F/containers.new" || true
     mv -f "$F/containers.new" "$F/containers"
     ;;
@@ -287,6 +298,22 @@ esac
 exit 0
 EOF
 } > "$BIN/docker"
+# sleep: returns at once, as in update-release-lib.sh, except for the preflight's wait for its
+# Promtail check: on a host those seconds give Docker the time to create and start the check
+# container, so here it returns once that container is listed (or after 3 s).
+{
+  printf '#!/bin/bash\nF=%q\nPROMTAIL_WAIT=%q\n' "$F" "$(sed -n 's/^PF_PROMTAIL_SECONDS=//p' "$SCRIPT")"
+  cat <<'EOF'
+echo "$*" >> "$JSU_T/sleep.log"
+if [[ "${1:-}" == "$PROMTAIL_WAIT" ]]; then
+  for _ in $(seq 30); do
+    grep -q -- '-promtail$' "$F/containers" 2>/dev/null && exit 0
+    "$(cat "$F/real-sleep")" 0.1
+  done
+fi
+exit 0
+EOF
+} > "$BIN/sleep"
 # df: free kilobytes from a flag file, by the disk asked for.
 {
   printf '#!/bin/bash\nF=%q\n' "$F"

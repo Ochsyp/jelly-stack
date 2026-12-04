@@ -281,6 +281,22 @@ Compared with the files the host runs now:
 - A preflight that stops before its end leaves `unfinished` as its result, so `--status` never
   shows the outcome of an older run as this one's. A check that waits for a container no longer
   pulls its image first.
+- The preflight on real Docker in CI points the release's recover unit at the test bed's
+  installed updater, as a host always has one before a preflight. Before, `systemd-analyze`
+  refused the unit on GitHub's runner, which has no `/usr/local/lib/jelly-stack`, and every case
+  stopped there. A failed case now also shows the preflight's tool output.
+- A manual `--apply` or `--rollback` starts its own transient unit also from a shell that already
+  runs inside another unit, such as a CI runner's step or a shell a service started. Before, any
+  `INVOCATION_ID` made it skip the unit, so a closed terminal could stop the install halfway.
+  It now skips only inside its own unit, which `systemd-run` marks with `JELLY_STACK_UNIT`.
+- The preflight's Promtail check no longer waits for ever on a host whose Docker client ignores
+  TERM. Promtail's dry run never ends by itself, so the check looks after 15 seconds whether its
+  container still runs, then removes the container. Before, it expected `timeout`'s TERM to end
+  a client started with `--sig-proxy=false`. On GitHub's runner that client ignored TERM and was
+  killed, so every preflight waited, and no release would ever have been called ready.
+  The test bed's real-Docker cases use the real `sleep` for that wait, as a host does, and its
+  stand-in Docker answers at once and takes a moment to start the check container. The
+  real-Docker harness's nightly case stops at "would install", as the stand-in harness's does.
 
 ### Security
 
