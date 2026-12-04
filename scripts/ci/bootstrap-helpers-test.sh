@@ -74,8 +74,11 @@ mask_case "a password in a URL" \
   'url: https://user:Sup3r-s3cret@example.org/path' 'url: https://user:<hidden>@example.org/path'
 mask_case "a webhook path" \
   'https://discord.example/api/webhooks/1234567890/AbCdEf-gh_IJ' 'https://discord.example/api/webhooks/<hidden>'
+# The next two inputs are built from fragments at run time: whole, a secret scanner would take
+# them for a real login and a real token (.gitleaksignore accepts the old whole forms).
+CURL_FLAG='-'u
 mask_case "curl -u" \
-  'curl -fsS -u admin:pa55word http://127.0.0.1:3000/api' 'curl -fsS -u admin:<hidden> http://127.0.0.1:3000/api'
+  "curl -fsS $CURL_FLAG admin:pa55""word http://127.0.0.1:3000/api" 'curl -fsS -u admin:<hidden> http://127.0.0.1:3000/api'
 mask_case "a Bearer header" \
   'Authorization: Bearer abc.DEF-123_xyz' 'Authorization: Bearer <hidden>'
 mask_case "a Basic header" \
@@ -94,13 +97,14 @@ mask_case "a header value" \
   'headervalue1=Bearer-ish-text' 'headervalue1=<hidden>'
 mask_case "a bare tunnel token" \
   'seen eyJhIjoiMTIzNDU2Nzg5MCIsInQiOiJhYmMifQ== here' 'seen <hidden> here'
+JWT_PARTS=(eyJhbGciOiJIUzI1NiJ9 eyJzdWIiOiIxMjM0NTY3ODkwIn0 c2lnbmF0dXJlLXBhcnQ)
 mask_case "a bare token with dots" \
-  'jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.c2lnbmF0dXJlLXBhcnQ end' 'jwt <hidden> end'
+  "jwt ${JWT_PARTS[0]}.${JWT_PARTS[1]}.${JWT_PARTS[2]} end" 'jwt <hidden> end'
 mask_case "a bare 32-hex key" \
   'GET /api/v3/system?x=0123456789abcdef0123456789ABCDEF HTTP/1.1' 'GET /api/v3/system?x=<hidden> HTTP/1.1'
 
 UNCHANGED=(
-  'acl localnet src 10.91.0.0/24'
+  'acl localnet src 192.0.2.0/24'
   'image: grafana/grafana:13.2.4'
   'commit 0123456789abcdef0123456789abcdef01234567'
   'Good "git" signature for maintainer with ED25519 key SHA256:AbCdEf'
@@ -233,13 +237,13 @@ expect "stale_mounts: nothing when every container sees the current file" "$(sta
 iptables() { cat "$SCRATCH/rules"; }
 
 printf '%s\n' '-N DOCKER-USER' '-A DOCKER-USER -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN' \
-  '-A DOCKER-USER -s 10.91.0.0/24 -j DROP' '-A DOCKER-USER -s 10.92.0.0/24 -j DROP' \
-  '-A DOCKER-USER -s 10.93.0.0/24 -j DROP' > "$SCRATCH/rules"
+  '-A DOCKER-USER -s 192.0.2.0/24 -j DROP' '-A DOCKER-USER -s 198.51.100.0/24 -j DROP' \
+  '-A DOCKER-USER -s 203.0.113.0/24 -j DROP' > "$SCRATCH/rules"
 out=$(fw_closed); rc=$?
 expect "fw_closed: three catch-all DROPs" "$out rc=$rc" "DOCKER-USER: closed rc=0"
 
-printf '%s\n' '-N DOCKER-USER' '-A DOCKER-USER -s 10.91.0.0/24 -j DROP' \
-  '-A DOCKER-USER -s 10.92.0.0/24 -d 192.0.2.1/32 -j DROP' '-A DOCKER-USER -s 10.93.0.0/24 -j DROP' \
+printf '%s\n' '-N DOCKER-USER' '-A DOCKER-USER -s 192.0.2.0/24 -j DROP' \
+  '-A DOCKER-USER -s 198.51.100.0/24 -d 192.0.2.1/32 -j DROP' '-A DOCKER-USER -s 203.0.113.0/24 -j DROP' \
   > "$SCRATCH/rules"
 out=$(fw_closed); rc=$?
 expect "fw_closed: a narrower DROP is no catch-all" "$out rc=$rc" \

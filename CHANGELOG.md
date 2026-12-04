@@ -335,6 +335,11 @@ Compared with the files the host runs now:
   privileged, and Promtail, which holds the Docker socket, can still reach the image as root, as
   they can every host file; phase 16 takes that up. node-exporter mounts `/` too, but runs as
   `nobody`, which the folder's mode keeps out.
+- `.gitleaksignore` accepts two gitleaks findings by fingerprint: a made-up token and a made-up
+  `curl -u` login in the test of the masking helper, from the merge of pull request 12. Neither
+  is real. The test now builds both inputs from fragments at run time, so the tree holds neither
+  whole and no new finding comes from it. Its sample addresses move from private ranges to the
+  documentation ranges.
 
 ### Migration
 
