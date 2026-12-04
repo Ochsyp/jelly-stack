@@ -616,7 +616,7 @@ save_notices() {
 # go only to the root-only detail file, and Compose's model, which holds every secret, only
 # through a pipe.
 
-PF_V=''; PF_COMMIT=''; PF_DIR=''; PF_TREE=''; PF_CONF=''; PF_CHILD=''; PF_DOCKER_ROOT=''
+PF_V=''; PF_COMMIT=''; PF_DIR=''; PF_TREE=''; PF_CONF=''; PF_CHILD=''; PF_SLEEP=''; PF_DOCKER_ROOT=''
 PF_RESULT=''; PF_IMAGE=''; PF_REFUSED=0; PF_WAITS=0; PF_EXTRACTED=0; PF_HOST_BAD=0
 PF_PULL_DEADLINE=0
 PF_ARGS=(); PF_HOSTS=(); PF_CARRY=(); PF_UNCARRY=()
@@ -671,7 +671,10 @@ pf_sweep() {
 
 # Runs on every way out: keeps the last 64 KiB of tool output for root and removes the scratch.
 pf_cleanup() {
-  trap - EXIT INT TERM HUP
+  # A second stop signal must not cut the clean-up short: it is ignored until the sweep is done.
+  trap - EXIT
+  trap '' INT TERM HUP
+  if [[ -n "$PF_SLEEP" ]]; then kill "$PF_SLEEP" 2>/dev/null || true; fi
   # Wait for the killed client before the sweep: a Docker client may ignore TERM and create its
   # container after a sweep that came too early. timeout's -k bounds the wait.
   if [[ -n "$PF_CHILD" ]]; then
@@ -687,6 +690,7 @@ pf_cleanup() {
     rm -rf -- "$PF_DIR"
   fi
   PF_DIR=''
+  trap - INT TERM HUP
 }
 
 # Check 1: extract the release with read-tree and checkout-index, which unlike git archive honour
@@ -1308,7 +1312,9 @@ pf_stays() {
   PF_CHILD=$!
   # In the background, so a stop signal is handled at once, not after the sleep.
   sleep "$PF_PROMTAIL_SECONDS" &
-  wait "$!" || true
+  PF_SLEEP=$!
+  wait "$PF_SLEEP" || true
+  PF_SLEEP=''
   # A pass needs the client still attached: one that failed at once, for example on a name a
   # leftover container still holds, must not pass on that container.
   if kill -0 "$PF_CHILD" 2>/dev/null; then alive=1; fi
