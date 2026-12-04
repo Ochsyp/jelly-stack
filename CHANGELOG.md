@@ -281,6 +281,10 @@ Compared with the files the host runs now:
 - A preflight that stops before its end leaves `unfinished` as its result, so `--status` never
   shows the outcome of an older run as this one's. A check that waits for a container no longer
   pulls its image first.
+- The preflight on real Docker in CI points the release's recover unit at the test bed's
+  installed updater, as a host always has one before a preflight. Before, `systemd-analyze`
+  refused the unit on GitHub's runner, which has no `/usr/local/lib/jelly-stack`, and every case
+  stopped there. A failed case now also shows the preflight's tool output.
 
 ### Security
 
