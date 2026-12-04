@@ -515,6 +515,22 @@ grep -q -- '--wait' "$SCRATCH/systemd-run.log" 2>/dev/null || fail '--apply did 
 [[ "$(state_value version)" == 1.1.0 ]] || fail 'the state was not written'
 end
 
+# A shell inside some other unit, such as a CI runner's step or a root shell a service started,
+# already has an INVOCATION_ID. The install must still start its own transient unit.
+pf_begin '--apply and --rollback from inside another unit still start their own'
+pf_release
+export INVOCATION_ID=some-other-unit
+run_ur --apply v1.1.0
+expect_rc 0
+[[ "$(grep -c -- '--wait' "$SCRATCH/systemd-run.log" 2>/dev/null)" == 1 ]] || fail '--apply did not start its own unit'
+[[ "$(state_value version)" == 1.1.0 ]] || fail 'the state was not written'
+run_ur --rollback
+expect_rc 0
+[[ "$(grep -c -- '--wait' "$SCRATCH/systemd-run.log" 2>/dev/null)" == 2 ]] || fail '--rollback did not start its own unit'
+[[ "$(state_value version)" == 1.0.0 ]] || fail '--rollback did not go back'
+unset INVOCATION_ID
+end
+
 pf_begin '--apply works under the hold file, the nightly run does not install'
 pf_release
 touch "$ETC/hold"

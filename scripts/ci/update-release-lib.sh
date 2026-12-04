@@ -170,11 +170,14 @@ exec "$REAL" "$@"
 EOF
 } > "$BIN/rm"
 # systemd-run: logs its arguments, then runs the command after its options the way a transient
-# unit would, with INVOCATION_ID set.
+# unit would, with INVOCATION_ID and every --setenv variable set.
 cat > "$BIN/systemd-run" <<'EOF'
 #!/bin/bash
 printf '%s\n' "$*" >> "$JSU_T/systemd-run.log"
-while [[ "${1:-}" == -* ]]; do shift; done
+while [[ "${1:-}" == -* ]]; do
+  if [[ "$1" == --setenv=*=* ]]; then export "${1#--setenv=}"; fi
+  shift
+done
 INVOCATION_ID=stub-unit exec bash "$@"
 EOF
 # iptables: DOCKER-USER with the catch-all DROP for the three test subnets. A file drop-missing
