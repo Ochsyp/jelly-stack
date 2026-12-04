@@ -8,7 +8,7 @@ names it under `### Migration`.
 
 ## [Unreleased]
 
-## [1.0.0] - 2026-11-26
+## [1.0.0] - 2026-12-04
 
 ### Added
 
