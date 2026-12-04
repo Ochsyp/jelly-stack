@@ -38,7 +38,7 @@ EOF
     > "$WORK/scripts/ci/check-image-mask.py"
   printf 'stream {\n  upstream t {\n    server tdarr:8266;\n  }\n}\n' > "$WORK/nginx/nginx.conf"
   printf '# a vhost\n' > "$WORK/nginx/conf.d/a.conf"
-  printf 'acl localnet src 172.20.0.0/16\nacl tdarr src tdarr\nacl grafana src grafana\n' > "$WORK/squid/squid.conf"
+  printf 'acl localnet src 192.0.2.0/24\nacl tdarr src tdarr\nacl grafana src grafana\n' > "$WORK/squid/squid.conf"
   printf 'global: {}\n' > "$WORK/prometheus/prometheus.yml"
   printf 'modules: {}\n' > "$WORK/prometheus/blackbox_exporter.yml"
   printf 'server: {}\n' > "$WORK/loki/loki-config.yml"
