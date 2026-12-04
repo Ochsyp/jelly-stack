@@ -12,13 +12,21 @@
 # -------------------------------------------------------
 
 JSU_EXTRA_TOOLS='python3 env df mktemp cp wc basename dirname tail head docker systemd-analyze openssl tar'
+# The nightly run stops at "would install", as in preflight-test.sh: this harness tests the
+# preflight, and apply-test.sh tests the install. The test bed's clock says 05:00, inside the
+# install window, so without this the nightly case would install on the runner.
+JSU_NIGHTLY_APPLY=0
 
 # The first release is this repository. The cron line for the installed updater goes, because
 # the fixture's updater names a scratch path, and the mask checker looks at the scratch disk.
+# The recover unit runs the installed updater, which a real host always has before a preflight
+# (the bootstrap installs it first); here it points at the test bed's installed copy, so that
+# systemd-analyze finds the command it names.
 fixture_extra() {
   git -c safe.directory="$ROOT" -C "$ROOT" ls-files -z | tar -C "$ROOT" --null -T - -cf - | tar -C "$WORK" -xf -
   cp "$COPY" "$WORK/host/update-release.sh"
   sed -i '/update-release\.sh$/d' "$WORK/host/cron.d/jelly-stack"
+  sed -i "s|/usr/local/lib/jelly-stack/update-release\.sh|$INSTALLED|" "$WORK/host/update-release-recover.service"
   sed -i "s|^FOLDER = .*|FOLDER = \"$R/mnt/media/.image-backup\"|" "$WORK/scripts/ci/check-image-mask.py"
   g -C "$WORK" add -A
 }
@@ -27,6 +35,21 @@ fixture_extra() {
 source "$(dirname "${BASH_SOURCE[0]}")/update-release-lib.sh"
 
 SECRET=planted-secret-value
+
+# The real sleep, as a host has it: the Promtail check waits its 15 s for Docker to start the
+# check container. The test bed's sleep returns at once, so the check would look before Docker
+# had created it.
+printf '#!/bin/bash\nexec %q "$@"\n' "$(PATH=/usr/bin:/bin command -v sleep)" > "$BIN/sleep"
+
+# A failed case also shows the preflight's tool output, which the log only points to, with the
+# planted secret hidden.
+eval "$(declare -f end | sed '1s/^end /lib_end /')"
+end() {
+  if (( ! CASE_OK )) && [[ -s "$STATE/preflight-detail" ]]; then
+    sed -e "s/$SECRET/<secret>/g" -e 's/^/      detail: /' "$STATE/preflight-detail" | tail -n 20
+  fi
+  lib_end
+}
 if (( EUID != 0 )) || ! docker info > /dev/null 2>&1; then
   echo 'FAIL  setup: this harness needs root and a running Docker'
   exit 1
@@ -42,6 +65,8 @@ fi
 real_begin() {
   local f src
   begin "$1"
+  # The bootstrap installs the updater with mode 0755; systemd-analyze checks that bit.
+  chmod 755 "$INSTALLED"
   g -C "$WORK" clean -fdxq
   sed -e "s|^DOCKERCONFDIR=.*|DOCKERCONFDIR=$STACK|" -e "s|^DOCKERSTORAGEDIR=.*|DOCKERSTORAGEDIR=$R/mnt|" \
     -e "s|^TUNNEL_TOKEN=.*|TUNNEL_TOKEN=$SECRET|" "$STACK/.env.example" > "$STACK/.env"
