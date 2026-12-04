@@ -32,6 +32,11 @@ source "$(dirname "${BASH_SOURCE[0]}")/update-release-lib.sh"
 
 SECRET=planted-secret-value
 
+# The real sleep, as a host has it: the Promtail check waits its 15 s for Docker to start the
+# check container. The test bed's sleep returns at once, so the check would look before Docker
+# had created it.
+printf '#!/bin/bash\nexec %q "$@"\n' "$(PATH=/usr/bin:/bin command -v sleep)" > "$BIN/sleep"
+
 # A failed case also shows the preflight's tool output, which the log only points to, with the
 # planted secret hidden.
 eval "$(declare -f end | sed '1s/^end /lib_end /')"

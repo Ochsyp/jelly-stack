@@ -201,13 +201,10 @@ case "$1" in
       exit 0
     fi
     name="$4"
-    # A check container the client in the background is still creating shows up within moments,
-    # as on a real host within the 15 seconds the preflight waits.
+    # Answers at once, as Docker does: a check container its client has not created yet is no
+    # such object.
     if [[ "$name" == jsu-check-* ]]; then
-      for _ in $(seq 30); do
-        if grep -qxF -- "$name" "$F/containers" 2>/dev/null; then echo true; exit 0; fi
-        "$(cat "$F/real-sleep")" 0.1
-      done
+      if grep -qxF -- "$name" "$F/containers" 2>/dev/null; then echo true; exit 0; fi
       echo "No such object: $name" >&2
       exit 1
     fi
@@ -272,6 +269,9 @@ case "$1" in
       echo 'config error near planted-secret-value'
       exit 1
     fi
+    # Docker takes a moment to create and start a container; the Promtail check, which looks at
+    # its container while the client runs, must give it that time.
+    if [[ "$tool" == promtail ]]; then "$(cat "$F/real-sleep")" 0.5; fi
     printf '%s\n' "$name" >> "$F/containers"
     # A client that forwards TERM to a PID 1 that ignores it: only KILL ends it.
     if [[ -e "$F/deaf-$tool" ]]; then
@@ -298,6 +298,22 @@ esac
 exit 0
 EOF
 } > "$BIN/docker"
+# sleep: returns at once, as in update-release-lib.sh, except for the preflight's wait for its
+# Promtail check: on a host those seconds give Docker the time to create and start the check
+# container, so here it returns once that container is listed (or after 3 s).
+{
+  printf '#!/bin/bash\nF=%q\nPROMTAIL_WAIT=%q\n' "$F" "$(sed -n 's/^PF_PROMTAIL_SECONDS=//p' "$SCRIPT")"
+  cat <<'EOF'
+echo "$*" >> "$JSU_T/sleep.log"
+if [[ "${1:-}" == "$PROMTAIL_WAIT" ]]; then
+  for _ in $(seq 30); do
+    grep -q -- '-promtail$' "$F/containers" 2>/dev/null && exit 0
+    "$(cat "$F/real-sleep")" 0.1
+  done
+fi
+exit 0
+EOF
+} > "$BIN/sleep"
 # df: free kilobytes from a flag file, by the disk asked for.
 {
   printf '#!/bin/bash\nF=%q\n' "$F"
