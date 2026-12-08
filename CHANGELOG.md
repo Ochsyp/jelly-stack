@@ -8,6 +8,26 @@ names it under `### Migration`.
 
 ## [Unreleased]
 
+### Changed
+
+- The 03:00 image-backup line in `host/cron.d/jelly-stack` drops `-g 12288`, for image-backup
+  3.0.0 or later. That version keeps a reserve of 4096 MB free in the image and grows it only
+  when less is free; `-g` sets that reserve, and no longer grows a shrunk image before each copy.
+  The comment above the line says so.
+- Step 0.5 of `docs/bootstrap.md`, the fresh image, follows image-backup 3.0.0: the build runs
+  without `-g`, a check of its last three log lines proves the weekly copy, the run summary and
+  the success line, and the rollback first removes the `pi.img.partial` or `pi.img.inprogress`
+  that a failed build leaves.
+
+### Migration
+
+- A host runs image-backup 3.0.0 or later before it installs a release with this line.
+- A host whose image-backup job is still in root's crontab drops `-g 12288` from that line by
+  hand when it moves to 3.0.0. The bootstrap's step 7.6 later replaces that job with the line
+  from `/etc/cron.d/jelly-stack` of the release it installs.
+- A host that already runs `/etc/cron.d/jelly-stack` gets the new line with the release that
+  carries it.
+
 ## [1.0.0] - 2026-12-04
 
 ### Added

@@ -15,9 +15,8 @@
 # (pi.YYYY-MM-DD.img, the newest 3 kept) live in /mnt/media/.image-backup, which only root
 # may enter and every container that mounts the whole media disk sees as an empty
 # read-only mount.
-# -g 12288: grow the shrunk image by 12288 MB before the copy, room for what changed on /
-#   since the last run (rsync deletes only after it copies); the shrink afterwards takes
-#   it back out, so pass it on every run.
+# No -g (image-backup 3.0.0 or later): the image keeps a reserve of 4096 MB free, and a run
+#   grows it only when less is free. -g N would change that reserve.
 # -o: only --exclude=PATTERN or --exclude-from=/FILE, one per -o; anything else exits 64.
 #   downloads.img is a loop image that changes while the copy runs.
 # A new image: run the command once by hand with -i in front of the path; -i refuses a
@@ -28,7 +27,7 @@
 # (exit 126 or 127), when the run hangs, or when the image-backup process itself is killed
 # outright (SIGKILL, a power cut) or by a signal other than INT, TERM and HUP. Any failure
 # leaves out the success line, so jelly-stack-backup-stale pages once 26 hours pass without one.
-0 3 * * * root /usr/local/sbin/image-backup -g 12288 -o "--exclude=/srv/jelly-stack/downloads/downloads.img" /mnt/media/.image-backup/pi.img
+0 3 * * * root /usr/local/sbin/image-backup -o "--exclude=/srv/jelly-stack/downloads/downloads.img" /mnt/media/.image-backup/pi.img
 
 # Release check at 04:57, inside the 04:55-07:00 mute window and ahead of the 05:07 container
 # update. cron runs the installed copy, never the one in the tree, so a release cannot change the
