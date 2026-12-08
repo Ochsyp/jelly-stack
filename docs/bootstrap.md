@@ -225,15 +225,16 @@ So treat every secret in it as exposed. Do this once, after the masks are in and
    A `1` from the first command means a backup holds the lock: try again later. The build holds
    the same lock from start to end, so it must end well before 03:00: a 03:00 run that finds the
    lock taken exits 75 and pages.
-3. **When the build ends with `Backup finished successfully`,** check its last three lines right
-   away:
+3. **When the build ends with `Backup finished successfully`,** check its last three lines before
+   the next run writes to the log. The date comes from the last line, so a build that ends after
+   midnight, or a check the next day, still matches:
 
    ```bash
-   sudo tail -n 3 /var/log/image-backup.log | grep -cE "^\[INFO\] +\[$(date +%F) [0-9:]{8}\] (Wrote weekly copy /mnt/media/\.image-backup/pi\.$(date +%F)\.img|Run summary: total_s=.*|Backup finished successfully)$"
+   d=$(sudo tail -n 1 /var/log/image-backup.log | grep -oE '[0-9]{4}-[0-9]{2}-[0-9]{2}' | head -n 1); echo "$d"; sudo tail -n 3 /var/log/image-backup.log | grep -cE "^\[INFO\] +\[$d [0-9:]{8}\] (Wrote weekly copy /mnt/media/\.image-backup/pi\.$d\.img|Run summary: total_s=.*|Backup finished successfully)$"
    ```
 
-   Check: `3`, for today's weekly copy, the run summary and the success line. Anything less: keep
-   the old images and find out why. With `3`, delete the old images:
+   Check: the build's date, then `3`, for that day's weekly copy, the run summary and the success
+   line. Anything less: keep the old images and find out why. With `3`, delete the old images:
 
    ```bash
    sudo sh -c 'rm -- /mnt/media/.image-backup/old/*.img && rmdir /mnt/media/.image-backup/old'
