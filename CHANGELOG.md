@@ -28,11 +28,11 @@ Migration). No host installs it at night by itself.
 ### Migration
 
 - **A host on image-backup 2.x** (`/usr/local/sbin/image-backup --version` prints
-  `image-backup 2.` and the rest): first move image-backup to 3.0.0 by hand, since the updater
-  never takes image-backup across a major. With the image-backup component switched on, fetch
-  the tag `v3.0.0` into `/opt/image-backup`, then check it, check it out and record it as in
-  `docs/releases.md`, "Switching on image-backup", steps 3 to 5 and 7. Without 3.0.0 the new
-  line grows the image no more, and the nightly backups fail.
+  `image-backup 2.x.y`) first moves image-backup to 3.0.0 by hand, as image-backup's own notes
+  say. Without 3.0.0 the new line grows the image no more, and the nightly backups fail.
+  - **Its image-backup component switched off** (`--status` says so): that move is all.
+  - **Switched on:** stay on v1.x. The updater cannot yet take image-backup across a major: it
+    only reports one, and `--record` refuses a component that already has a version.
 - **Then, and on a host already on image-backup 3.0.0 or later:** install this release with
   `sudo /usr/local/lib/jelly-stack/update-release.sh --apply v2.0.0`, as every major needs.
   Nothing else by hand.
