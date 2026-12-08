@@ -208,7 +208,7 @@ So treat every secret in it as exposed. Do this once, after the masks are in and
    Each one in the place that issues it, then in `.env` or the app.
 2. **Replace the image and its weekly copies,** so that none holds an old secret or a change made
    while containers could write to it. Start between 07:00 and 23:00, with room for two more
-   images, inside tmux.
+   images, inside tmux. These commands are for image-backup 3.0.0 or later.
 
    Move them aside:
 
@@ -219,20 +219,33 @@ So treat every secret in it as exposed. Do this once, after the masks are in and
    Then build a new image from the live system, with the options of the 03:00 line plus `-i`:
 
    ```bash
-   sudo /usr/local/sbin/image-backup -g 12288 -o "--exclude=/srv/jelly-stack/downloads/downloads.img" -i /mnt/media/.image-backup/pi.img
+   sudo /usr/local/sbin/image-backup -o "--exclude=/srv/jelly-stack/downloads/downloads.img" -i /mnt/media/.image-backup/pi.img
    ```
 
-   A `1` from the first command means a backup holds the lock: try again later.
-3. **When the build ends with `Backup finished successfully`,** delete the old images:
+   A `1` from the first command means a backup holds the lock: try again later. The build holds
+   the same lock from start to end, so it must end well before 03:00: a 03:00 run that finds the
+   lock taken exits 75 and pages.
+3. **When the build ends with `Backup finished successfully`,** check its last three lines before
+   the next run writes to the log. The date comes from the last line, so a build that ends after
+   midnight, or a check the next day, still matches:
+
+   ```bash
+   d=$(sudo tail -n 1 /var/log/image-backup.log | grep -oE '[0-9]{4}-[0-9]{2}-[0-9]{2}' | head -n 1); echo "$d"; sudo tail -n 3 /var/log/image-backup.log | grep -cE "^\[INFO\] +\[$d [0-9:]{8}\] (Wrote weekly copy /mnt/media/\.image-backup/pi\.$d\.img|Run summary: total_s=.*|Backup finished successfully)$"
+   ```
+
+   Check: the build's date, then `3`, for that day's weekly copy, the run summary and the success
+   line. Anything less: keep the old images and find out why. With `3`, delete the old images:
 
    ```bash
    sudo sh -c 'rm -- /mnt/media/.image-backup/old/*.img && rmdir /mnt/media/.image-backup/old'
    ```
 
-   If the build fails, put the old images back before 02:55 and try another day:
+   If the build fails, put the old images back before 02:55 and try another day. This also
+   removes what the failed build left, `pi.img.partial` or `pi.img.inprogress`, so that the next
+   run does not take the old image for a run that was cut off:
 
    ```bash
-   sudo flock -n /run/image-backup.lock sh -c 'mv -f /mnt/media/.image-backup/old/pi*.img /mnt/media/.image-backup/ && rmdir /mnt/media/.image-backup/old'
+   sudo flock -n /run/image-backup.lock sh -c 'rm -f /mnt/media/.image-backup/pi.img.partial /mnt/media/.image-backup/pi.img.inprogress && mv -f /mnt/media/.image-backup/old/pi*.img /mnt/media/.image-backup/ && rmdir /mnt/media/.image-backup/old'
    ```
 
 Write into your host note when you did this. Step 0.4's `ls` shows no subfolder once it is done. Part 8 asks you to change the apps' API keys once more, for a different reason.
