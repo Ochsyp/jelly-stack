@@ -30,8 +30,8 @@ Values only this host knows stay in your own host note, never in this repository
 - Every block runs in bash on the host, as your normal login user. `sudo` marks each command
   that needs root.
 - In the commands, `OWNER` stands for the repository's account. `REL` holds the release, for
-  example `v1.0.0`; step 2.3 writes it, with its commit `C`, into a file every later session
-  reads. If the bootstrap uses a release after v1.0.0, read its `### Migration` notes first.
+  example `v2.0.0`; step 2.3 writes it, with its commit `C`, into a file every later session
+  reads. If the bootstrap uses a release after v2.0.0, read its `### Migration` notes first.
 - Steps 1.4 to 2.4 set the shell variables `SSHCMD`, `REL`, `S` and `C`, which only that shell
   keeps. Run them in one session. If it ends, set them again as those steps do, before you go on:
   `SSHCMD` and `REL` as in step 1.4, `S=/root/jelly-bootstrap/staging`, and `C` as in step 2.2
@@ -328,16 +328,16 @@ If it differs, delete the file and stop.
 
 ```bash
 SSHCMD='ssh -F /dev/null -o IdentitiesOnly=yes -o IdentityFile=/etc/jelly-stack/deploy_key -o UserKnownHostsFile=/etc/jelly-stack/known_hosts -o GlobalKnownHostsFile=/dev/null -o StrictHostKeyChecking=yes -o BatchMode=yes'
-REL=v1.0.0
+REL=v2.0.0
 sudo env GIT_SSH_COMMAND="$SSHCMD" git ls-remote --tags "$(cat /etc/jelly-stack/remote)" | grep -E "/$REL(\^\{\})?\$"
 ```
 
 Check: three lines:
-- `refs/tags/seal/v1.0.0`;
-- `refs/tags/seal/v1.0.0^{}`, whose commit equals the one on the next line;
-- `refs/tags/v1.0.0`.
+- `refs/tags/seal/v2.0.0`;
+- `refs/tags/seal/v2.0.0^{}`, whose commit equals the one on the next line;
+- `refs/tags/v2.0.0`.
 
-A fourth line, `refs/tags/v1.0.0^{}`, appears when the release tag is itself annotated; then
+A fourth line, `refs/tags/v2.0.0^{}`, appears when the release tag is itself annotated; then
 its commit is the one to compare.
 
 A `Permission denied (publickey)` means GitHub does not have the deploy key yet. A
@@ -369,11 +369,11 @@ sudo git -C "$S" show "$C:VERSION"
 Check, line by line:
 1. `Good "git" signature for maintainer with ED25519 key SHA256:` and the fingerprint from step
    1.1.
-2. `object` and the commit of the next lines, `type commit`, `tag seal/v1.0.0`, then the message
-   `jelly-stack v1.0.0`.
+2. `object` and the commit of the next lines, `type commit`, `tag seal/v2.0.0`, then the message
+   `jelly-stack v2.0.0`.
 3. The two `rev-parse` lines print the same commit.
 4. `on main`.
-5. `1.0.0`.
+5. `2.0.0`.
 
 Anything else: stop, and seal nothing new until you know why.
 
@@ -432,7 +432,7 @@ G for-each-ref --format='%(refname)'
 
 Check: `detached`, `HEAD: detached` and `HEAD: the release`. The refs are:
 - `refs/remotes/origin/HEAD` and `refs/remotes/origin/main`;
-- `refs/tags/seal/v1.0.0` and `refs/tags/v1.0.0`;
+- `refs/tags/seal/v2.0.0` and `refs/tags/v2.0.0`;
 - any other tag the repository has.
 
 ### 3.3 Fill the index
@@ -969,7 +969,7 @@ later release. With nothing recorded yet, it checks only the release and the hos
 sudo /usr/local/lib/jelly-stack/update-release.sh --preflight "$REL"; echo "exit $?"
 ```
 
-Check: it ends with `jelly-stack: v1.0.0 passed the preflight`, then `exit 0`.
+Check: it ends with `jelly-stack: v2.0.0 passed the preflight`, then `exit 0`.
 - **An exit 1** lists one line per problem; `/var/lib/jelly-stack/preflight-detail` holds the
   tool output. Fix each problem, then run it again.
 - **An exit 75** means it waits, for example because Docker did not answer: run it again later.
@@ -1428,9 +1428,9 @@ sudo /usr/local/lib/jelly-stack/update-release.sh --status
 ```
 
 Check:
-- `jelly-stack: recorded v1.0.0 as installed (commit ...)` and `exit 0`;
-- the check ends with `Release check complete: jelly-stack v1.0.0 installed.` and `exit 0`;
-- `--status` names v1.0.0 as installed, and image-backup as switched off.
+- `jelly-stack: recorded v2.0.0 as installed (commit ...)` and `exit 0`;
+- the check ends with `Release check complete: jelly-stack v2.0.0 installed.` and `exit 0`;
+- `--status` names v2.0.0 as installed, and image-backup as switched off.
 
 The check's completion line reaches Loki and ends `jelly-stack-release-check-stale`, which has
 fired since step 7.9 loaded the new rules.
@@ -1464,7 +1464,7 @@ fw_closed
 Checks:
 - **The backup line** carries today's date, from the 03:00 run.
 - **The last updater line** is today's 04:57
-  `Release check complete: jelly-stack v1.0.0 installed.`, with no `[ERROR]` or `[WARN]` line
+  `Release check complete: jelly-stack v2.0.0 installed.`, with no `[ERROR]` or `[WARN]` line
   from today.
 - **The container and host updates:** the last `update-containers` line is
   `Jelly Stack update complete.` from today's 05:07 run, and no `[ERROR]` line is from today. The
