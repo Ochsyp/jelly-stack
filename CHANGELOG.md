@@ -8,6 +8,11 @@ names it under `### Migration`.
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-09
+
+A major release: a host on image-backup 2.x needs a step by hand before it installs it (see
+Migration). No host installs it at night by itself.
+
 ### Changed
 
 - The 03:00 image-backup line in `host/cron.d/jelly-stack` drops `-g 12288`, for image-backup
@@ -18,15 +23,21 @@ names it under `### Migration`.
   without `-g`, a check of its last three log lines proves the weekly copy, the run summary and
   the success line, and the rollback first removes the `pi.img.partial` or `pi.img.inprogress`
   that a failed build leaves.
+- The runbook's example release is v2.0.0.
 
 ### Migration
 
-- A host runs image-backup 3.0.0 or later before it installs a release with this line.
-- A host whose image-backup job is still in root's crontab drops `-g 12288` from that line by
-  hand when it moves to 3.0.0. The bootstrap's step 7.6 later replaces that job with the line
-  from `/etc/cron.d/jelly-stack` of the release it installs.
-- A host that already runs `/etc/cron.d/jelly-stack` gets the new line with the release that
-  carries it.
+- **A host on image-backup 2.x** (`/usr/local/sbin/image-backup --version` prints
+  `image-backup 2.x.y`) first moves image-backup to 3.0.0 by hand, as image-backup's own notes
+  say. Without 3.0.0 the new line grows the image no more, and the nightly backups fail.
+  - **Its image-backup component switched off** (`--status` says so): that move is all.
+  - **Switched on:** stay on v1.x. The updater cannot yet take image-backup across a major: it
+    only reports one, and `--record` refuses a component that already has a version.
+- **Then, and on a host already on image-backup 3.0.0 or later:** install this release with
+  `sudo /usr/local/lib/jelly-stack/update-release.sh --apply v2.0.0`, as every major needs.
+  Nothing else by hand.
+- **A host that has not joined yet** joins through `docs/bootstrap.md` from this release; step
+  0.5 names what it needs.
 
 ## [1.0.0] - 2026-12-04
 
@@ -372,5 +383,6 @@ through the bootstrap in [docs/bootstrap.md](docs/bootstrap.md), which covers ev
 listed above. The deploy steps that stood here until then, one block per phase, are in this
 file's history.
 
-[Unreleased]: https://github.com/Ochsyp/jelly-stack/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/Ochsyp/jelly-stack/compare/v2.0.0...HEAD
+[2.0.0]: https://github.com/Ochsyp/jelly-stack/compare/v1.0.0...v2.0.0
 [1.0.0]: https://github.com/Ochsyp/jelly-stack/releases/tag/v1.0.0
