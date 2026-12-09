@@ -8,7 +8,7 @@ names it under `### Migration`.
 
 ## [Unreleased]
 
-## [2.0.0] - 2026-12-08
+## [2.0.0] - 2026-12-09
 
 A major release: a host on image-backup 2.x needs a step by hand before it installs it (see
 Migration). No host installs it at night by itself.
