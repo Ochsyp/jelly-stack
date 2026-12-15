@@ -136,7 +136,8 @@ ls -d /srv/jelly-stack/.git /srv/jelly-stack/.gitignore /srv/jelly-stack/host /s
   /srv/jelly-stack/compose.yaml /srv/jelly-stack/compose.yml \
   /srv/jelly-stack/docker-compose.override.yml /srv/jelly-stack/docker-compose.override.yaml \
   /etc/jelly-stack /var/lib/jelly-stack /usr/local/lib/jelly-stack /etc/cron.d/jelly-stack \
-  /etc/systemd/system/update-release-recover.service 2>/dev/null
+  /etc/systemd/system/update-release-recover.service /etc/systemd/system/docker-waits-for-mounts.service \
+  2>/dev/null
 sudo docker compose ls
 sudo grep -rIlE '/srv/jelly-stack/(update-|squid-watchdog|pihole-exporter-watchdog|crontab|fstab)' \
   /etc /var/spool/cron /usr/local 2>/dev/null
@@ -1198,7 +1199,7 @@ switch.
 
 ### 7.7 Install the units
 
-This changes only the unit files; step 7.11 runs the firewall unit. Both units end as root-owned
+This changes only the unit files; step 7.11 runs the firewall unit. The units end as root-owned
 copies in `/etc/systemd/system`, so a later change in the tree cannot break the boot.
 
 Case A (a regular file):
@@ -1222,20 +1223,25 @@ an enabled unit, the next boot leaves `DOCKER-USER` open. Then, in both cases:
 ```bash
 sudo install -m 644 -o root -g root /srv/jelly-stack/host/update-release-recover.service /etc/systemd/system/update-release-recover.service &&
   sudo systemctl daemon-reload && sudo systemctl enable update-release-recover && echo 'recover unit: enabled'
+sudo install -m 644 -o root -g root /srv/jelly-stack/host/docker-waits-for-mounts.service /etc/systemd/system/docker-waits-for-mounts.service &&
+  sudo systemctl daemon-reload && sudo systemctl enable docker-waits-for-mounts && echo 'mounts unit: enabled'
 systemctl show -p ExecStart update-firewall | grep -o 'path=[^ ;]*'
-systemctl is-enabled update-firewall update-release-recover
-systemctl show -p NeedDaemonReload -p FragmentPath update-firewall update-release-recover
-ls -l /etc/systemd/system/update-firewall.service /etc/systemd/system/update-release-recover.service
+systemctl is-enabled update-firewall update-release-recover docker-waits-for-mounts
+systemctl show -p NeedDaemonReload -p FragmentPath update-firewall update-release-recover docker-waits-for-mounts
+ls -l /etc/systemd/system/update-firewall.service /etc/systemd/system/update-release-recover.service \
+  /etc/systemd/system/docker-waits-for-mounts.service
 ```
 
 Check:
-- `unit: replaced` and `recover unit: enabled`;
+- `unit: replaced`, `recover unit: enabled` and `mounts unit: enabled`;
 - `path=/srv/jelly-stack/host/update-firewall.sh`;
-- `enabled` twice;
-- `NeedDaemonReload=no` twice, and each `FragmentPath` in `/etc/systemd/system`;
-- `ls -l` shows two regular files owned by root (`-rw-r--r-- 1 root root`).
+- `enabled` three times;
+- `NeedDaemonReload=no` three times, and each `FragmentPath` in `/etc/systemd/system`;
+- `ls -l` shows three regular files owned by root (`-rw-r--r-- 1 root root`).
 
-The recover unit runs at the next boot and does nothing while no install is unfinished.
+The recover unit runs at the next boot and does nothing while no install is unfinished. The
+mounts unit holds Docker back at the next boot until the data disks have mounted, or failed to;
+it changes nothing now.
 
 ### 7.8 Fetch the community dashboards
 
@@ -1630,6 +1636,13 @@ lock as in step 7.3.
      sudo mv /etc/systemd/system/update-release-recover.service "$BAK/update-release-recover.service.bootstrap"
      ```
 
+   - The mounts unit, when step 7.7 installed it:
+
+     ```bash
+     sudo systemctl disable docker-waits-for-mounts
+     sudo mv /etc/systemd/system/docker-waits-for-mounts.service "$BAK/docker-waits-for-mounts.service.bootstrap"
+     ```
+
    - **Case A:** run
      `sudo install -m 644 -o root -g root "$BAK/update-firewall.service.before" /etc/systemd/system/update-firewall.service`.
    - **Case B:** check that item 2 brought back `/srv/jelly-stack/update-firewall.service`.
@@ -1646,10 +1659,11 @@ lock as in step 7.3.
    systemctl show -p ExecStart update-firewall | grep -o 'path=[^ ;]*'
    systemctl is-enabled update-firewall
    systemctl is-enabled update-release-recover
+   systemctl is-enabled docker-waits-for-mounts
    ```
 
-   Check: `path=/srv/jelly-stack/update-firewall.sh` and `enabled`. The recover unit's line says
-   it is not found, or `disabled`.
+   Check: `path=/srv/jelly-stack/update-firewall.sh` and `enabled`. The recover unit's line and
+   the mounts unit's line each say it is not found, or `disabled`.
 
 5. **Recreate and restart with the restored files.** Grafana never deletes a provisioned rule
    just because it left the file. So a temporary file first deletes the seven rules the release

@@ -411,6 +411,7 @@ code that checks it.
 | `/var/lib/jelly-stack/image-backup.state` | image-backup's installed version and commit, once it is on |
 | `/var/lib/jelly-stack/transaction` | Only while an install runs, or after one a power cut stopped or that needs repair |
 | `/etc/systemd/system/update-release-recover.service` | Runs `--recover` at boot; installed and enabled like the other units |
+| `/etc/systemd/system/docker-waits-for-mounts.service` | Holds Docker back at boot until the data disks have mounted; installed and enabled like the other units, with its link in `docker.service.wants/` |
 | `/var/lib/jelly-stack/apply-detail` | The last install's tool output; root only |
 | `/var/lib/jelly-stack/kept/` | Host copies a release replaced with a tracked file |
 | `/var/lib/jelly-stack/seen-tags` | Every verified tag and the object it names |

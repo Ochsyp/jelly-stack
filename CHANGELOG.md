@@ -21,6 +21,8 @@ names it under `### Migration`.
     `jelly-stack-cron-error` pages. A disk that is not mounted at all is left to
     `jelly-stack-mount-missing`. A container is restarted at most once in 30 minutes.
   - Promtail ships `/var/log/mount-watchdog.log` under `job="jelly-stack-cron"`.
+  - `docs/bootstrap.md` installs and enables the new unit in step 7.7 and removes it in the
+    Rollback; `docs/releases.md` lists it among the files on the host.
 
 ## [2.0.0] - 2026-12-09
 
