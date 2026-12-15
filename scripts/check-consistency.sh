@@ -708,6 +708,23 @@ expect_equal "debian:12 digest in mount-watchdog-real.sh and validate.yml" \
   "$(grep -oE 'debian:12@sha256:[0-9a-f]{64}' scripts/ci/mount-watchdog-real.sh | sort -u)" \
   "$(grep -oE 'debian:12@sha256:[0-9a-f]{64}' .github/workflows/validate.yml | sort -u)"
 
+# Each real-Docker check runs once in the runner's locale and once under en_US.UTF-8, which
+# `sudo env "LC_ALL=..."` carries to the script whatever sudoers keeps.
+for script in preflight-real.sh mount-watchdog-real.sh; do
+  expect_equal "validate.yml: $script runs once in the runner's locale" \
+    "$(grep -cxF "        run: sudo env \"PATH=\$PATH\" bash scripts/ci/$script" .github/workflows/validate.yml)" 1
+  expect_equal "validate.yml: $script runs once with sudo env passing LC_ALL=en_US.UTF-8" \
+    "$(grep -cxF "        run: sudo env \"LC_ALL=en_US.UTF-8\" \"PATH=\$PATH\" bash scripts/ci/$script" \
+         .github/workflows/validate.yml)" 1
+  expect_equal "validate.yml: every run of $script is one of those two" \
+    "$(grep -cE "^ +(- )?run: .*scripts/ci/${script//./\\.}" .github/workflows/validate.yml)" 2
+done
+# A harness that set the locale itself would turn the en_US run into a second C run unseen.
+expect_equal "no real-Docker harness sets the locale for the whole run" \
+  "$(grep -cE '^[[:space:]]*(export[[:space:]]+)?(LC_ALL|LC_COLLATE|LANG)=' \
+       scripts/ci/preflight-real.sh scripts/ci/mount-watchdog-real.sh scripts/ci/update-release-lib.sh \
+     | awk -F: '{ n += $NF } END { print n }')" 0
+
 if (( FAILED )); then
   exit 1
 fi

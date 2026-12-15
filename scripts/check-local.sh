@@ -8,8 +8,8 @@
 # helper and check-local skip harnesses, plus ShellCheck, yamllint, Compose, promtool, Loki and
 # actionlint when they are on PATH. CI runs it too, beside
 # the checks this machine cannot run (nginx, Squid, Promtail, blackbox, LogQL, systemd, Grafana
-# and the preflight and the mount watchdog on real Docker), and once more under en_US.UTF-8 in
-# its locale job.
+# and the preflight and the mount watchdog on real Docker, those two also under en_US.UTF-8),
+# and once more under en_US.UTF-8 in its locale job.
 # Exits 1 on a failure.
 # -------------------------------------------------------
 
@@ -103,7 +103,7 @@ echo
 if (( ${#SKIPPED[@]} )); then
   echo "Skipped, not installed here: ${SKIPPED[*]}"
 fi
-echo "CI only: nginx -t, squid -k parse, promtail -dry-run, blackbox --config.check, LogQL format_query, systemd-analyze verify, Grafana smoke test, preflight and mount watchdog on real Docker."
+echo "CI only: nginx -t, squid -k parse, promtail -dry-run, blackbox --config.check, LogQL format_query, systemd-analyze verify, Grafana smoke test, preflight and mount watchdog on real Docker (also under en_US.UTF-8)."
 if (( FAILURES )); then
   echo "$FAILURES check(s) failed."
   exit 1
