@@ -19,8 +19,10 @@ PARTUUID=<root-partuuid>  /               ext4    defaults,noatime  0       1
 # UUID, not /dev/sda1: the kernel hands out sd* in discovery order, so attaching another USB disk
 # can point this at the wrong one -- and it would still mount, silently.
 # nofail keeps a headless Pi booting when the disk is missing rather than dropping to an
-# emergency shell that needs a keyboard attached; the containers then start against an empty
-# directory, which the disk-space and container alerts surface instead.
+# emergency shell that needs a keyboard attached. nofail also drops the mount's ordering before
+# Docker, so docker-waits-for-mounts.service brings it back: Docker waits for the three mounts
+# here and still starts without one. The containers then start against an empty directory, which
+# jelly-stack-mount-missing pages; mount-watchdog.sh restarts them once the disk is mounted.
 # noatime already implies nodiratime, so only noatime is set.
 UUID=<media-disk-uuid>  /mnt/media  ext4  defaults,noatime,nofail,x-systemd.device-timeout=30  0  2
 

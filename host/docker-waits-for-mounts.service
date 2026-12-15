@@ -1,0 +1,29 @@
+# -------------------------------------------------------
+# Jelly Stack: Docker waits for the data mounts
+#
+# Makes Docker start only once the media disk and the two loop images have mounted, or have failed
+# to. The mounts are nofail, so nothing else orders Docker after them: after an unclean stop the
+# media disk's journal recovery can take longer than Docker's own start, and every container that
+# binds the disk then sees the empty folder under its mount point until it is restarted.
+# Wants and After, never Requires: Docker still starts when a disk is missing, so DNS, Grafana and
+# the alerts keep working, and jelly-stack-mount-missing pages. mount-watchdog.sh restarts any
+# container that still started before its disk.
+# -------------------------------------------------------
+
+[Unit]
+Description=Jellystack data mounts before Docker
+# The unit names of /mnt/media, /mnt/downloads and /mnt/jellyfin-config (systemd-escape --path).
+Wants=mnt-media.mount mnt-downloads.mount mnt-jellyfin\x2dconfig.mount
+After=mnt-media.mount mnt-downloads.mount mnt-jellyfin\x2dconfig.mount
+Before=docker.service
+
+[Service]
+# Starts once all three mount jobs have ended; it does nothing itself. RemainAfterExit keeps it
+# active, so a later restart of Docker does not wait again.
+Type=oneshot
+ExecStart=/bin/true
+RemainAfterExit=yes
+
+[Install]
+# Enabling it adds it to every start of Docker, at boot or by hand.
+WantedBy=docker.service
