@@ -1,0 +1,73 @@
+#!/bin/bash
+
+# -------------------------------------------------------
+# Local checks: helpers
+#
+# Sourced by check-local.sh. The functions use its FAILURES, SKIPPED, REQUIRE_TOOLS and
+# TMPDIR_LOCAL, and run from the repo root.
+# -------------------------------------------------------
+
+# Run one named check, printing PASS, or FAIL followed by the command's output.
+check() {
+  local name="$1"; shift
+  local out
+  if out="$("$@" 2>&1)"; then
+    echo "PASS  $name"
+  else
+    echo "FAIL  $name"
+    printf '%s\n' "$out" | sed 's/^/      /'
+    FAILURES=$(( FAILURES + 1 ))
+  fi
+}
+
+# Run a check only when its tool is on PATH. A missing tool is skipped, or fails
+# the run when REQUIRE_TOOLS names it.
+optional() {
+  local tool="$1"; shift
+  if command -v "$tool" >/dev/null 2>&1; then
+    check "$@"
+  elif [[ " $REQUIRE_TOOLS " == *" $tool "* ]]; then
+    echo "FAIL  $1: $tool is required but not on PATH"
+    FAILURES=$(( FAILURES + 1 ))
+  else
+    note_skip "$tool"
+  fi
+}
+
+# Add a missing tool to SKIPPED, once however many checks need it.
+note_skip() {
+  local have
+  for have in "${SKIPPED[@]}"; do
+    [[ "$have" == "$1" ]] && return
+  done
+  SKIPPED+=("$1")
+}
+
+# Print the first Python on PATH that can import yaml, or nothing.
+python_with_yaml() {
+  local py
+  for py in python3 python; do
+    if command -v "$py" >/dev/null 2>&1 && "$py" -c 'import yaml' >/dev/null 2>&1; then
+      echo "$py"
+      return
+    fi
+  done
+}
+
+# promtool on the PromQL inside Grafana's alert rules, which a Python with PyYAML extracts first.
+# A missing promtool is named alone; PyYAML only when promtool is there.
+promql_rules() {
+  local py
+  if ! command -v promtool >/dev/null 2>&1; then
+    note_skip promtool
+    return
+  fi
+  py="$(python_with_yaml)"
+  if [[ -z "$py" ]]; then
+    note_skip PyYAML
+    return
+  fi
+  check "promtool check rules (Grafana PromQL)" bash -c \
+    '"$1" scripts/ci/extract-queries.py grafana/provisioning/alerting/rules.yaml prometheus > "$2" && promtool check rules "$2"' \
+    _ "$py" "$TMPDIR_LOCAL/promql-rules.yml"
+}
