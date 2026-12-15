@@ -74,7 +74,8 @@ The files in `host/` belong to the host, not to a container: no service mounts t
 configuration. `host/cron.d/jelly-stack` holds the cron jobs, which run the scripts from
 `/srv/jelly-stack/host/`; it is installed as `/etc/cron.d/jelly-stack`. A host that still runs
 the jobs from root's crontab uses the same lines without the `root` field.
-`host/update-firewall.service` is installed as a systemd unit. `host/fstab.example` is a
+`host/update-firewall.service`, `host/update-release-recover.service` and
+`host/docker-waits-for-mounts.service` are installed as systemd units. `host/fstab.example` is a
 reference copy: compare it with `/etc/fstab` before changing either.
 `scripts/check-consistency.sh` checks the cron file's form, that every script cron or the unit
 runs is tracked with its executable bit, and that every host log has a Promtail target.
@@ -91,6 +92,8 @@ firewall, including the boot unit's, also serialises on `/run/jelly-stack-firewa
 | 06:00 | `update-host.sh`: apt upgrade |
 | Every 3 minutes | `squid-watchdog.sh` |
 | Every 5 minutes | `pihole-exporter-watchdog.sh` and the cron heartbeat |
+| Every 5 minutes, at :01, :06 and so on | `mount-watchdog.sh`: restarts a container that sees the empty folder under a data mount instead of the disk, with an `[ERROR]` that pages |
+| Boot and Docker start | `docker-waits-for-mounts.service` holds Docker back until the media disk and the two loop images have mounted, or have failed to |
 | Boot and Docker restart | `update-firewall.service` rebuilds the `DOCKER-USER` rules |
 | Boot | `update-release-recover.service` finishes or undoes an install a power cut stopped |
 

@@ -58,6 +58,12 @@
 # stays silent unless it acts. Shares the update lock for the reason the Squid watchdog does.
 */5 * * * * root flock -n /var/lock/jelly-stack-docker.lock /srv/jelly-stack/host/pihole-exporter-watchdog.sh
 
+# Mount watchdog every 5 minutes, one minute after the Pi-hole exporter watchdog so the two do not
+# meet on the lock; it writes its own mount-watchdog.log and stays silent unless it restarts a
+# container that sees the empty folder under a data mount. Shares the update lock for the reason
+# the Squid watchdog does.
+1-59/5 * * * * root flock -n /var/lock/jelly-stack-docker.lock /srv/jelly-stack/host/mount-watchdog.sh
+
 # Heartbeat for jelly-stack-cron-canary, which pages when no heartbeat line
 # (job="jelly-stack-cron", script="cron-canary") has been logged in 15 minutes. The % are
 # escaped because cron reads a bare one as a newline and truncates the command there.

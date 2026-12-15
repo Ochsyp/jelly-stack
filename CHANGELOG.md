@@ -8,6 +8,22 @@ names it under `### Migration`.
 
 ## [Unreleased]
 
+### Fixed
+
+- After an unclean stop the media disk can mount after Docker has started its containers, and
+  every container that binds it then sees the empty folder under the mount point: Jellyfin plays
+  nothing until the containers are restarted by hand. Two parts fix this:
+  - `host/docker-waits-for-mounts.service` makes Docker wait for `/mnt/media`, `/mnt/downloads`
+    and `/mnt/jellyfin-config` at boot, or until each mount has failed. Docker still starts
+    without a disk, so DNS, Grafana and the alerts keep working.
+  - `host/mount-watchdog.sh`, from cron every 5 minutes, restarts a container that still sees
+    the empty folder under a data mount the host has mounted, and logs an `[ERROR]`, so
+    `jelly-stack-cron-error` pages. A disk that is not mounted at all is left to
+    `jelly-stack-mount-missing`. A container is restarted at most once in 30 minutes.
+  - Promtail ships `/var/log/mount-watchdog.log` under `job="jelly-stack-cron"`.
+  - `docs/bootstrap.md` installs and enables the new unit in step 7.7 and removes it in the
+    Rollback; `docs/releases.md` lists it among the files on the host.
+
 ## [2.0.0] - 2026-12-09
 
 A major release: a host on image-backup 2.x needs a step by hand before it installs it (see

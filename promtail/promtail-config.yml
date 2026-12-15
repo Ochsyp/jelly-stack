@@ -92,6 +92,13 @@ scrape_configs:
           job: jelly-stack-cron
           script: pihole-exporter-watchdog
           __path__: /host-logs/pihole-exporter-watchdog.log
+      # Silent while every container sees its disks; every line is a restart or a failed one.
+      - targets:
+          - localhost
+        labels:
+          job: jelly-stack-cron
+          script: mount-watchdog
+          __path__: /host-logs/mount-watchdog.log
       # The release updater, nightly at 04:57 and by hand; see host/update-release.sh.
       - targets:
           - localhost

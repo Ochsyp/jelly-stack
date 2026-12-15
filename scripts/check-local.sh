@@ -4,9 +4,9 @@
 # Local config checks
 #
 # Runs every config check that needs no container: shell syntax, JSON, cross-file
-# consistency, the firewall, updater, preflight, install, guards and bootstrap helper harnesses,
-# plus ShellCheck, yamllint, Compose, promtool, Loki and actionlint when they are on PATH. CI runs
-# it too, beside
+# consistency, the firewall, updater, preflight, install, guards, mount watchdog and bootstrap
+# helper harnesses, plus ShellCheck, yamllint, Compose, promtool, Loki and actionlint when they
+# are on PATH. CI runs it too, beside
 # the checks this machine cannot run (nginx, Squid, Promtail, blackbox, LogQL, systemd, Grafana
 # and the preflight on real Docker).
 # Exits 1 on a failure.
@@ -100,6 +100,9 @@ check "preflight harness" bash scripts/ci/preflight-test.sh
 check "install harness" bash scripts/ci/apply-test.sh
 # The other jobs stand still while an install of a release is unfinished.
 check "guards harness" bash scripts/ci/guards-test.sh
+# The mount watchdog against a stub Docker and made-up mount tables, and the unit that makes
+# Docker wait for the data mounts.
+check "mount watchdog harness" bash scripts/ci/mount-watchdog-test.sh
 # The bootstrap runbook's helpers on made-up files and against stubs.
 check "bootstrap helpers harness" bash scripts/ci/bootstrap-helpers-test.sh
 
