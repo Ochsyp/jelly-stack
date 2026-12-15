@@ -22,6 +22,11 @@ names it under `### Migration`.
   `docker inspect` line, the kernel's mount tables, one `[ERROR]` and one restart of that
   container only, the healed mount and a silent second run. Nothing changes on the host.
 
+### Changed
+
+- README: the Theme Songs plugin downloads nothing on purpose; a `theme.mp3` in a show's
+  folder still plays.
+
 ### Fixed
 
 - After an unclean stop the media disk can mount after Docker has started its containers, and

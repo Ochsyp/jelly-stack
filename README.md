@@ -24,6 +24,10 @@ track `:latest` and are re-pulled nightly.
 | Network and access | Cloudflare tunnel, Squid egress proxy, nginx reverse proxy, Pi-hole DNS |
 | Monitoring | Prometheus, blackbox, node and Pi-hole exporters, cAdvisor, Loki, Promtail, Grafana |
 
+Jellyfin's Theme Songs plugin downloads nothing on purpose: its URL template is left empty,
+because the stack allows no outside host for theme songs. A `theme.mp3` placed in a show's
+folder still plays.
+
 ## Architecture at a glance
 
 - **Three networks.** `jelly_internal` (the apps) and `monitoring` are `internal: true`;
