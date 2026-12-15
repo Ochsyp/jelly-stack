@@ -51,9 +51,15 @@ jobs:
         with:
           persist-credentials: false
       # Without the locale bash falls back to C without a word, and this job would test nothing.
-      # grep reads the whole list: under the step's pipefail, grep -q could end locale -a early.
       - name: en_US.UTF-8 is installed
         run: locale -a | grep -ixE 'en_US\.utf-?8'
+      # The same pinned ShellCheck and yamllint as lint: the runner's own ShellCheck is older and
+      # warns where the pinned one does not.
+      - name: Install yamllint and ShellCheck
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet yamllint==1.38.0 shellcheck-py==0.11.0.1
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
       - name: check-local.sh under en_US.UTF-8
         run: bash scripts/check-local.sh
 

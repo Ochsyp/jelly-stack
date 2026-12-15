@@ -59,7 +59,7 @@ expect "loading prints nothing" "$(bash -c '. "$1" 2>&1' _ "$HELPERS")" ""
 # In C order, so the sort pins it: other locales put G among the lower-case names.
 WANT_FUNCS="G acl_values fw_closed grafana_rules held mask prom_query prom_targets snap_targets stale_mounts substance with_host"
 expect "it defines the runbook's helpers and no others" \
-  "$(bash -c '. "$1"; compgen -A function | sort | tr "\n" " "' _ "$HELPERS")" "$WANT_FUNCS "
+  "$(bash -c '. "$1"; compgen -A function | LC_ALL=C sort | tr "\n" " "' _ "$HELPERS")" "$WANT_FUNCS "
 expect "its work folders" "$WORK $BAK" "$HOME/jelly-bootstrap /root/jelly-bootstrap"
 
 # =======================================================

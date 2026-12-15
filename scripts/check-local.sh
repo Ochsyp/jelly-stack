@@ -8,7 +8,8 @@
 # helper harnesses, plus ShellCheck, yamllint, Compose, promtool, Loki and actionlint when they
 # are on PATH. CI runs it too, beside
 # the checks this machine cannot run (nginx, Squid, Promtail, blackbox, LogQL, systemd, Grafana
-# and the preflight and the mount watchdog on real Docker).
+# and the preflight and the mount watchdog on real Docker), and once more under en_US.UTF-8 in
+# its locale job.
 # Exits 1 on a failure.
 # -------------------------------------------------------
 
