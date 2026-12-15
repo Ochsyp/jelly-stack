@@ -3,7 +3,7 @@
 # -------------------------------------------------------
 # Guards harness
 #
-# Runs update-containers.sh and the two watchdogs once each from a copy whose fixed paths point
+# Runs update-containers.sh and the three watchdogs once each from a copy whose fixed paths point
 # into a scratch folder, against stubs for docker, flock and curl. With an unfinished install of
 # the release updater, the container update logs an [ERROR] and the watchdogs stay silent, and
 # none of them calls Docker; without one, each goes on to Docker. Needs no root and no Docker.
@@ -54,7 +54,7 @@ run_once() {
   RC=$?
 }
 
-for script in update-containers.sh squid-watchdog.sh pihole-exporter-watchdog.sh; do
+for script in update-containers.sh squid-watchdog.sh pihole-exporter-watchdog.sh mount-watchdog.sh; do
   copy_of "$script"
   log="$S/log/${script%.sh}.log"
 
