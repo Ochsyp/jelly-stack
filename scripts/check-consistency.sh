@@ -672,6 +672,22 @@ selftest "a broken compare link names both forms" \
   "$SCRATCH/CHANGELOG.md: no link '[1.0.1]: .../releases/tag/v1.0.1' or '[1.0.1]: .../compare/vW...v1.0.1'" \
   "$(version_problems "$SCRATCH/VERSION" "$SCRATCH/CHANGELOG.md")"
 
+# youtube-worker's stop grace period: youtube-manager asks for 60 s, because Docker's default of
+# 10 s can cut off a copy into the library or the database snapshot. Print the stop_grace_period
+# of service $2 in Compose file $1, or nothing; another service's line never counts.
+stop_grace_of() {
+  awk -v svc="  $2:" '$0 == svc { f = 1; next } /^[^ #]/ || /^  [^ #]/ { f = 0 }
+    f && /^    stop_grace_period:/ { v = $2; gsub(/^["\047]|["\047]$/, "", v); print v }' "$1"
+}
+printf '%s\n' 'services:' '  youtube-worker:' '    image: x' '    # a comment' '    stop_grace_period: 60s' \
+  '  other:' '    stop_grace_period: 5s' 'volumes:' > "$SCRATCH/compose-with.yml"
+selftest "stop_grace_of reads the service's own line" 60s "$(stop_grace_of "$SCRATCH/compose-with.yml" youtube-worker)"
+printf '%s\n' 'services:' '  youtube-worker:' '    image: x' '  other:' '    stop_grace_period: 5s' > "$SCRATCH/compose-without.yml"
+selftest "stop_grace_of ignores another service's line" "" "$(stop_grace_of "$SCRATCH/compose-without.yml" youtube-worker)"
+printf '%s\n' 'services:' '  youtube-worker:' '    stop_grace_period: "60s"' > "$SCRATCH/compose-quoted.yml"
+selftest "stop_grace_of reads a quoted value" 60s "$(stop_grace_of "$SCRATCH/compose-quoted.yml" youtube-worker)"
+expect_equal "docker-compose.yml youtube-worker stop_grace_period" "$(stop_grace_of docker-compose.yml youtube-worker)" 60s
+
 CHECKS=$(( CHECKS + 1 ))
 while read -r problem; do
   [[ -z "$problem" ]] || fail "$problem"
