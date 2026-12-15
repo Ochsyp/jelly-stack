@@ -4,9 +4,9 @@
 # Local config checks
 #
 # Runs every config check that needs no container: shell syntax, JSON, cross-file
-# consistency, the firewall, updater, preflight, install, guards, mount watchdog and bootstrap
-# helper harnesses, plus ShellCheck, yamllint, Compose, promtool, Loki and actionlint when they
-# are on PATH. CI runs it too, beside
+# consistency, the firewall, updater, preflight, install, guards, mount watchdog, bootstrap
+# helper and check-local skip harnesses, plus ShellCheck, yamllint, Compose, promtool, Loki and
+# actionlint when they are on PATH. CI runs it too, beside
 # the checks this machine cannot run (nginx, Squid, Promtail, blackbox, LogQL, systemd, Grafana
 # and the preflight and the mount watchdog on real Docker), and once more under en_US.UTF-8 in
 # its locale job.
@@ -29,9 +29,10 @@ SKIPPED=()
 TMPDIR_LOCAL="$(mktemp -d)"
 trap 'rm -rf "$TMPDIR_LOCAL"' EXIT
 
-# The helpers below; scripts/ci/check-local-skip-test.sh tests how they record what is missing.
+# The helpers live in check-local-lib.sh; scripts/ci/check-local-skip-test.sh tests them. Without
+# them every check would fail uncounted and the run would pass.
 # shellcheck source=scripts/check-local-lib.sh
-. scripts/check-local-lib.sh
+. scripts/check-local-lib.sh || { echo "FAIL  scripts/check-local-lib.sh cannot be loaded"; exit 1; }
 
 # An empty file list would make every check below pass on nothing.
 git rev-parse --is-inside-work-tree >/dev/null 2>&1 || { echo "FAIL  git cannot list this tree"; exit 1; }

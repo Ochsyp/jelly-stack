@@ -68,7 +68,7 @@ run() {
   )
 }
 
-[[ -r "$LIB" ]] || fail "scripts/check-local-lib.sh is there"
+if [[ -r "$LIB" ]]; then pass "scripts/check-local-lib.sh is there"; else fail "scripts/check-local-lib.sh is there"; fi
 
 expect "the same tool twice is named once" \
   "$(run "$NONE" 'optional loki "a" loki; optional loki "b" loki')" "loki|0|"
@@ -84,6 +84,12 @@ expect "promtool present without PyYAML names PyYAML" \
   "$(run "$NOYAML" 'promql_rules')" "PyYAML|0|"
 expect "promtool and PyYAML present run the check" \
   "$(run "$ALL" 'promql_rules')" "|0|PASS  promtool check rules (Grafana PromQL)"
+
+# check-local.sh itself records through the helpers, so its line cannot name a tool twice again.
+expect "check-local.sh never adds to SKIPPED by hand" \
+  "$(grep -c 'SKIPPED+=' "$ROOT/scripts/check-local.sh")" 0
+expect "check-local.sh runs promql_rules" \
+  "$(grep -cx 'promql_rules' "$ROOT/scripts/check-local.sh")" 1
 
 echo
 if (( FAILURES )); then
