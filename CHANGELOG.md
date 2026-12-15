@@ -23,6 +23,10 @@ names it under `### Migration`.
   - Promtail ships `/var/log/mount-watchdog.log` under `job="jelly-stack-cron"`.
   - `docs/bootstrap.md` installs and enables the new unit in step 7.7 and removes it in the
     Rollback; `docs/releases.md` lists it among the files on the host.
+- The bootstrap helpers harness failed one case under a locale that sorts unlike C, such as
+  `en_US.UTF-8`: it sorted the helper names with the caller's collation but compared them with
+  a list in C order. It now sorts them in C order, and `scripts/check-local.sh` runs the harness
+  once more under `en_US.UTF-8` where that locale is installed. Nothing changes on the host.
 
 ## [2.0.0] - 2026-12-09
 
