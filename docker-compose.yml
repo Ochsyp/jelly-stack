@@ -181,6 +181,9 @@ services:
       timeout: 10s
       retries: 3
       start_period: 120s
+    # youtube-manager's own advice: filing a large file to a slow disk can outlast Docker's
+    # default of 10 s, and a copy cut short is redone at the next start.
+    stop_grace_period: 60s
     <<: *defaults
 
   # Mints the PO tokens YouTube requires before it will offer its full DASH

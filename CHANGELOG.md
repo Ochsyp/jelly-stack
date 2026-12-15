@@ -36,6 +36,10 @@ names it under `### Migration`.
   once more under `en_US.UTF-8` where that locale is installed; it reads the locale list
   before searching it, because under `pipefail` an early-exiting `grep -q` could skip that run.
   Nothing changes on the host.
+- `youtube-worker` gets 60 seconds to stop (`stop_grace_period: 60s`), as youtube-manager
+  advises: Docker's default of 10 seconds can cut off a copy into the library or the database
+  snapshot. `scripts/check-consistency.sh` keeps the line. The nightly install recreates the
+  worker once; nothing to do by hand.
 
 ## [2.0.0] - 2026-12-09
 
