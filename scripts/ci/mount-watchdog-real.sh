@@ -17,7 +17,8 @@ set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 SCRIPT="$ROOT/host/mount-watchdog.sh"
-# The Debian 12 image the updater job already pins, so the check adds no image of its own.
+# The Debian 12 image the updater job already pins, so the check adds no image of its own;
+# check-consistency.sh keeps the two pins equal.
 IMAGE='debian:12@sha256:268fb24c39bca92d326dd83ea3abebe4a3f7751c804ffef23bb6d857dd343ff8'
 
 FAILURES=0
@@ -124,6 +125,8 @@ begin "after: the container sees the tmpfs"
 end
 
 begin "second run: silent"
+# Without its cooldown file, a container that still saw the empty folder would be restarted again.
+rm -f -- "$S/run/mount-watchdog.restarted"/*
 lines="$(wc -l < "$LOG")"
 bash "$S/watchdog.sh" >/dev/null 2>&1; rc=$?
 (( rc == 0 )) || fail "exit $rc"
