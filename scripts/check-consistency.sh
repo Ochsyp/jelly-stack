@@ -708,6 +708,18 @@ expect_equal "debian:12 digest in mount-watchdog-real.sh and validate.yml" \
   "$(grep -oE 'debian:12@sha256:[0-9a-f]{64}' scripts/ci/mount-watchdog-real.sh | sort -u)" \
   "$(grep -oE 'debian:12@sha256:[0-9a-f]{64}' .github/workflows/validate.yml | sort -u)"
 
+# Each real-Docker check runs once in the runner's locale and once under en_US.UTF-8. sudo drops
+# LC_ALL from the environment, so only `sudo env "LC_ALL=..."` carries it to the script.
+for script in preflight-real.sh mount-watchdog-real.sh; do
+  expect_equal "validate.yml: $script runs once in the runner's locale" \
+    "$(grep -cxF "        run: sudo env \"PATH=\$PATH\" bash scripts/ci/$script" .github/workflows/validate.yml)" 1
+  expect_equal "validate.yml: $script runs once with sudo env passing LC_ALL=en_US.UTF-8" \
+    "$(grep -cxF "        run: sudo env \"LC_ALL=en_US.UTF-8\" \"PATH=\$PATH\" bash scripts/ci/$script" \
+         .github/workflows/validate.yml)" 1
+  expect_equal "validate.yml: every run of $script is one of those two" \
+    "$(grep -c "scripts/ci/$script" .github/workflows/validate.yml)" 2
+done
+
 if (( FAILED )); then
   exit 1
 fi

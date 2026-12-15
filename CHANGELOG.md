@@ -13,6 +13,10 @@ names it under `### Migration`.
 - CI runs `scripts/check-local.sh` a second time under `en_US.UTF-8`, in a job of its own
   (`locale`), so a test that depends on C sort order fails in CI too. The job fails if the
   runner lacks that locale. Nothing changes on the host.
+- CI's `preflight` job runs the preflight and the mount watchdog on real Docker a second time
+  under `en_US.UTF-8`, passed through `sudo env`, after a check that the runner has that locale;
+  on the host, cron can hand both scripts the system locale. `scripts/check-consistency.sh`
+  checks that each script runs once in each locale. Nothing changes on the host.
 - CI runs `host/mount-watchdog.sh` against a real container whose bind went stale
   (`scripts/ci/mount-watchdog-real.sh`, in the `preflight` job). It checks the real
   `docker inspect` line, the kernel's mount tables, one `[ERROR]` and one restart of that

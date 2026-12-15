@@ -206,3 +206,17 @@ jobs:
         if: ${{ !cancelled() }}
         timeout-minutes: 5
         run: sudo env "PATH=$PATH" bash scripts/ci/mount-watchdog-real.sh
+      # Both again under en_US.UTF-8: on the Pi cron can hand the host scripts the system locale,
+      # and the runner's own sorts as C does. sudo drops LC_ALL unless env passes it on.
+      - name: en_US.UTF-8 is installed
+        id: en-us
+        if: ${{ !cancelled() }}
+        run: locale -a | grep -ixE 'en_US\.utf-?8'
+      - name: Preflight on real Docker under en_US.UTF-8
+        # Without the locale bash only warns and carries on in C, so the step would pass untested.
+        if: ${{ !cancelled() && steps.en-us.outcome == 'success' }}
+        run: sudo env "LC_ALL=en_US.UTF-8" "PATH=$PATH" bash scripts/ci/preflight-real.sh
+      - name: Mount watchdog on real Docker under en_US.UTF-8
+        if: ${{ !cancelled() && steps.en-us.outcome == 'success' }}
+        timeout-minutes: 5
+        run: sudo env "LC_ALL=en_US.UTF-8" "PATH=$PATH" bash scripts/ci/mount-watchdog-real.sh
