@@ -46,11 +46,12 @@ jobs:
     timeout-minutes: 20
     env:
       LC_ALL: en_US.UTF-8
+      REQUIRE_TOOLS: shellcheck yamllint
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # Without the locale bash falls back to C without a word, and this job would test nothing.
+      # Without the locale bash only warns and carries on in C, and this job would pass untested.
       - name: en_US.UTF-8 is installed
         run: locale -a | grep -ixE 'en_US\.utf-?8'
       # The same pinned ShellCheck and yamllint as lint: the runner's own ShellCheck is older and

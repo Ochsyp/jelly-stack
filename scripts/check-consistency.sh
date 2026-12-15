@@ -679,10 +679,12 @@ done < <(version_problems VERSION CHANGELOG.md)
 
 # The lint and locale jobs install the same pinned yamllint and ShellCheck, so both run the same
 # checks; Dependabot bumps neither pin.
-expect_equal "validate.yml: one pin of yamllint and ShellCheck" \
-  "$(grep -oE 'yamllint==[0-9.]+ shellcheck-py==[0-9.]+' .github/workflows/validate.yml | sort -u | wc -l | tr -d ' ')" 1
-expect_equal "validate.yml: jobs that install yamllint and ShellCheck" \
-  "$(grep -cE 'yamllint==[0-9.]+ shellcheck-py==[0-9.]+' .github/workflows/validate.yml)" 2
+for pkg in yamllint shellcheck-py; do
+  expect_equal "validate.yml: one pin of $pkg" \
+    "$(grep -oE "$pkg==[0-9.]+" .github/workflows/validate.yml | sort -u | wc -l | tr -d ' ')" 1
+  expect_equal "validate.yml: jobs that install $pkg" \
+    "$(grep -cE "$pkg==[0-9.]+" .github/workflows/validate.yml)" 2
+done
 
 # The real-Docker watchdog check reuses the updater job's Debian image; Dependabot bumps neither
 # pin, so a hand bump of one must take the other along.
