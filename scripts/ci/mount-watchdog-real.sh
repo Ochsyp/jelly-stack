@@ -65,19 +65,6 @@ for line in "LOGFILE=\"$S/log/mount-watchdog.log\"" "RESTARTED=\"$S/run/mount-wa
   grep -qxF -- "$line" "$S/watchdog.sh" || fail "host/mount-watchdog.sh has no line to point at the scratch folder: ${line%%=*}"
 done
 LOG="$S/log/mount-watchdog.log"
-# PROOF ONLY, removed before merge: WATCHDOG_BREAK=pid|device breaks the copy, so every check
-# that depends on it must fail.
-if [[ -n "${WATCHDOG_BREAK:-}" ]]; then
-  w="$(<"$S/watchdog.sh")"
-  case "$WATCHDOG_BREAK" in
-    pid) b="${w//'{{$p}}'/'{{"0"}}'}" ;;
-    device) b="${w//'"$(holding_dev "$PROC/1/mountinfo" "$src")"'/'"$have"'}" ;;
-    *) b="$w" ;;
-  esac
-  [[ "$b" != "$w" ]] || { echo "BREAK $WATCHDOG_BREAK did not apply"; exit 2; }
-  printf '%s\n' "$b" > "$S/watchdog.sh"
-  echo "BREAK $WATCHDOG_BREAK applied"
-fi
 INSPECT="$(sed -n "s/^INSPECT='\(.*\)'\$/\1/p" "$S/watchdog.sh")"
 [[ -n "$INSPECT" ]] || fail 'host/mount-watchdog.sh has no INSPECT line'
 (( FAILURES == 0 )) || finish
@@ -123,7 +110,7 @@ other_before="$(started "$OTHER_C")"
 begin "first run: one [ERROR], and only the stale container restarted"
 bash "$S/watchdog.sh" >/dev/null 2>&1; rc=$?
 (( rc == 0 )) || fail "exit $rc"
-errors="$(grep -c '^\[ERROR\]' "$LOG" 2>/dev/null)"
+errors="$(grep -c '^\[ERROR\]' "$LOG" 2>/dev/null)"; errors="${errors:-0}"
 [[ "$errors" == 1 ]] || fail "$errors [ERROR] lines"
 grep -qF "$STALE_C sees the empty folder under $S/data at /data instead of the disk; restarting it." "$LOG" \
   || fail 'no [ERROR] naming the container and its bind'

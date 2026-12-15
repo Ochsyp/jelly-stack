@@ -179,13 +179,3 @@ jobs:
       - name: Mount watchdog on real Docker
         timeout-minutes: 5
         run: sudo env "PATH=$PATH" bash scripts/ci/mount-watchdog-real.sh
-      # PROOF ONLY, removed before merge: the check must fail on two broken watchdogs.
-      - name: Proof, the check fails on broken watchdogs
-        timeout-minutes: 5
-        run: |
-          for b in pid device; do
-            rc=0
-            sudo env "PATH=$PATH" WATCHDOG_BREAK="$b" bash scripts/ci/mount-watchdog-real.sh || rc=$?
-            if [ "$rc" -ne 1 ]; then echo "::error::WATCHDOG_BREAK=$b ended with $rc, not 1"; exit 1; fi
-            echo "WATCHDOG_BREAK=$b failed as it must"
-          done
