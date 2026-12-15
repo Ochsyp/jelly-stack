@@ -174,3 +174,10 @@ jobs:
           persist-credentials: false
       - name: Preflight on real Docker
         run: sudo env "PATH=$PATH" bash scripts/ci/preflight-real.sh
+      # The harness checks the watchdog against a stub; this checks the real docker inspect,
+      # mount tables and restart it relies on.
+      - name: Mount watchdog on real Docker
+        # Also after a failed preflight, so one failure cannot hide the other.
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
+        run: sudo env "PATH=$PATH" bash scripts/ci/mount-watchdog-real.sh

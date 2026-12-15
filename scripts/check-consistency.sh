@@ -677,6 +677,12 @@ while read -r problem; do
   [[ -z "$problem" ]] || fail "$problem"
 done < <(version_problems VERSION CHANGELOG.md)
 
+# The real-Docker watchdog check reuses the updater job's Debian image; Dependabot bumps neither
+# pin, so a hand bump of one must take the other along.
+expect_equal "debian:12 digest in mount-watchdog-real.sh and validate.yml" \
+  "$(grep -oE 'debian:12@sha256:[0-9a-f]{64}' scripts/ci/mount-watchdog-real.sh | sort -u)" \
+  "$(grep -oE 'debian:12@sha256:[0-9a-f]{64}' .github/workflows/validate.yml | sort -u)"
+
 if (( FAILED )); then
   exit 1
 fi

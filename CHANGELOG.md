@@ -8,6 +8,13 @@ names it under `### Migration`.
 
 ## [Unreleased]
 
+### Added
+
+- CI runs `host/mount-watchdog.sh` against a real container whose bind went stale
+  (`scripts/ci/mount-watchdog-real.sh`, in the `preflight` job). It checks the real
+  `docker inspect` line, the kernel's mount tables, one `[ERROR]` and one restart of that
+  container only, the healed mount and a silent second run. Nothing changes on the host.
+
 ### Fixed
 
 - After an unclean stop the media disk can mount after Docker has started its containers, and

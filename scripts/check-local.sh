@@ -8,7 +8,7 @@
 # helper harnesses, plus ShellCheck, yamllint, Compose, promtool, Loki and actionlint when they
 # are on PATH. CI runs it too, beside
 # the checks this machine cannot run (nginx, Squid, Promtail, blackbox, LogQL, systemd, Grafana
-# and the preflight on real Docker).
+# and the preflight and the mount watchdog on real Docker).
 # Exits 1 on a failure.
 # -------------------------------------------------------
 
@@ -140,7 +140,7 @@ echo
 if (( ${#SKIPPED[@]} )); then
   echo "Skipped, not installed here: ${SKIPPED[*]}"
 fi
-echo "CI only: nginx -t, squid -k parse, promtail -dry-run, blackbox --config.check, LogQL format_query, systemd-analyze verify, Grafana smoke test, preflight on real Docker."
+echo "CI only: nginx -t, squid -k parse, promtail -dry-run, blackbox --config.check, LogQL format_query, systemd-analyze verify, Grafana smoke test, preflight and mount watchdog on real Docker."
 if (( FAILURES )); then
   echo "$FAILURES check(s) failed."
   exit 1
