@@ -26,7 +26,9 @@ names it under `### Migration`.
 - The bootstrap helpers harness failed one case under a locale that sorts unlike C, such as
   `en_US.UTF-8`: it sorted the helper names with the caller's collation but compared them with
   a list in C order. It now sorts them in C order, and `scripts/check-local.sh` runs the harness
-  once more under `en_US.UTF-8` where that locale is installed. Nothing changes on the host.
+  once more under `en_US.UTF-8` where that locale is installed; it reads the locale list
+  before searching it, because under `pipefail` an early-exiting `grep -q` could skip that run.
+  Nothing changes on the host.
 
 ## [2.0.0] - 2026-12-09
 
