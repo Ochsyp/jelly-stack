@@ -43,6 +43,9 @@ names it under `### Migration`.
   advises: Docker's default of 10 seconds can cut off a copy into the library or the database
   snapshot. `scripts/check-consistency.sh` keeps the line. The nightly install recreates the
   worker once; nothing to do by hand.
+- `scripts/check-local.sh` names each tool it could not find once in its "Skipped" line, and
+  names PyYAML only when promtool is there. Its helpers move to `scripts/check-local-lib.sh`,
+  which a new harness tests. Nothing changes on the host.
 
 ## [2.0.0] - 2026-12-09
 

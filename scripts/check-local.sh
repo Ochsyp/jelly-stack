@@ -29,43 +29,9 @@ SKIPPED=()
 TMPDIR_LOCAL="$(mktemp -d)"
 trap 'rm -rf "$TMPDIR_LOCAL"' EXIT
 
-# Run one named check, printing PASS, or FAIL followed by the command's output.
-check() {
-  local name="$1"; shift
-  local out
-  if out="$("$@" 2>&1)"; then
-    echo "PASS  $name"
-  else
-    echo "FAIL  $name"
-    printf '%s\n' "$out" | sed 's/^/      /'
-    FAILURES=$(( FAILURES + 1 ))
-  fi
-}
-
-# Run a check only when its tool is on PATH. A missing tool is skipped, or fails
-# the run when REQUIRE_TOOLS names it.
-optional() {
-  local tool="$1"; shift
-  if command -v "$tool" >/dev/null 2>&1; then
-    check "$@"
-  elif [[ " $REQUIRE_TOOLS " == *" $tool "* ]]; then
-    echo "FAIL  $1: $tool is required but not on PATH"
-    FAILURES=$(( FAILURES + 1 ))
-  else
-    SKIPPED+=("$tool")
-  fi
-}
-
-# Print the first Python on PATH that can import yaml, or nothing.
-python_with_yaml() {
-  local py
-  for py in python3 python; do
-    if command -v "$py" >/dev/null 2>&1 && "$py" -c 'import yaml' >/dev/null 2>&1; then
-      echo "$py"
-      return
-    fi
-  done
-}
+# The helpers below; scripts/ci/check-local-skip-test.sh tests how they record what is missing.
+# shellcheck source=scripts/check-local-lib.sh
+. scripts/check-local-lib.sh
 
 # An empty file list would make every check below pass on nothing.
 git rev-parse --is-inside-work-tree >/dev/null 2>&1 || { echo "FAIL  git cannot list this tree"; exit 1; }
@@ -106,6 +72,8 @@ check "guards harness" bash scripts/ci/guards-test.sh
 check "mount watchdog harness" bash scripts/ci/mount-watchdog-test.sh
 # The bootstrap runbook's helpers on made-up files and against stubs.
 check "bootstrap helpers harness" bash scripts/ci/bootstrap-helpers-test.sh
+# How this script records the tools it could not find.
+check "check-local skip harness" bash scripts/ci/check-local-skip-test.sh
 # Again under a locale that sorts unlike C (C.UTF-8 sorts as C does), so a check that needs C
 # order fails here and not only on a machine with another locale.
 # The list is read first: under pipefail, grep -q could end locale -a early and skip the check.
@@ -113,7 +81,7 @@ LOCALES="$(locale -a 2>/dev/null)"
 if grep -qixE 'en_US\.utf-?8' <<< "$LOCALES"; then
   check "bootstrap helpers harness under en_US.UTF-8" env LC_ALL=en_US.UTF-8 bash scripts/ci/bootstrap-helpers-test.sh
 else
-  SKIPPED+=("locale en_US.UTF-8")
+  note_skip "locale en_US.UTF-8"
 fi
 
 optional shellcheck "ShellCheck" shellcheck -x -S warning "${SCRIPTS[@]}"
@@ -126,14 +94,7 @@ optional docker-compose "compose config" docker-compose --env-file .env.example 
 optional docker-compose "image-backup mask" bash -c 'set -o pipefail; docker-compose --env-file .env.example --profile "*" config --format json | python3 scripts/ci/check-image-mask.py'
 
 optional promtool "promtool check config" promtool check config prometheus/prometheus.yml
-PY="$(python_with_yaml)"
-if command -v promtool >/dev/null 2>&1 && [[ -n "$PY" ]]; then
-  check "promtool check rules (Grafana PromQL)" bash -c \
-    '"$1" scripts/ci/extract-queries.py grafana/provisioning/alerting/rules.yaml prometheus > "$2" && promtool check rules "$2"' \
-    _ "$PY" "$TMPDIR_LOCAL/promql-rules.yml"
-else
-  SKIPPED+=("promtool+PyYAML")
-fi
+promql_rules
 
 optional loki "loki -verify-config" loki -config.file=loki/loki-config.yml -verify-config
 
