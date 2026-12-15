@@ -107,7 +107,9 @@ check "mount watchdog harness" bash scripts/ci/mount-watchdog-test.sh
 check "bootstrap helpers harness" bash scripts/ci/bootstrap-helpers-test.sh
 # Again under a locale that sorts unlike C (C.UTF-8 sorts as C does), so a check that needs C
 # order fails here and not only on a machine with another locale.
-if locale -a 2>/dev/null | grep -qixE 'en_US\.utf-?8'; then
+# The list is read first: under pipefail, grep -q could end locale -a early and skip the check.
+LOCALES="$(locale -a 2>/dev/null)"
+if grep -qixE 'en_US\.utf-?8' <<< "$LOCALES"; then
   check "bootstrap helpers harness under en_US.UTF-8" env LC_ALL=en_US.UTF-8 bash scripts/ci/bootstrap-helpers-test.sh
 else
   SKIPPED+=("locale en_US.UTF-8")
