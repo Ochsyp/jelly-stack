@@ -8,6 +8,12 @@ names it under `### Migration`.
 
 ## [Unreleased]
 
+## [2.0.1] - 2026-12-18
+
+A patch release: the host installs it at night by itself, with nothing to do by hand. Its
+install puts the new unit `docker-waits-for-mounts.service` and the mount watchdog's cron line
+in place, as it does for every unit and cron file of a release.
+
 ### Added
 
 - CI runs `scripts/check-local.sh` a second time under `en_US.UTF-8`, in a job of its own
@@ -431,6 +437,7 @@ through the bootstrap in [docs/bootstrap.md](docs/bootstrap.md), which covers ev
 listed above. The deploy steps that stood here until then, one block per phase, are in this
 file's history.
 
-[Unreleased]: https://github.com/Ochsyp/jelly-stack/compare/v2.0.0...HEAD
+[Unreleased]: https://github.com/Ochsyp/jelly-stack/compare/v2.0.1...HEAD
+[2.0.1]: https://github.com/Ochsyp/jelly-stack/compare/v2.0.0...v2.0.1
 [2.0.0]: https://github.com/Ochsyp/jelly-stack/compare/v1.0.0...v2.0.0
 [1.0.0]: https://github.com/Ochsyp/jelly-stack/releases/tag/v1.0.0
