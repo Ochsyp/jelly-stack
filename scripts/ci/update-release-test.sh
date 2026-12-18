@@ -21,6 +21,40 @@ JSU_NIGHTLY_APPLY=0
 # shellcheck source=scripts/ci/update-release-lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/update-release-lib.sh"
 
+begin 'the stubs that hand on to the real tool work behind a wrapper first on PATH'
+# A wrapper as any shim or guard does it: it runs the first other tool of its name on PATH. With
+# it first on the caller's PATH, the harness records the wrapper as the real tool; called under
+# the updater's PATH, where the stub folder comes first, it must not find the stub again.
+mkdir -p "$SCRATCH/wrap"
+cat > "$SCRATCH/wrap/shim" <<'EOF'
+#!/bin/bash
+name="${0##*/}"
+self="$(cd "$(dirname "$0")" && pwd -P)"
+IFS=: read -ra dirs <<< "$PATH"
+for d in "${dirs[@]}"; do
+  [[ -n "$d" && -x "$d/$name" && "$(cd "$d" 2> /dev/null && pwd -P)" != "$self" ]] && exec "$d/$name" "$@"
+done
+echo "shim: no other $name on PATH" >&2
+exit 127
+EOF
+chmod +x "$SCRATCH/wrap/shim"
+for tool in rm chmod date sleep; do ln -s shim "$SCRATCH/wrap/$tool"; done
+# A second harness, sourced with the wrapper first; each stub must end well within its limit.
+# shellcheck disable=SC2016  # expanded by the inner bash
+PATH="$SCRATCH/wrap:$PATH" timeout 300 bash -c '
+  source "$1" > /dev/null 2>&1 || { echo "setup failed"; exit 0; }
+  run() { PATH="$BIN:$TOOL_PATH" timeout 10 "$@" > /dev/null 2>&1; }
+  : > "$SCRATCH/gone"; touch "$SCRATCH/mode"
+  run "$BIN/rm" -f "$SCRATCH/gone" && [[ ! -e "$SCRATCH/gone" ]] && echo rm-ok
+  run "$BIN/chmod" 0600 "$SCRATCH/mode" && [[ "$(stat -c %a "$SCRATCH/mode")" == 600 ]] && echo chmod-ok
+  run "$BIN/date" +%s && echo date-ok
+  run "$(cat "$SCRATCH/real-sleep-path")" 0.2 && [[ ! -e "$SCRATCH/sleep.log" ]] && echo sleep-ok
+' _ "$(dirname "${BASH_SOURCE[0]}")/update-release-lib.sh" > "$SCRATCH/out" 2>&1
+for tool in rm chmod date sleep; do
+  grep -qx "$tool-ok" "$SCRATCH/out" || fail "the $tool stub did not end, or ran the stub again, behind a $tool wrapper"
+done
+end
+
 begin '--status with nothing recorded'
 run_ur --status
 expect_rc 0

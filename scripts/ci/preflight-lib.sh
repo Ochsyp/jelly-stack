@@ -352,10 +352,10 @@ EOF
 } > "$BIN/timeout"
 # python3: the real one unless a case says this host has none.
 {
-  printf '#!/bin/bash\nF=%q\nREAL=%q\n' "$F" "$REAL_PYTHON"
+  printf '#!/bin/bash\nF=%q\nREAL=%q\nCALLER_PATH=%q\n' "$F" "$REAL_PYTHON" "$CALLER_PATH"
   cat <<'EOF'
 if [[ -e "$F/no-python" ]]; then exit 127; fi
-exec "$REAL" "$@"
+PATH="$CALLER_PATH" exec "$REAL" "$@"
 EOF
 } > "$BIN/python3"
 chmod +x "$BIN/docker" "$BIN/df" "$BIN/systemd-analyze" "$BIN/timeout" "$BIN/python3"
@@ -410,7 +410,7 @@ pf_begin() {
   g -C "$WORK" clean -fdxq
   rm -rf -- "$F" "$SCRATCH/docker-root"
   mkdir -p "$F" "$SCRATCH/docker-root" "$R/mnt/media/.image-backup" "$STACK/nginx/certs" "$STACK/squid/log"
-  command -v sleep > "$F/real-sleep"
+  echo "$SCRATCH/real-sleep" > "$F/real-sleep"
   echo 2.29.7 > "$F/compose-version"
   printf 'DOCKERCONFDIR=%s\nDOCKERSTORAGEDIR=%s\nGRAFANA_HOST=%s\nTUNNEL_TOKEN=%s\n' \
     "$STACK" "$R/mnt" grafana.example.invalid "$SECRET" > "$STACK/.env"
