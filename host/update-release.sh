@@ -230,8 +230,8 @@ newer() {
   return 1
 }
 
-# Read the remote file into REMOTE and TRANSPORT. Only GitHub, over SSH with this host's read-only
-# deploy key and pinned host key, or over HTTPS once the repository is public. A local path,
+# Read the remote file into REMOTE and TRANSPORT. Only GitHub, over HTTPS, or over SSH with this
+# host's read-only deploy key and pinned host key, which a private repository needs. A local path,
 # file:// or a transport helper such as ext:: is refused.
 read_remote() {
   local url

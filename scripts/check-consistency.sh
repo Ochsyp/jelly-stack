@@ -6,9 +6,9 @@
 # Values that several files hard-code must agree with .env.example, the one place
 # they are documented. The files cron and systemd run must be in a form they accept,
 # every host log must reach Loki, and each alert rule's error state must fit its mute.
-# Prints one line per mismatch and exits 1 if there is any. Runs in Git Bash on the
-# workstation and in CI; reads only tracked files, apart from the samples its
-# self-tests write to a scratch folder.
+# Prints one line per mismatch and exits 1 if there is any. Runs on the workstation and
+# in CI; reads only tracked files, apart from the samples its self-tests write to a
+# scratch folder.
 # -------------------------------------------------------
 
 set -euo pipefail

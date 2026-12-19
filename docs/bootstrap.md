@@ -1,8 +1,8 @@
 # The bootstrap: moving the host onto the release path
 
-The host runs the files it ran before the import. This runbook moves it once, in place, to a
-root-owned git checkout of the first sealed release. Afterwards it changes only through sealed
-releases, as [releases.md](releases.md) describes.
+This runbook moves a host, once and in place, from the files it ran before the import to a
+root-owned git checkout of a sealed release. The host joined the release path this way, and
+since then it changes only through sealed releases, as [releases.md](releases.md) describes.
 
 The runbook:
 - checks the seal by hand;
@@ -266,8 +266,9 @@ Check: both folders show `drwx------`.
 
 ## Part 1. Trust and access
 
-The host trusts the release key through a file only root writes. It reads the repository with
-its own read-only deploy key, and checks GitHub's host key against a pinned copy.
+The host trusts the release key through a file only root writes. In this runbook it reads the
+repository over SSH with its own read-only deploy key, which works for a public repository too.
+It checks GitHub's host key against a pinned copy.
 
 ### 1.1 The trust anchor
 
@@ -310,8 +311,9 @@ Settings, Deploy keys, **Add deploy key**:
 - the public key the last command printed;
 - **Allow write access** left unticked.
 
-The key reads this one repository and cannot push. Once the repository is public,
-[releases.md](releases.md) says how the host drops it.
+The key reads this one repository and cannot push. After the bootstrap, a host of a public
+repository moves to HTTPS and drops the key, as [releases.md](releases.md), "Switching the host
+to HTTPS", says.
 
 ### 1.3 GitHub's host key
 

@@ -32,9 +32,9 @@ from the repository. A release counts only when:
 
 The updater fetches into a scratch namespace, `refs/jsu/`, without `+` or `--force`, and makes
 the two tags real tags only after every check passed. It reads the repository from
-`/etc/jelly-stack/remote`: GitHub over SSH with this host's read-only deploy key
-(`/etc/jelly-stack/deploy_key`) and the pinned host key (`/etc/jelly-stack/known_hosts`), or
-HTTPS once the repository is public. It uses no GitHub API and no token, so "Set as a
+`/etc/jelly-stack/remote`: GitHub over HTTPS, or over SSH with a read-only deploy key
+(`/etc/jelly-stack/deploy_key`) and the pinned host key (`/etc/jelly-stack/known_hosts`), which a
+private repository needs. It uses no GitHub API and no token, so "Set as a
 pre-release" on GitHub is invisible to the host.
 
 Root runs git in `/srv/jelly-stack`, so root must own that folder and its `.git`, and no one
@@ -84,10 +84,10 @@ hand. You seal it from your own clone with the offline release key. In the comma
 - RELEASE_KEY is the path to the private half of the release key;
 - ALLOWED_SIGNERS is the path to your allowed-signers file, which lists the key for `maintainer`.
 
-The commands run the same in Git Bash and in PowerShell. Seal within two nights of publishing: the host warns about a
+Seal within two nights of publishing: the host warns about a
 release without a seal, and from the third night that is an `[ERROR]`.
 
-1. **The release pull request.** A session opens `chore/release-X.Y.Z`: `VERSION` says `X.Y.Z`,
+1. **The release pull request.** A pull request on `chore/release-X.Y.Z`: `VERSION` says `X.Y.Z`,
    and the CHANGELOG's `## [Unreleased]` becomes `## [X.Y.Z] - YYYY-MM-DD` under a new, empty
    `## [Unreleased]`. A release that needs a step on the host names it under `### Migration`; a
    major always does. You review it and squash-merge it.
@@ -182,9 +182,10 @@ A key that may have leaked goes at once: delete its line on the host first, then
 release with the new key. Until that release is installed, a lost `seen-tags` would stop the run,
 since the installed release's seal no longer checks; the log then says so.
 
-## After the repository goes public
+## Switching the host to HTTPS
 
-The host can then read the repository over HTTPS and needs no deploy key.
+A public repository needs no key: a host that reads it over SSH moves to HTTPS and drops its
+deploy key. A host of a private repository keeps SSH and the key.
 
 1. `echo 'https://github.com/OWNER/jelly-stack.git' | sudo tee /etc/jelly-stack/remote` prints the
    address back.
@@ -438,7 +439,7 @@ code that checks it.
 |---|---|
 | `/etc/jelly-stack/allowed_signers` | The trust anchor |
 | `/etc/jelly-stack/remote` | The repository's address |
-| `/etc/jelly-stack/deploy_key`, `known_hosts` | Read access over SSH, and GitHub's host key |
+| `/etc/jelly-stack/deploy_key`, `known_hosts` | Read access over SSH, and GitHub's host key; only for a private repository |
 | `/etc/jelly-stack/hold`, `skip` | The owner's controls |
 | `/etc/jelly-stack/image-backup.remote`, `image-backup.deploy_key` | image-backup's repository, which switches the component on, and its key for a private repository |
 | `/srv/jelly-stack/.git` | The checkout the updater reads; root's alone |
