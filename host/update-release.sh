@@ -1572,12 +1572,12 @@ gate() {
     warn "$COMPONENT: health gate: nginx -t fails"
     bad=1
   fi
-  # A known race, left for a fix of its own: grep -q may end the pipe early, and pipefail then
-  # hides the error line. Left as it is here, so that the host's updater does not change.
-  # shellcheck disable=SC2337
+  # awk reads the whole log, so nothing in the pipe dies of SIGPIPE, and the || true keeps a
+  # failed or timed-out docker logs from hiding an error line it printed: under pipefail, the
+  # pipe's status is then awk's alone.
   if [[ "$(spaced "${AP_RECREATE[@]}" "${AP_RESTART[@]}")" == *' grafana '* ]] &&
-     pf_docker "$PF_QUERY_TIMEOUT" logs --since "$AP_T0" grafana 2>&1 | grep 'logger=provisioning' |
-       grep -qE 'level=(error|crit)'; then
+     { pf_docker "$PF_QUERY_TIMEOUT" logs --since "$AP_T0" grafana 2>&1 || true; } |
+       awk '/logger=provisioning/ && /level=(error|crit)/ { found = 1 } END { exit !found }'; then
     warn "$COMPONENT: health gate: Grafana's provisioning logged an error"
     bad=1
   fi

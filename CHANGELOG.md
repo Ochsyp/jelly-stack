@@ -36,6 +36,12 @@ names it under `### Migration`.
 - `.github/workflows/validate.yml`, which the standard's `ci` workflow and the three stages
   replace, and the old hooks, which the standard's hooks replace.
 
+### Fixed
+
+- The health gate no longer misses an error in Grafana's provisioning log: once its `grep -q`
+  quit, the grep before it could die of SIGPIPE under `pipefail`. It now reads the whole log,
+  and a failing `docker logs` no longer hides an error line it printed.
+
 ## [2.0.1] - 2026-12-18
 
 A patch release: the host installs it at night by itself, with nothing to do by hand. Its
