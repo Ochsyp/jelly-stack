@@ -8,6 +8,12 @@ names it under `### Migration`.
 
 ## [Unreleased]
 
+## [2.0.2] - 2026-12-19
+
+A patch release: the host installs it at night by itself, with nothing to do by hand. On the host
+only the health gate's Grafana check changes (see Fixed); the rest is the repository's standard,
+CI, docs and release flow. It is the first release that GitHub Actions drafts.
+
 ### Changed
 
 - Repository standard 2.2.2: adopted, with the hooks, checks, workflows and blocks.
@@ -476,7 +482,8 @@ Compared with the files the host runs now:
   whole and no new finding comes from it. Its sample addresses move from private ranges to the
   documentation ranges.
 
-[Unreleased]: https://github.com/Ochsyp/jelly-stack/compare/v2.0.1...HEAD
+[Unreleased]: https://github.com/Ochsyp/jelly-stack/compare/v2.0.2...HEAD
+[2.0.2]: https://github.com/Ochsyp/jelly-stack/compare/v2.0.1...v2.0.2
 [2.0.1]: https://github.com/Ochsyp/jelly-stack/compare/v2.0.0...v2.0.1
 [2.0.0]: https://github.com/Ochsyp/jelly-stack/compare/v1.0.0...v2.0.0
 [1.0.0]: https://github.com/Ochsyp/jelly-stack/releases/tag/v1.0.0
