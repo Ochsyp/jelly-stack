@@ -24,6 +24,8 @@ names it under `### Migration`.
   and paragraphs became lists. No command, path, number or check changed.
 - `docs/bootstrap.md` says at each check of the cron jobs whether it runs before or after step
   7.6 moves them from root's crontab to `/etc/cron.d/jelly-stack`.
+- The README links image-backup as a public repository. The release guide keeps the deploy key
+  only as the way to reach a private image-backup repository.
 
 ### Removed
 
