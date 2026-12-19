@@ -279,7 +279,8 @@ Migration notes and runs `--apply`. [docs/releases.md](docs/releases.md) gives t
 and every check.
 
 **The hold.** A line `jelly-stack vX.Y.Z` in the host's `/etc/jelly-stack/skip` keeps it off
-that release; the file `/etc/jelly-stack/hold` stops every install until it is removed.
+that release; the file `/etc/jelly-stack/hold` stops the nightly installs until it is removed,
+while `--apply` still installs.
 [docs/releases.md](docs/releases.md), "Stopping a release", says which fits when. The host warns
 about a published release that has no seal, and from its third night it reports an error.
 
