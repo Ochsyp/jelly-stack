@@ -12,23 +12,10 @@ then **Report a vulnerability**. Do not open a public issue.
 
 ## Trust model
 
-The host installs a release only when the maintainer has sealed it. The seal is an annotated
-tag `seal/vX.Y.Z` with the message `jelly-stack vX.Y.Z`, on the commit of the release `vX.Y.Z`,
-signed with the maintainer's offline SSH key.
-
-The host checks the seal with `git verify-tag` against `/etc/jelly-stack/allowed_signers`, a
-file only root writes and never takes from the repository. It also checks that:
-
-- the seal and `vX.Y.Z` name the same commit, and this commit is on `main`;
-- its `VERSION` matches;
-- no tag it has seen has moved;
-- the version is newer.
-
-A stolen GitHub token or session can publish a release but cannot seal it, so the host never
-installs that release. [docs/releases.md](docs/releases.md) has the details.
-
-Until the repository is public and its config sets `SEAL=yes`, the hooks refuse every push of a
-seal tag, so no new release reaches the host (CONTRIBUTING.md, Release contract).
+The host installs a release only when the maintainer has sealed it, as "Sealed releases" below
+says. Its list of allowed signers is `/etc/jelly-stack/allowed_signers`, a file only root writes
+and never takes from the repository. Besides the checks listed there, the host checks that the
+release's `VERSION` matches. [docs/releases.md](docs/releases.md) has every check.
 
 <!-- standard:begin sealed-releases -->
 ## Sealed releases

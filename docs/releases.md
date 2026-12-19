@@ -7,14 +7,15 @@ checks, how it installs a release and undoes a failed one, and how to see what i
 
 1. A release pull request `chore/release-X.Y.Z` sets `VERSION` and the CHANGELOG section. The
    owner merges it.
-2. The owner publishes the release on GitHub, on that merge commit. GitHub then creates the tag
-   `vX.Y.Z`.
-3. The owner seals it: an annotated tag `seal/vX.Y.Z` on the same commit, signed with the offline
-   release key, with the message `jelly-stack vX.Y.Z`.
+2. GitHub Actions builds the release and drafts it on that merge commit. The owner checks the
+   draft and publishes it; GitHub then creates the tag `vX.Y.Z`.
+3. The owner seals it with the standard's seal tool: an annotated tag `seal/vX.Y.Z` on the same
+   commit, signed with the offline release key, with the message `jelly-stack vX.Y.Z`.
 4. At 04:57 the host's updater finds the newest sealed release and checks it.
 
-"Making a release" below gives each step with its checks. A host joins once, through the
-bootstrap in [bootstrap.md](bootstrap.md); after that it changes only through sealed releases.
+CONTRIBUTING.md, Releasing, gives each step; "Making a release" below adds what is this host's
+own. A host joins once, through the bootstrap in [bootstrap.md](bootstrap.md); after that it
+changes only through sealed releases.
 
 ## What the host checks
 
@@ -71,68 +72,26 @@ installed release again and writes its tags back.
 
 ## Making a release
 
-**On hold since the adoption of the repository standard.** The hooks now refuse every push of a
-seal tag: only the standard's seal tool pushes one, once the repository is public and its config
-sets `SEAL=yes`. Until then no release is made, and the host stays on 2.0.1, the last release
-sealed by hand. The steps below made the releases up to 2.0.1 and stay for reference.
+CONTRIBUTING.md, Releasing, gives the steps: the release pull request, the draft that GitHub
+Actions builds, the check and the publish, then the seal. The standard's seal tool checks the
+release before it seals, and pushes `seal/vX.Y.Z` itself; no one tags or seals by hand. What this
+host adds:
 
-Until this repository takes over the standard's shared release flow, you make each release by
-hand. You seal it from your own clone with the offline release key. In the commands:
+- Seal within two nights of publishing. The host warns about a release without a seal, and from
+  the third night that is an `[ERROR]`. The maintainer's audit warns after the publish and fails
+  after 24 hours.
+- The next night the host checks the seal again and, for a patch or minor release, installs it
+  (see "The install"). A major waits for `--apply`, after you read its `### Migration` notes.
+- A seal on the wrong commit is never moved or deleted: add the release to the host's skip list
+  and ship X.Y.(Z+1).
 
-- X.Y.Z is the new release, and W the last sealed one;
-- N is the number of the release pull request;
-- RELEASE_KEY is the path to the private half of the release key;
-- ALLOWED_SIGNERS is the path to your allowed-signers file, which lists the key for `maintainer`.
-
-Seal within two nights of publishing: the host warns about a
-release without a seal, and from the third night that is an `[ERROR]`.
-
-1. **The release pull request.** A pull request on `chore/release-X.Y.Z`: `VERSION` says `X.Y.Z`,
-   and the CHANGELOG's `## [Unreleased]` becomes `## [X.Y.Z] - YYYY-MM-DD` under a new, empty
-   `## [Unreleased]`. A release that needs a step on the host names it under `### Migration`; a
-   major always does. You review it and squash-merge it.
-2. **Publish.** On GitHub, under Releases, draft a new release:
-   - the tag `vX.Y.Z`, created on publish, on the merge commit of pull request N (pick it under
-     the target's recent commits);
-   - the title `jelly-stack vX.Y.Z`;
-   - the CHANGELOG section as the notes;
-   - not a pre-release.
-
-   Then **Publish release**.
-3. **Check before you seal.** Each command prints what follows it. Any other result: stop, seal
-   nothing, and fix it with a new release.
-   1. `git fetch origin main --tags` fetches the new tag.
-   2. `git rev-parse 'vX.Y.Z^{commit}'` and `gh pr view N --json mergeCommit --jq .mergeCommit.oid`
-      print the same commit.
-   3. `git branch -r --contains 'vX.Y.Z^{commit}'` lists `origin/main`.
-   4. `git show 'vX.Y.Z:VERSION'` prints `X.Y.Z`.
-   5. `git log --oneline 'seal/vW..vX.Y.Z'` lists only commits you merged for this release. For
-      the first release, `git log --oneline 'vX.Y.Z'` lists the whole history.
-   6. `gh release view vX.Y.Z --json isDraft,isPrerelease --jq '.isDraft, .isPrerelease'` prints
-      `false` twice: the release is neither a draft nor a pre-release.
-4. **Seal.**
-   `git -c gpg.format=ssh -c user.signingKey=RELEASE_KEY tag -s -m 'jelly-stack vX.Y.Z' seal/vX.Y.Z 'vX.Y.Z^{commit}'`
-   asks for the key's passphrase and prints nothing.
-5. **Check the seal.**
-   1. `git -c gpg.ssh.allowedSignersFile=ALLOWED_SIGNERS verify-tag seal/vX.Y.Z` prints
-      `Good "git" signature for maintainer with ED25519 key SHA256:` and the key's fingerprint.
-   2. `git cat-file -p seal/vX.Y.Z` starts with `object` and the commit of step 3.2, then
-      `type commit` and `tag seal/vX.Y.Z`; after the tagger line comes the message
-      `jelly-stack vX.Y.Z`.
-6. **Push the seal, and only the seal.** `git push origin refs/tags/seal/vX.Y.Z` prints
-   `* [new tag]` and `seal/vX.Y.Z -> seal/vX.Y.Z`.
-
-The next night the host checks the seal again and, for a patch or minor release, installs it
-(see "The install"). A major waits for `--apply`, after you read its `### Migration` notes.
-
-A seal on the wrong commit is never moved or deleted: add the release to the host's skip list
-and ship X.Y.(Z+1). Once this repository uses the standard's release flow with seals switched on,
-the standard's seal tool runs the checks of step 3. It also makes and pushes the seal, and
-`CONTRIBUTING.md` takes the standard's text.
+The releases up to 2.0.1 were sealed by hand with the same offline key. Their seals stay valid,
+and the host checks them like any other.
 
 ## Stopping a release
 
-- **Published, not sealed:** do not seal it. On the host, add `jelly-stack vX.Y.Z` to
+- **Published, not sealed:** do not seal it, and tick **Set as a pre-release** on GitHub, so the
+  maintainer's audit stops asking for its seal. On the host, add `jelly-stack vX.Y.Z` to
   `/etc/jelly-stack/skip` within two nights; its notice then ends. Then ship X.Y.(Z+1). Leave the
   GitHub release and its tag in place.
 - **Sealed, not installed yet:** before 04:55, create `/etc/jelly-stack/hold` with
@@ -169,14 +128,16 @@ trust anchor is in doubt.
 The host accepts a seal from any key `/etc/jelly-stack/allowed_signers` lists for `maintainer`.
 To change keys:
 
-1. Make the new key as you made the old one: Ed25519, with a passphrase, kept offline. Add it to
-   ALLOWED_SIGNERS for `maintainer`, and register it on GitHub as a signing key.
+1. Make the new key as you made the old one: Ed25519, with a passphrase, kept offline. Add it for
+   `maintainer` to the seal tool's `ALLOWED_SIGNERS` file, and register it on GitHub as a signing
+   key.
 2. On the host, add its line and keep the old one:
    `echo 'maintainer namespaces="git" ssh-ed25519 AAAA...' | sudo tee -a /etc/jelly-stack/allowed_signers`.
    `awk '{ print $3, $4 }' /etc/jelly-stack/allowed_signers | ssh-keygen -lf -` then prints both
    keys' fingerprints; compare the new one with your own copy through a second channel.
-3. Seal the next release with the new key. Once the host has installed it, delete the old line
-   from `/etc/jelly-stack/allowed_signers`.
+3. Point the seal tool's `SIGNING_KEY` at the new key and seal the next release with it. The tool
+   seals every repository with that one key, so the change holds for all of them. Once the host
+   has installed the release, delete the old line from `/etc/jelly-stack/allowed_signers`.
 
 A key that may have leaked goes at once: delete its line on the host first, then seal the next
 release with the new key. Until that release is installed, a lost `seen-tags` would stop the run,

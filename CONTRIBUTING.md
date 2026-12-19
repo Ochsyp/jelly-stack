@@ -272,16 +272,16 @@ archive `jelly-stack-X.Y.Z.tar.gz`, which holds `VERSION`; the host does not rea
 
 The host installs a release only when the maintainer has sealed it: the annotated tag
 `seal/vX.Y.Z`, signed with the offline release key, with the message `jelly-stack vX.Y.Z`
-(SECURITY.md, Trust model). It joins once, through the bootstrap in
+(SECURITY.md, Sealed releases). It joins once, through the bootstrap in
 [docs/bootstrap.md](docs/bootstrap.md), and then checks for a new sealed release every night. It
 installs a patch or minor release by itself. A major waits until the maintainer has read its
 Migration notes and runs `--apply`. [docs/releases.md](docs/releases.md) gives the host's side
 and every check.
 
-**The hold.** The hooks refuse every push of a seal tag: only the standard's seal tool pushes
-one, and it seals only once the repository is public and its config sets `SEAL=yes`. Until then
-the host stays on the last sealed release, 2.0.1, and no new release is published. The host
-warns about a published release that has no seal, and from its third night it reports an error.
+**The hold.** A line `jelly-stack vX.Y.Z` in the host's `/etc/jelly-stack/skip` keeps it off
+that release; the file `/etc/jelly-stack/hold` stops every install until it is removed.
+[docs/releases.md](docs/releases.md), "Stopping a release", says which fits when. The host warns
+about a published release that has no seal, and from its third night it reports an error.
 
 Never delete a published release, and never move or delete a seal. Contributors and tools only
 prepare release pull requests; they never create a tag or a seal, and never publish, edit or
