@@ -29,6 +29,11 @@ names it under `### Migration`.
 
 ### Fixed
 
+- The updater, preflight and install tests looped until their time limit when the `rm` found
+  first on PATH was a wrapper (a shim or a guard) that runs the next `rm` on PATH: the tests'
+  own `rm` stub called that wrapper, and the wrapper found the stub again. The stubs that hand
+  on to the real `rm`, `chmod`, `date`, `sleep` and `python3` now run it with the caller's PATH,
+  and a new updater test case proves it with such a wrapper. Nothing changes on the host.
 - After an unclean stop the media disk can mount after Docker has started its containers, and
   every container that binds it then sees the empty folder under the mount point: Jellyfin plays
   nothing until the containers are restarted by hand. Two parts fix this:

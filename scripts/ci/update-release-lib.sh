@@ -41,6 +41,10 @@ INSTALLED="$R/usr/local/lib/jelly-stack/update-release.sh"
 LOG="$R/var/log/update-release.log"
 export JSU_T="$SCRATCH"
 mkdir -p "$BIN" "$KEYS"
+# The caller's PATH, before any stub folder goes in front. A stub that hands on to the real tool
+# runs it with this PATH: when the tool found first is a wrapper (a shim, a guard) that looks up
+# the next tool of its name on PATH, it must find the system's, not the stub that called it.
+CALLER_PATH="$PATH"
 
 # mktemp made the folder, and nothing else is ever in it.
 cleanup() {
@@ -114,13 +118,13 @@ EOF
 # holds another HHMM.
 REAL_DATE="$(command -v date)"
 {
-  printf '#!/bin/bash\nREAL=%q\n' "$REAL_DATE"
+  printf '#!/bin/bash\nREAL=%q\nCALLER_PATH=%q\n' "$REAL_DATE" "$CALLER_PATH"
   cat <<'EOF'
 if [[ "$*" == +%H%M ]]; then
   cat "$JSU_T/clock" 2>/dev/null || echo 0500
   exit 0
 fi
-exec "$REAL" "$@"
+PATH="$CALLER_PATH" exec "$REAL" "$@"
 EOF
 } > "$BIN/date"
 # sleep: returns at once, so the health gate's waits cost no time; logs what it was asked.
@@ -146,27 +150,30 @@ EOF
 # hang-at-finish exists: the point after the gate where a power cut is hardest to undo.
 REAL_CHMOD="$(command -v chmod)"
 {
-  printf '#!/bin/bash\nREAL=%q\n' "$REAL_CHMOD"
+  printf '#!/bin/bash\nREAL=%q\nCALLER_PATH=%q\n' "$REAL_CHMOD" "$CALLER_PATH"
   cat <<'EOF'
 if [[ "${1:-}" == 0755 && -e "$JSU_T/hang-at-finish" ]]; then
   touch "$JSU_T/finish-reached"
   exec "$(cat "$JSU_T/real-sleep-path")" 30
 fi
-exec "$REAL" "$@"
+PATH="$CALLER_PATH" exec "$REAL" "$@"
 EOF
 } > "$BIN/chmod"
-command -v sleep > "$SCRATCH/real-sleep-path"
+# The real sleep for the hangs, as a script of its own: the stub sleep above returns at once, and
+# a sleep wrapper must not find it.
+printf '#!/bin/bash\nPATH=%q exec %q "$@"\n' "$CALLER_PATH" "$(command -v sleep)" > "$SCRATCH/real-sleep"
+echo "$SCRATCH/real-sleep" > "$SCRATCH/real-sleep-path"
 # rm: the real one, except that removing the transaction hangs while hang-at-rm-transaction
 # exists: the point where the state is written and the install is all but done.
 REAL_RM="$(command -v rm)"
 {
-  printf '#!/bin/bash\nREAL=%q\n' "$REAL_RM"
+  printf '#!/bin/bash\nREAL=%q\nCALLER_PATH=%q\n' "$REAL_RM" "$CALLER_PATH"
   cat <<'EOF'
 if [[ "${!#}" == */transaction && -e "$JSU_T/hang-at-rm-transaction" ]]; then
   touch "$JSU_T/rm-reached"
   exec "$(cat "$JSU_T/real-sleep-path")" 30
 fi
-exec "$REAL" "$@"
+PATH="$CALLER_PATH" exec "$REAL" "$@"
 EOF
 } > "$BIN/rm"
 # systemd-run: logs its arguments, then runs the command after its options the way a transient
@@ -218,7 +225,7 @@ exec "$REAL" "$@"
 EOF
 } > "$BIN/bash"
 chmod +x "$BIN/ssh" "$BIN/curl" "$BIN/flock" "$BIN/bash" "$BIN/date" "$BIN/sleep" "$BIN/systemctl" \
-  "$BIN/systemd-run" "$BIN/iptables" "$BIN/pgrep" "$BIN/chmod" "$BIN/rm" "$SCRATCH/fake-keygen" "$SCRATCH/fsmonitor"
+  "$BIN/systemd-run" "$BIN/iptables" "$BIN/pgrep" "$BIN/chmod" "$BIN/rm" "$SCRATCH/real-sleep" "$SCRATCH/fake-keygen" "$SCRATCH/fsmonitor"
 # A folder a caller could put first on PATH, with that verifier under the name git runs.
 mkdir -p "$SCRATCH/caller-bin"
 cp "$SCRATCH/fake-keygen" "$SCRATCH/caller-bin/ssh-keygen"
