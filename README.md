@@ -33,10 +33,12 @@ folder still plays.
 - **Three networks.** `jelly_internal` (the apps) and `monitoring` are `internal: true`;
   `proxy_lan` is the only bridge with a route out.
 - **Deny-by-default egress.** Containers reach the internet only through Squid's
-  allowlist (`squid/squid.conf`), with three direct exceptions: qBittorrent to trackers
-  and peers (any host, any port), cloudflared to the Cloudflare edge on 7844, and
-  Pi-hole's upstream DNS on 53. `update-firewall.sh` backs this up in the IPv4
-  `DOCKER-USER` chain. A rebuild never opens the chain: the catch-all DROPs go in before the
+  allowlist (`squid/squid.conf`), with three direct exceptions:
+  - qBittorrent to trackers and peers (any host, any port);
+  - cloudflared to the Cloudflare edge on 7844;
+  - Pi-hole's upstream DNS on 53.
+- **The firewall backs it up.** `update-firewall.sh` enforces it in the IPv4 `DOCKER-USER`
+  chain. A rebuild never opens the chain: the catch-all DROPs go in before the
   previous rules come out, and a run that fails or is stopped restores them. After a boot the
   chain is open until the first run completes; the boot unit retries a failed run every two
   minutes.
@@ -49,10 +51,13 @@ folder still plays.
 - **Observability.** Prometheus scrapes the exporters and blackbox probes. Promtail ships
   every container and host-script log to Loki, normalising the level for the host scripts
   and most containers; the rest fall back to Loki's own level detection. Grafana
-  provisions the dashboards and alert rules, which notify Discord. The availability,
-  error-log, load and disk-I/O rules are muted during the nightly maintenance windows,
-  02:55-04:30 for the image backup and 04:55-07:00 for the updates; the backup, update,
-  cron, disk-space, memory and certificate rules still page.
+  provisions the dashboards and alert rules, which notify Discord.
+- **Quiet during maintenance.** The availability, error-log, load and disk-I/O rules are muted
+  during the nightly windows:
+  - 02:55-04:30 for the image backup;
+  - 04:55-07:00 for the updates.
+
+  The backup, update, cron, disk-space, memory and certificate rules still page.
 
 ## Layout
 
@@ -73,9 +78,9 @@ folder still plays.
 
 ## Host layout
 
-The repository root is deployed to `/srv/jelly-stack`, which is also `${DOCKERCONFDIR}`:
-each container's configuration is bind-mounted from a subfolder here, except Jellyfin's,
-which lives in the loop-mounted image `jellyfin/jellyfin-config.img` at
+The repository root is deployed to `/srv/jelly-stack`, which is also `${DOCKERCONFDIR}`.
+Each container's configuration is bind-mounted from a subfolder here. Jellyfin's is the
+exception: it lives in the loop-mounted image `jellyfin/jellyfin-config.img` at
 `/mnt/jellyfin-config`. The runtime state the apps write into those folders (databases,
 API keys, certificates, logs) is excluded by `.gitignore` and never leaves the host.
 
@@ -92,14 +97,16 @@ API keys, certificates, logs) is excluded by `.gitignore` and never leaves the h
 ## Host automation
 
 The files in `host/` belong to the host, not to a container: no service mounts them as
-configuration. `host/cron.d/jelly-stack` holds the cron jobs, which run the scripts from
-`/srv/jelly-stack/host/`; it is installed as `/etc/cron.d/jelly-stack`. A host that still runs
-the jobs from root's crontab uses the same lines without the `root` field.
-`host/update-firewall.service`, `host/update-release-recover.service` and
-`host/docker-waits-for-mounts.service` are installed as systemd units. `host/fstab.example` is a
-reference copy: compare it with `/etc/fstab` before changing either.
-`scripts/check-consistency.sh` checks the cron file's form, that every script cron or the unit
-runs is tracked with its executable bit, and that every host log has a Promtail target.
+configuration.
+
+- `host/cron.d/jelly-stack` holds the cron jobs, which run the scripts from
+  `/srv/jelly-stack/host/`; it is installed as `/etc/cron.d/jelly-stack`. A host that still runs
+  the jobs from root's crontab uses the same lines without the `root` field.
+- `host/update-firewall.service`, `host/update-release-recover.service` and
+  `host/docker-waits-for-mounts.service` are installed as systemd units.
+- `host/fstab.example` is a reference copy: compare it with `/etc/fstab` before changing either.
+- `scripts/check-consistency.sh` checks the cron file's form, that every script cron or the unit
+  runs is tracked with its executable bit, and that every host log has a Promtail target.
 
 All cron jobs that touch Docker share `/var/lock/jelly-stack-docker.lock`. The 05:07 and 06:00
 jobs wait up to 30 minutes for it and log an `[ERROR]` when they give up. Every rewrite of the
@@ -108,7 +115,7 @@ firewall, including the boot unit's, also serialises on `/run/jelly-stack-firewa
 | When | Job |
 |---|---|
 | 03:00 | image-backup: live, bootable image of the system disk (root and boot, without `downloads.img`) to `/mnt/media/.image-backup/pi.img` on the USB disk, plus a weekly copy beside it (the newest three kept) |
-| 04:57 | `update-release.sh`, the installed copy in `/usr/local/lib/jelly-stack/`: checks the newest release the owner sealed, tests it against the host, and installs a patch or minor release, rolling back on failure (see `docs/releases.md`) |
+| 04:57 | `update-release.sh` from `/usr/local/lib/jelly-stack/`: checks the newest sealed release, tests it against the host, installs a patch or minor one, and rolls back on failure (see `docs/releases.md`) |
 | 05:07 | `update-containers.sh`: pull and rebuild images, recreate containers, refresh the firewall |
 | 06:00 | `update-host.sh`: apt upgrade |
 | Every 3 minutes | `squid-watchdog.sh` |
@@ -120,19 +127,31 @@ firewall, including the boot unit's, also serialises on `/run/jelly-stack-firewa
 
 image-backup is not part of this repository: cron runs it from its own checkout (see Related
 repositories). It writes the image and its weekly copies into `/mnt/media/.image-backup`, which
-root owns with mode `0700`, and refuses to run unless root owns that folder, `/mnt/media`,
-`/mnt` and `/`, and no one else can write to them (a folder above the image's may be writable
-when sticky). No script or container may change the owner or mode of `/mnt/media`. The image
-holds `.env` and every host key, and Jellyfin runs as root, which reads past the folder's
-mode. So every service that mounts the whole media disk lays an empty read-only tmpfs over the
-folder: Jellyfin, Tdarr and its node at `/media`, and Radarr, Sonarr and Bazarr at
-`/data/media`. CI fails when a service mounts the disk, `/mnt` or `/` without it
-(`scripts/ci/check-image-mask.py`, on the model `docker compose config` builds); only cAdvisor
-and node-exporter may mount `/` without it. `scripts/check-consistency.sh` fails when the cron
-job in `host/cron.d/jelly-stack` writes the image anywhere else. cAdvisor, which runs privileged
-with the host's `/` mounted, and Promtail, which holds the Docker socket, can still reach the
-image as root, as they can every host file. node-exporter mounts `/` too, but runs as `nobody`,
-which the folder's mode keeps out.
+root owns with mode `0700`. It refuses to run unless:
+
+- root owns that folder, `/mnt/media`, `/mnt` and `/`;
+- no one else can write to them (a folder above the image's may be writable when sticky).
+
+No script or container may change the owner or mode of `/mnt/media`.
+
+The image holds `.env` and every host key, and Jellyfin runs as root, which reads past the
+folder's mode. So every service that mounts the whole media disk lays an empty read-only tmpfs
+over the folder:
+
+- Jellyfin, Tdarr and its node at `/media`;
+- Radarr, Sonarr and Bazarr at `/data/media`.
+
+Two checks hold this:
+
+- CI fails when a service mounts the disk, `/mnt` or `/` without it
+  (`scripts/ci/check-image-mask.py`, on the model `docker compose config` builds). Only cAdvisor
+  and node-exporter may mount `/` without it.
+- `scripts/check-consistency.sh` fails when the cron job in `host/cron.d/jelly-stack` writes the
+  image anywhere else.
+
+cAdvisor, which runs privileged with the host's `/` mounted, and Promtail, which holds the Docker
+socket, can still reach the image as root, as they can every host file. node-exporter mounts `/`
+too, but runs as `nobody`, which the folder's mode keeps out.
 
 ## Secrets
 
@@ -144,10 +163,14 @@ Kept out of git and created on the host:
 - `nginx/certs/` and `jellyfin/jellyfin-cert/`: TLS certificates and keys
 - Each app's own configuration and database (Jackett, Tdarr, Seerr, qBittorrent, the
   *arr apps, Pi-hole, Grafana)
-- The stack's domain names, so the repository names none: `GRAFANA_HOST` in `.env`,
-  `prometheus/targets/blackbox-internal-lan.yml` and `blackbox-external.yml` (the probe
-  targets), `squid/blackbox_targets.txt` (the hostnames the external probes may reach)
-  and `cloudflared/config.yml` (the tunnel and its public hostnames). Copy each
+- The stack's domain names, so the repository names none:
+  - `GRAFANA_HOST` in `.env`;
+  - `prometheus/targets/blackbox-internal-lan.yml` and `blackbox-external.yml` (the probe
+    targets);
+  - `squid/blackbox_targets.txt` (the hostnames the external probes may reach);
+  - `cloudflared/config.yml` (the tunnel and its public hostnames).
+
+  Copy each
   `.example` and fill in the real names before `docker compose up`: Compose refuses to
   start Grafana, Prometheus, Squid and cloudflared while one is missing. nginx matches
   each vhost as `<service>.*`, so it needs no domain.
@@ -165,7 +188,9 @@ Kept out of git and created on the host:
 | Repository | Role here |
 |---|---|
 | [youtube-manager](https://github.com/Ochsyp/youtube-manager) | Cloned to `/srv/jelly-stack/youtube-manager`; built and run by this Compose file |
-| image-backup (a private repository for now) | Checked out at a verified release tag in `/opt/image-backup`. Cron runs it through the link `/usr/local/sbin/image-backup`, and the link `/srv/jelly-stack/image-backup` shows the checkout in the stack folder. Its nightly run is monitored by Grafana |
+| image-backup (a private repository for now) | Checked out at a verified release tag in `/opt/image-backup`. Cron runs it through the link `/usr/local/sbin/image-backup`. Grafana monitors its nightly run |
+
+The link `/srv/jelly-stack/image-backup` shows image-backup's checkout in the stack folder.
 
 ## Documentation roadmap
 
@@ -179,11 +204,18 @@ Planned under `docs/`, with diagrams:
 
 ## Third-party content
 
-The repository carries no third-party files. Grafana's five community dashboards (Node
-Exporter Full, cAdvisor, Blackbox Exporter, Pi-hole Exporter and dotdc's Prometheus
-dashboard) stay with their authors: `scripts/fetch-community-dashboards.sh` downloads them
-on the host into `grafana/provisioning/dashboards/community/`, each pinned to a version and
-checked against a SHA-256 sum. It points the data source input of the cAdvisor, Blackbox and
+The repository carries no third-party files. Grafana's five community dashboards stay with
+their authors:
+
+- Node Exporter Full;
+- cAdvisor;
+- Blackbox Exporter;
+- Pi-hole Exporter;
+- dotdc's Prometheus dashboard.
+
+`scripts/fetch-community-dashboards.sh` downloads them on the host into
+`grafana/provisioning/dashboards/community/`, each pinned to a version and checked against a
+SHA-256 sum. It points the data source input of the cAdvisor, Blackbox and
 Pi-hole dashboards at the provisioned Prometheus; the other two pick it through their own data
 source variable. They remain under their authors' terms.
 

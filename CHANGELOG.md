@@ -20,6 +20,8 @@ names it under `### Migration`.
 - No new release until the repository is public and seals with the standard's seal tool. The
   hooks now refuse every push of a seal tag, so the host stays on 2.0.1.
 - The older changelog sections list Migration first, in the standard's order.
+- The README, SECURITY.md and the release and bootstrap docs read more plainly: long sentences
+  and paragraphs became lists. No command, path, number or check changed.
 
 ### Removed
 
