@@ -198,7 +198,8 @@ Grafana's community dashboards.
 <!-- standard:begin releasing -->
 ## Releasing
 
-GitHub Actions builds each release, and only the maintainer publishes it, in the browser.
+GitHub Actions builds each release, and only the maintainer publishes it, in the browser, then
+seals it. `SECURITY.md`, Sealed releases, says what the seal is for.
 
 ```mermaid
 flowchart TD
@@ -209,6 +210,7 @@ flowchart TD
   E --> C
   D -->|yes| F["Maintainer publishes it;<br>GitHub creates the tag"]
   F --> G["verify job checks<br>the published release"]
+  G --> H["Maintainer seals it:<br>tag seal/vX.Y.Z"]
 ```
 
 1. On a branch `chore/release-X.Y.Z` from an up-to-date `main`, run
@@ -233,16 +235,34 @@ flowchart TD
    with a local build, file by file. Then the maintainer clicks **Publish release**, and GitHub
    creates the tag and the immutable release. The `verify` job then checks the published release,
    and the maintainer looks for it to pass.
-4. To fix a draft, merge a pull request from `fix/release-X.Y.Z-<slug>`; its `CHANGELOG.md` line
+4. Then the maintainer seals the release with the seal tool, from its install folder. The tool
+   comes from a published release of repo-standard, never from a clone:
+   - On Linux, in a terminal of the desktop session, run
+     `./release-seal check --repo OWNER/NAME --version X.Y.Z`. Read what it prints: each check
+     the tool ran, the release's commit and pull request, and the commits since the last seal.
+     Then run the same line with `seal` in place of `check`, and type the passphrase of the
+     offline signing key into the tool's passphrase prompt.
+   - On Windows, double-click this repository's seal shortcut and check the same in the dialog.
+     Click **Seal** and type the passphrase there.
+
+   The tool pushes the annotated, SSH-signed tag `seal/vX.Y.Z` on the release's commit, from a
+   mirror of its own; `pre-push` refuses `refs/tags/seal/*` from every clone.
+5. To fix a draft, merge a pull request from `fix/release-X.Y.Z-<slug>`; its `CHANGELOG.md` line
    goes into `## [X.Y.Z]`. Then run the `release` workflow on `main` (Actions, release, Run
    workflow). Merge nothing else until the draft is published: CI says so on every pull request
    while a release waits.
-5. Never delete a published release. Tick **Set as a pre-release** on a bad one instead, so that
-   clients and updaters ignore it, and ship X.Y.Z+1. For a container image, the tick also moves
-   `latest` back.
+6. Never delete a published release, and never move or delete a seal: a host stops on a seal
+   that moved.
+   - A tag ruleset enforces it: target tags, `refs/tags/seal/*`, the rules deletion and update,
+     no bypass. It leaves creating a seal open. The maintainer sets it once, when the repository
+     starts to seal.
+   - To stop a release before its seal, leave it unsealed and tick **Set as a pre-release**, so
+     the maintainer's regular audit stops asking for its seal. Then ship X.Y.Z+1.
+   - To stop a sealed release, use the hold that the Release contract names, and ship X.Y.Z+1.
+   - For a container image, the pre-release tick also moves `latest` back.
 
-No one creates a release tag by hand, and no script or automation edits or deletes a published
-release.
+No one creates a release tag or a seal by hand, and no script or automation publishes a release,
+or edits or deletes a published one.
 <!-- standard:end releasing -->
 
 ## Release contract
@@ -252,16 +272,16 @@ archive `jelly-stack-X.Y.Z.tar.gz`, which holds `VERSION`; the host does not rea
 
 The host installs a release only when the maintainer has sealed it: the annotated tag
 `seal/vX.Y.Z`, signed with the offline release key, with the message `jelly-stack vX.Y.Z`
-(SECURITY.md, Trust model). It joins once, through the bootstrap in
+(SECURITY.md, Sealed releases). It joins once, through the bootstrap in
 [docs/bootstrap.md](docs/bootstrap.md), and then checks for a new sealed release every night. It
 installs a patch or minor release by itself. A major waits until the maintainer has read its
 Migration notes and runs `--apply`. [docs/releases.md](docs/releases.md) gives the host's side
 and every check.
 
-**The hold.** The hooks refuse every push of a seal tag: only the standard's seal tool pushes
-one, and it seals only once the repository is public and its config sets `SEAL=yes`. Until then
-the host stays on the last sealed release, 2.0.1, and no new release is published. The host
-warns about a published release that has no seal, and from its third night it reports an error.
+**The hold.** A line `jelly-stack vX.Y.Z` in the host's `/etc/jelly-stack/skip` keeps the nightly
+run off that release, and the file `/etc/jelly-stack/hold` stops its installs until it is removed;
+`--apply` goes past both. [docs/releases.md](docs/releases.md), "Stopping a release", says which fits when. The host warns
+about a published release that has no seal, and from its third night it reports an error.
 
 Never delete a published release, and never move or delete a seal. Contributors and tools only
 prepare release pull requests; they never create a tag or a seal, and never publish, edit or

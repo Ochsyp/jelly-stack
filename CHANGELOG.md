@@ -17,8 +17,6 @@ names it under `### Migration`.
 - Test data is synthetic: the firewall harness uses three documentation ranges, and the examples
   name hosts under `example.invalid`. Only the stack's own Docker network addresses are exempt
   from the privacy scan (CONTRIBUTING.md, Test data).
-- No new release until the repository is public and seals with the standard's seal tool. The
-  hooks now refuse every push of a seal tag, so the host stays on 2.0.1.
 - The older changelog sections list Migration first, in the standard's order.
 - The README, SECURITY.md and the release and bootstrap docs read more plainly: long sentences
   and paragraphs became lists. No command, path, number or check changed.
@@ -26,6 +24,8 @@ names it under `### Migration`.
   7.6 moves them from root's crontab to `/etc/cron.d/jelly-stack`.
 - The repository is public: its config says so, and a sync wrote the standard's public texts.
   The docs say the host reads it over HTTPS; the deploy key is only for a private repository.
+- Releases follow the standard's flow with seals: GitHub Actions drafts each release, and the
+  maintainer seals it with the standard's seal tool. The host checks the seal as before.
 - The release guide says a check by hand that waits for the install window ends with exit 75,
   without its completion line.
 - The README links image-backup as a public repository. The release guide keeps the deploy key
