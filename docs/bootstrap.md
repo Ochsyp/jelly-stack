@@ -133,6 +133,8 @@ switch. Parts 7 and 8 run them again. If the VPN is not connected with its kill 
 
 ### 0.4 Check that the host is in the state this runbook expects
 
+**Cron:** before the switch in step 7.6, so the stack's jobs are still in root's crontab.
+
 ```bash
 ls -d /srv/jelly-stack/.git /srv/jelly-stack/.gitignore /srv/jelly-stack/host /srv/jelly-stack/VERSION \
   /srv/jelly-stack/compose.yaml /srv/jelly-stack/compose.yml \
@@ -619,6 +621,8 @@ Checks:
 
 ### 4.6 The firewall unit and root's crontab
 
+**Cron:** before the switch in step 7.6; root's crontab is compared with the release's file.
+
 ```bash
 systemctl cat update-firewall | grep -E '^# /'
 ls -l /etc/systemd/system/update-firewall.service
@@ -1009,6 +1013,8 @@ ones replace them. The copy of `cloudflared/` is kept as it is.
 
 ### 6.2 Root's crontab, the firewall unit and the folder's owner
 
+**Cron:** before the switch in step 7.6; this saves root's crontab with the stack's jobs in it.
+
 ```bash
 sudo sh -c 'crontab -l > /root/jelly-bootstrap/root-crontab.before'
 sudo grep -cvE '^[[:space:]]*(#|$)' "$BAK/root-crontab.before"
@@ -1167,6 +1173,8 @@ Check:
 - nothing prints `not executable`, and the status prints nothing.
 
 ### 7.6 Switch the cron jobs to `/etc/cron.d/jelly-stack`
+
+**Cron:** the switch itself; its last count and the heartbeat check below run after it.
 
 Install the cron file, then take the stack's jobs out of root's crontab. Between the two
 commands, both copies run: a second watchdog run finds the lock taken and exits, and the
@@ -1500,6 +1508,8 @@ Test each connection.
 
 ## Part 9. Clean up (after Part 8 passed)
 
+**Cron:** after the switch; the `grep` reads `/etc/cron.d` and root's crontab in `/var/spool/cron`.
+
 Move the old root copies out of the tree. Do not delete them. First make sure nothing uses them:
 
 ```bash
@@ -1619,6 +1629,8 @@ lock as in step 7.3.
    that block again.
 
 3. **Restore the cron jobs:** the cron file goes, root's crontab comes back.
+
+   **Cron:** undoes the switch, if step 7.6 made it, and ends with root's crontab from step 6.2.
 
    ```bash
    sudo test -e /etc/cron.d/jelly-stack && sudo mv /etc/cron.d/jelly-stack "$BAK/cron.d-jelly-stack.bootstrap"
