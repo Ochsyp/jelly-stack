@@ -184,9 +184,11 @@ case "$1" in
       exit 1
     fi
     ;;
+  # With logs-fails, docker logs prints the log and then fails, as at a timeout.
   logs)
     cat "$F/grafana-log" 2>/dev/null || true
     rm -f "$F/grafana-log"
+    if [[ -e "$F/logs-fails" ]]; then rm -f "$F/logs-fails"; exit 1; fi
     ;;
   network) echo 192.0.2.128/26 ;;
   inspect)

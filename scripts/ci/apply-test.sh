@@ -386,6 +386,29 @@ expect_rolled_back GATE
 expect_warn "Grafana's provisioning logged an error"
 end
 
+# The error line comes first, before a long log. A reader that stops at the first match ends the
+# pipe early, and under pipefail the grep that writes into it then dies of SIGPIPE.
+pf_begin "rollback: Grafana's provisioning logs an error before a long log"
+change_service grafana
+pf_release
+{ printf 'logger=provisioning level=error msg="bad rule"\n'
+  awk 'BEGIN { for (i = 0; i < 200000; i++) print "logger=provisioning level=info msg=\"loaded\"" }'
+} > "$F/grafana-log"
+run_ur
+expect_rolled_back GATE
+expect_warn "Grafana's provisioning logged an error"
+end
+
+pf_begin "rollback: Grafana's provisioning logs an error, and docker logs then fails"
+change_service grafana
+pf_release
+printf 'logger=provisioning level=crit msg="bad rule"\n' > "$F/grafana-log"
+touch "$F/logs-fails"
+run_ur
+expect_rolled_back GATE
+expect_warn "Grafana's provisioning logged an error"
+end
+
 pf_begin 'rollback: the firewall script fails'
 change_service grafana
 pf_release
