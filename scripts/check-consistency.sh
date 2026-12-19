@@ -693,31 +693,42 @@ while read -r problem; do
   [[ -z "$problem" ]] || fail "$problem"
 done < <(version_problems VERSION CHANGELOG.md)
 
-# The lint and locale jobs install the same pinned yamllint and ShellCheck, so both run the same
-# checks; Dependabot bumps neither pin.
-for pkg in yamllint shellcheck-py; do
-  expect_equal "validate.yml: one pin of $pkg" \
-    "$(grep -oE "$pkg==[0-9.]+" .github/workflows/validate.yml | sort -u | wc -l | tr -d ' ')" 1
-  expect_equal "validate.yml: jobs that install $pkg" \
-    "$(grep -cE "$pkg==[0-9.]+" .github/workflows/validate.yml)" 2
-done
+# ci/lint pins yamllint once, for both of its runs; Dependabot does not bump the pin. ShellCheck
+# is the standard's pinned one.
+expect_equal "ci/lint: one pin of yamllint" \
+  "$(grep -oE 'yamllint==[0-9.]+' ci/lint | sort -u | wc -l | tr -d ' ')" 1
+expect_equal "ci/lint: one install of yamllint" "$(grep -cE 'yamllint==[0-9.]+' ci/lint)" 1
 
-# The real-Docker watchdog check reuses the updater job's Debian image; Dependabot bumps neither
-# pin, so a hand bump of one must take the other along.
-expect_equal "debian:12 digest in mount-watchdog-real.sh and validate.yml" \
+# ci/lint runs check-local.sh once in the runner's locale and once under en_US.UTF-8, both with
+# REQUIRE_TOOLS exported, so a missing ShellCheck or yamllint fails CI instead of skipping.
+expect_equal "ci/lint: exports REQUIRE_TOOLS='shellcheck yamllint'" \
+  "$(grep -cxE "export PATH REQUIRE_TOOLS='shellcheck yamllint'" ci/lint)" 1
+expect_equal "ci/lint: check-local.sh runs once in the runner's locale" \
+  "$(grep -cxE ' *bash scripts/check-local\.sh \|\| status=1' ci/lint)" 1
+expect_equal "ci/lint: check-local.sh runs once under en_US.UTF-8" \
+  "$(grep -cxE ' *LC_ALL=en_US\.UTF-8 bash scripts/check-local\.sh \|\| status=1' ci/lint)" 1
+expect_equal "ci/lint: every run of check-local.sh is one of those two" \
+  "$(grep -cE 'bash scripts/check-local\.sh' ci/lint)" 2
+
+# The real-Docker watchdog check reuses ci/test's Debian image for the updater harnesses;
+# Dependabot bumps neither pin, so a hand bump of one must take the other along.
+expect_equal "debian:12 digest in mount-watchdog-real.sh and ci/test" \
   "$(grep -oE 'debian:12@sha256:[0-9a-f]{64}' scripts/ci/mount-watchdog-real.sh | sort -u)" \
-  "$(grep -oE 'debian:12@sha256:[0-9a-f]{64}' .github/workflows/validate.yml | sort -u)"
+  "$(grep -oE 'debian:12@sha256:[0-9a-f]{64}' ci/test | sort -u)"
 
 # Each real-Docker check runs once in the runner's locale and once under en_US.UTF-8, which
 # `sudo env "LC_ALL=..."` carries to the script whatever sudoers keeps.
+# The watchdog runs under `timeout -k 30 300` inside sudo, so a hang ends and its KILL reaches the
+# root shell; the preflight runs without one.
 for script in preflight-real.sh mount-watchdog-real.sh; do
-  expect_equal "validate.yml: $script runs once in the runner's locale" \
-    "$(grep -cxF "        run: sudo env \"PATH=\$PATH\" bash scripts/ci/$script" .github/workflows/validate.yml)" 1
-  expect_equal "validate.yml: $script runs once with sudo env passing LC_ALL=en_US.UTF-8" \
-    "$(grep -cxF "        run: sudo env \"LC_ALL=en_US.UTF-8\" \"PATH=\$PATH\" bash scripts/ci/$script" \
-         .github/workflows/validate.yml)" 1
-  expect_equal "validate.yml: every run of $script is one of those two" \
-    "$(grep -cE "^ +(- )?run: .*scripts/ci/${script//./\\.}" .github/workflows/validate.yml)" 2
+  limit=''
+  [[ $script == mount-watchdog-real.sh ]] && limit='timeout -k 30 300 '
+  expect_equal "ci/system: $script runs once in the runner's locale" \
+    "$(grep -cE "^ +sudo env \"PATH=\\\$PATH\" ${limit}bash scripts/ci/${script//./\\.}\$" ci/system)" 1
+  expect_equal "ci/system: $script runs once with sudo env passing LC_ALL=en_US.UTF-8" \
+    "$(grep -cE "^ +sudo env \"LC_ALL=en_US\.UTF-8\" \"PATH=\\\$PATH\" ${limit}bash scripts/ci/${script//./\\.}\$" ci/system)" 1
+  expect_equal "ci/system: every run of $script is one of those two" \
+    "$(grep -cE "bash scripts/ci/${script//./\\.}" ci/system)" 2
 done
 # A harness that set the locale itself would turn the en_US run into a second C run unseen.
 expect_equal "no real-Docker harness sets the locale for the whole run" \

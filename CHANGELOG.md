@@ -8,6 +8,24 @@ names it under `### Migration`.
 
 ## [Unreleased]
 
+### Changed
+
+- Repository standard 2.2.2: adopted, with the hooks, checks, workflows and blocks.
+- CI runs in the standard's `ci` workflow. The stages `ci/lint`, `ci/test` and `ci/system` run
+  the checks of `validate.yml`, now on the standard's ubuntu-26.04 runners. The system stage runs
+  on amd64, and all three also run every Monday.
+- Test data is synthetic: the firewall harness uses three documentation ranges, and the examples
+  name hosts under `example.invalid`. Only the stack's own Docker network addresses are exempt
+  from the privacy scan (CONTRIBUTING.md, Test data).
+- No new release until the repository is public and seals with the standard's seal tool. The
+  hooks now refuse every push of a seal tag, so the host stays on 2.0.1.
+- The older changelog sections list Migration first, in the standard's order.
+
+### Removed
+
+- `.github/workflows/validate.yml`, which the standard's `ci` workflow and the three stages
+  replace, and the old hooks, which the standard's hooks replace.
+
 ## [2.0.1] - 2026-12-18
 
 A patch release: the host installs it at night by itself, with nothing to do by hand. Its
@@ -72,18 +90,6 @@ in place, as it does for every unit and cron file of a release.
 A major release: a host on image-backup 2.x needs a step by hand before it installs it (see
 Migration). No host installs it at night by itself.
 
-### Changed
-
-- The 03:00 image-backup line in `host/cron.d/jelly-stack` drops `-g 12288`, for image-backup
-  3.0.0 or later. That version keeps a reserve of 4096 MB free in the image and grows it only
-  when less is free; `-g` sets that reserve, and no longer grows a shrunk image before each copy.
-  The comment above the line says so.
-- Step 0.5 of `docs/bootstrap.md`, the fresh image, follows image-backup 3.0.0: the build runs
-  without `-g`, a check of its last three log lines proves the weekly copy, the run summary and
-  the success line, and the rollback first removes the `pi.img.partial` or `pi.img.inprogress`
-  that a failed build leaves.
-- The runbook's example release is v2.0.0.
-
 ### Migration
 
 - **A host on image-backup 2.x** (`/usr/local/sbin/image-backup --version` prints
@@ -98,7 +104,26 @@ Migration). No host installs it at night by itself.
 - **A host that has not joined yet** joins through `docs/bootstrap.md` from this release; step
   0.5 names what it needs.
 
+### Changed
+
+- The 03:00 image-backup line in `host/cron.d/jelly-stack` drops `-g 12288`, for image-backup
+  3.0.0 or later. That version keeps a reserve of 4096 MB free in the image and grows it only
+  when less is free; `-g` sets that reserve, and no longer grows a shrunk image before each copy.
+  The comment above the line says so.
+- Step 0.5 of `docs/bootstrap.md`, the fresh image, follows image-backup 3.0.0: the build runs
+  without `-g`, a check of its last three log lines proves the weekly copy, the run summary and
+  the success line, and the rollback first removes the `pi.img.partial` or `pi.img.inprogress`
+  that a failed build leaves.
+- The runbook's example release is v2.0.0.
+
 ## [1.0.0] - 2026-12-04
+
+### Migration
+
+The host still runs the files from before the import. It moves to v1.0.0 in one sitting,
+through the bootstrap in [docs/bootstrap.md](docs/bootstrap.md), which covers every change
+listed above. The deploy steps that stood here until then, one block per phase, are in this
+file's history.
 
 ### Added
 
@@ -434,13 +459,6 @@ Compared with the files the host runs now:
   is real. The test now builds both inputs from fragments at run time, so the tree holds neither
   whole and no new finding comes from it. Its sample addresses move from private ranges to the
   documentation ranges.
-
-### Migration
-
-The host still runs the files from before the import. It moves to v1.0.0 in one sitting,
-through the bootstrap in [docs/bootstrap.md](docs/bootstrap.md), which covers every change
-listed above. The deploy steps that stood here until then, one block per phase, are in this
-file's history.
 
 [Unreleased]: https://github.com/Ochsyp/jelly-stack/compare/v2.0.1...HEAD
 [2.0.1]: https://github.com/Ochsyp/jelly-stack/compare/v2.0.0...v2.0.1

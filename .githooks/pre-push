@@ -1,13 +1,125 @@
 #!/bin/sh
-# Refuse pushes to main: it changes only through a merged pull request.
-# git passes one line per ref: <local ref> <local sha> <remote ref> <remote sha>.
+# pre-push of the repository standard: the same file in every repository; never edit it here.
+# Refuses a push to main or master, and every tag push except a release tag v* under
+# RELEASE_KIND=legacy: release tags come from publishing a release, and seal tags only from the
+# seal tool's own mirror. Then it passes every local and remote ref name through privacy-scan
+# --message, and scans what the pushed commits bring in with privacy-scan --range, both with
+# stdin from /dev/null. It runs changelog-entry --push on each pushed branch, which refuses a
+# CHANGELOG.md line that CI would refuse for its form. Under DOC_CHECK=fail it runs doc-check
+# --changed on each pushed commit against the remote's default branch, as CI does on a pull
+# request. Last, it runs this repository's ci/pre-push, if there is one.
+# git passes the remote's name and URL, and one line per ref on stdin:
+# <local ref> <local sha> <remote ref> <remote sha>.
+set -eu
+
+std_hook=pre-push
+std_here=$(dirname -- "$0")
+# shellcheck source=.githooks/lib.sh
+. "$std_here/lib.sh"
+
+remote=$1
+url=$2
+std_tmpdir
+cat > "$std_tmp/refs" || std_fail "cannot read the refs to push"
+std_load_config
+
 status=0
-while read -r _ _ remote_ref _; do
-    case "$remote_ref" in
+: > "$std_tmp/names"
+: > "$std_tmp/tips"
+: > "$std_tmp/branches"
+while read -r local_ref local_sha remote_ref _; do
+    printf '%s\n%s\n' "$local_ref" "$remote_ref" >> "$std_tmp/names"
+    case $remote_ref in
         refs/heads/main | refs/heads/master)
-            echo "pre-push: pushing to '${remote_ref#refs/heads/}' is refused. Push a feature branch and open a pull request." >&2
+            std_say "pushing to '${remote_ref#refs/heads/}' is refused. Push a feature branch and" \
+                "open a pull request."
+            status=1
+            ;;
+        refs/tags/seal/*)
+            std_say "a seal tag is refused: only the seal tool pushes one, from its own mirror."
+            status=1
+            ;;
+        refs/tags/v*)
+            if [ "$cfg_release_kind" != legacy ]; then
+                std_say "a release tag is refused: publishing the draft release creates it."
+                status=1
+            fi
+            ;;
+        refs/tags/*)
+            std_say "a tag push is refused: release tags come from publishing a release."
             status=1
             ;;
     esac
-done
-exit $status
+    # A deletion pushes the all-zero object id and brings in nothing to scan.
+    case $local_sha in
+        *[!0]*)
+            printf '%s\n' "$local_sha" >> "$std_tmp/tips"
+            case $remote_ref in
+                refs/heads/*) printf '%s\n' "$local_sha" >> "$std_tmp/branches" ;;
+            esac
+            ;;
+    esac
+done < "$std_tmp/refs"
+[ "$status" -eq 0 ] || exit 1
+
+sh "$std_here/privacy-scan" --message "$std_tmp/names" < /dev/null || {
+    status=$?
+    [ "$status" -ne 1 ] ||
+        std_say "a branch or tag name above holds a finding (as a message line); rename it."
+    exit "$status"
+}
+if [ -s "$std_tmp/tips" ]; then
+    set --
+    while read -r sha; do
+        set -- "$@" "$sha"
+    done < "$std_tmp/tips"
+    sh "$std_here/privacy-scan" --range "$@" --not --remotes="$remote" < /dev/null
+fi
+# Only the form of the lines: a branch may be pushed before its entry, which CI requires. CI
+# checks the lines anyway, so a system without bash still pushes.
+if [ -s "$std_tmp/branches" ] && ! command -v bash > /dev/null 2>&1; then
+    std_say "without bash, only CI checks the CHANGELOG.md lines."
+    : > "$std_tmp/branches"
+fi
+if [ -s "$std_tmp/branches" ]; then
+    while read -r sha; do
+        status=0
+        bash "$std_here/../.github/standard/bin/changelog-entry" --push "$remote" "$sha" \
+            < /dev/null || status=$?
+        case $status in
+            0) ;;
+            1)
+                std_say "changelog-entry refused the push: CI would refuse the CHANGELOG.md" \
+                    "lines above, so fix them and commit again."
+                exit 1
+                ;;
+            *) std_fail "changelog-entry could not run" ;;
+        esac
+    done < "$std_tmp/branches"
+fi
+# Under DOC_CHECK=warn the findings are known debt, so the push stays quiet and CI shows them.
+# Under fail only a finding the branch brings refuses the push, as in CI.
+if [ "$cfg_doc_check" = fail ] && [ -s "$std_tmp/tips" ]; then
+    command -v bash > /dev/null 2>&1 || std_fail "DOC_CHECK=fail needs bash for doc-check"
+    while read -r sha; do
+        status=0
+        bash "$std_here/../.github/standard/bin/doc-check" --changed "$remote" --rev "$sha" \
+            < /dev/null || status=$?
+        case $status in
+            0) ;;
+            1)
+                std_say "doc-check refused the push: docs/writing.md, What doc-check checks, says" \
+                    "how to fix each finding."
+                exit 1
+                ;;
+            *) std_fail "doc-check could not run" ;;
+        esac
+    done < "$std_tmp/tips"
+fi
+if [ -f ci/pre-push ]; then
+    sh ci/pre-push "$remote" "$url" < /dev/null || {
+        std_say "ci/pre-push refused the push."
+        exit 1
+    }
+fi
+exit 0

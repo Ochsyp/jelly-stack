@@ -1,9 +1,19 @@
-# Weekly update pull requests, grouped so each ecosystem opens at most one at a time.
-# Container images track :latest and are refreshed nightly by update-containers.sh.
+# standard:begin dependabot
+# Dependabot. The workflows here are copies from the repository standard, so their actions move
+# only with a standard release: the github-actions entry below opens no version updates
+# (open-pull-requests-limit: 0), and repo-standard takes them.
+# Every other entry is this repository's own. It is grouped, so it has at most one pull request
+# open, and commits as chore(deps), or as ci for what only CI uses. It sets no cooldown, so an
+# update comes as soon as it is published. An image the owner publishes may be excluded, since the
+# owner's publish is its gate.
 version: 2
 updates:
+# standard:end dependabot
+  # The standard's workflows move only with a standard release, so this entry opens no pull
+  # request. Container images track :latest and are refreshed nightly by update-containers.sh.
   - package-ecosystem: github-actions
     directory: /
+    open-pull-requests-limit: 0
     schedule:
       interval: weekly
     commit-message:

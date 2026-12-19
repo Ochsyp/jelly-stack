@@ -69,6 +69,11 @@ installed release again and writes its tags back.
 
 ## Making a release
 
+**On hold since the adoption of the repository standard.** The hooks now refuse every push of a
+seal tag: only the standard's seal tool pushes one, once the repository is public and its config
+sets `SEAL=yes`. Until then no release is made, and the host stays on 2.0.1, the last release
+sealed by hand. The steps below made the releases up to 2.0.1 and stay for reference.
+
 Until this repository takes over the shared release flow of the repository standard, you make
 each release by hand and seal it from your own clone with the offline release key. In the
 commands, X.Y.Z is the new release, W the last sealed one, N the number of the release pull

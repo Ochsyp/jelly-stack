@@ -1,0 +1,826 @@
+#!/bin/bash
+# doc-check of the repository standard: the same file in every repository; never edit it here.
+# It holds the documents to docs/writing.md, whose table "What doc-check checks" explains each
+# finding and how to fix it. It reads README.md, CONTRIBUTING.md, SECURITY.md, docs/**/*.md and
+# the [Unreleased] section of CHANGELOG.md; in repo-standard (ROLE=source) also the blocks and
+# the copied README and pull request template. It skips code blocks, HTML comments, the
+# standard's blocks and, outside repo-standard, the MANIFEST's copies. A table is read cell by
+# cell, not as sentences, and the lines inside a Mermaid diagram count in no length budget.
+#   doc-check [--rev REV] [--changed [BASE]] [--warn]
+#     --rev REV         check the commit REV, not the tracked files of the work tree
+#     --changed [BASE]  show only the findings that are new since the merge base with BASE: a
+#                       commit, or a remote's name for its default branch (default: origin). A
+#                       finding is old when its lines are unchanged and the merge base has it
+#                       too, and a finding of the whole file, as a length budget, when the
+#                       merge base has it with the same text apart from its numbers. The
+#                       output says how many it hides. Without a merge base it shows every
+#                       finding, with a note; so it does when it cannot check the merge base.
+#     --warn            show each finding as a warning and exit 0, whatever DOC_CHECK says
+# Each finding is a line "FILE:LINE: CHECK: TEXT" on stdout, or an annotation in Actions.
+# DOC_CHECK in .github/standard.conf (of the work tree, or of REV) sets the mode: warn (the
+# default) prints the findings and exits 0; fail exits 1 when it shows one.
+# Exit 0; 1 a finding under DOC_CHECK=fail; 2 the check cannot run; 64 usage.
+set -euo pipefail
+# Bytes, not characters: a word is a run that holds an ASCII letter or digit, the same in every
+# awk and on every OS.
+export LC_ALL=C
+here=${BASH_SOURCE[0]%/*}
+# shellcheck source=SCRIPTDIR/lib.bash
+. "$here/lib.bash"
+conf=$(cd "$here" && pwd)/conf
+
+usage() {
+    echo "usage: doc-check [--rev REV] [--changed [BASE]] [--warn]" >&2
+    exit 64
+}
+
+rev=
+changed=0
+base=origin
+warn=0
+while [[ $# -gt 0 ]]; do
+    case $1 in
+        --rev)
+            [[ $# -ge 2 && -n $2 ]] || usage
+            rev=$2
+            shift
+            ;;
+        --changed)
+            changed=1
+            if [[ $# -ge 2 && -n $2 && $2 != -* ]]; then
+                base=$2
+                shift
+            fi
+            ;;
+        --warn) warn=1 ;;
+        *) usage ;;
+    esac
+    shift
+done
+
+top=$(git rev-parse --show-toplevel 2> /dev/null) || { error "not in a git work tree"; exit 2; }
+cd "$top"
+cant() {
+    error "$1"
+    exit 2
+}
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/doc-check.XXXXXX") || cant "cannot create a temp folder"
+trap 'rm -rf -- "$tmp"' EXIT
+
+if [[ -n $rev ]]; then
+    head=$(git rev-parse --verify --quiet "$rev^{commit}") || cant "no commit $rev"
+else
+    head=$(git rev-parse --verify --quiet "HEAD^{commit}") || head=
+fi
+gitdir=$(git rev-parse --absolute-git-dir) || cant "cannot find the git folder"
+
+# scan OID DIR: the findings of the commit OID, or of the work tree when OID is empty, as lines
+# "FILE<tab>FIRST<tab>LAST<tab>CHECK<tab>TEXT<tab>WHOLE" in DIR/found, where FIRST to LAST are
+# the lines that make the finding and WHOLE is 1 for a finding of the whole file; and the
+# DOC_CHECK of that config in DIR/mode. It runs in a subshell of its own, so it is free to cd and
+# to set what it needs. Its body is not indented, so that the awk program keeps to 100 columns.
+scan() (
+oid=$1
+dir=$2
+# The snapshot: the folder the files are read from, the tracked files, and how git is told to
+# read .gitattributes there. For a commit, its files go to a folder of their own through an index
+# of their own, so neither the work tree nor the index changes.
+if [[ -n $oid ]]; then
+    root=$dir/tree
+    mkdir "$root"
+    snap_git() {
+        GIT_DIR=$(mixed_path "$gitdir") GIT_WORK_TREE=$(mixed_path "$root") \
+            GIT_INDEX_FILE=$(mixed_path "$dir/index") git -c core.quotePath=false "$@"
+    }
+    snap_git read-tree "$oid" || cant "cannot read $oid"
+    (cd "$root" && snap_git ls-files) > "$dir/tracked" || cant "cannot list the files of $oid"
+    # Only the files it reads, so a filter such as Git LFS on other files never runs.
+    awk '/\.md$/ || /(^|\/)\.gitattributes$/ || $0 == ".github/standard.conf" ||
+        $0 == ".github/standard/MANIFEST"' "$dir/tracked" > "$dir/needed"
+    (cd "$root" && snap_git checkout-index -f --stdin < "$dir/needed") ||
+        cant "cannot read the files of $oid"
+else
+    root=$top
+    snap_git() {
+        git -c core.quotePath=false "$@"
+    }
+    git -c core.quotePath=false ls-files > "$dir/all" || cant "cannot list the tracked files"
+    # A tracked file deleted from the work tree is not there to read or to link to. A submodule
+    # is a folder.
+    while IFS= read -r path; do
+        if [[ -e $path ]]; then printf '%s\n' "$path"; fi
+    done < "$dir/all" > "$dir/tracked"
+fi
+cd "$root"
+
+if [[ -f .github/standard.conf ]]; then
+    sh "$conf" --print .github/standard.conf > "$dir/conf" 2> /dev/null ||
+        cant ".github/standard.conf does not parse: sh .github/standard/bin/conf --check says why"
+else
+    sh "$conf" --defaults > "$dir/conf" 2> /dev/null || cant "conf failed"
+fi
+value() {
+    sed -n "s/^$1=//p" "$dir/conf"
+}
+value DOC_CHECK > "$dir/mode"
+role=$(value ROLE)
+
+# The files and folders that stay out of a release archive: git archive, and so GitHub's source
+# download of every release, leaves out what export-ignore marks. git tells a folder's mark only
+# when the path ends with "/".
+awk '{
+    print
+    n = split($0, part, "/")
+    p = ""
+    for (i = 1; i < n; i++) {
+        p = p (i > 1 ? "/" : "") part[i]
+        if (!(p in seen)) { seen[p] = 1; print p "/" }
+    }
+}' "$dir/tracked" > "$dir/paths"
+snap_git check-attr --stdin export-ignore < "$dir/paths" > "$dir/attr" ||
+    cant "cannot read the export-ignore attributes"
+sed -n 's/\/\{0,1\}: export-ignore: set$//p' "$dir/attr" > "$dir/ignored"
+
+# The copies that the standard owns are checked in repo-standard, not in each repository.
+: > "$dir/copies"
+if [[ $role != source && -f .github/standard/MANIFEST ]]; then
+    awk '$1 == "file" { print $5 }' .github/standard/MANIFEST > "$dir/copies"
+fi
+
+# The files to check, as "KIND PATH" lines. A path that holds "=" would read as an awk
+# assignment, so it is left out.
+awk -v role="$role" -v copies="$dir/copies" '
+    BEGIN { while ((getline l < copies) > 0) copy[l] = 1 }
+    /=/ || ($0 in copy) { next }
+    $0 == "README.md" { print "readme", $0; next }
+    $0 == "CONTRIBUTING.md" { print "contributing", $0; next }
+    $0 == "SECURITY.md" { print "security", $0; next }
+    $0 == "CHANGELOG.md" { print "changelog", $0; next }
+    /^docs\/.*\.md$/ { print "docs", $0; next }
+    role != "source" { next }
+    $0 == ".github/standard/README.md" { print "page", $0; next }
+    $0 == ".github/pull_request_template.md" { print "page", $0; next }
+    /^blocks\/CONTRIBUTING\.md\/[^\/]*\.md$/ { print "block", $0; next }
+    /^blocks\/SECURITY\.md\/[^\/]*\.md$/ { print "blocksec", $0; next }
+' "$dir/tracked" > "$dir/check"
+
+# The awk arguments: first every tracked Markdown file, for the anchors its headings give, then
+# each file to check after its kind.
+args=(phase=anchors)
+while IFS= read -r path; do
+    case $path in
+        *=*) ;;
+        *.md) args+=("$path") ;;
+    esac
+done < "$dir/tracked"
+args+=(phase=check)
+while read -r k path; do
+    args+=("kind=$k" "$path")
+done < "$dir/check"
+
+rc=0
+awk -v tracked="$dir/tracked" -v ignored="$dir/ignored" -v found="$dir/found" '
+# The position of the last "/" in s, or 0.
+function lastslash(s,    i, j) {
+    j = 0
+    while ((i = index(substr(s, j + 1), "/")) > 0) j += i
+    return j
+}
+function dirof(p,    i) {
+    i = lastslash(p)
+    return i ? substr(p, 1, i - 1) : ""
+}
+# Mark every folder above path p in the array a.
+function mark(p, a,    i) {
+    while ((i = lastslash(p)) > 0) {
+        p = substr(p, 1, i - 1)
+        a[p] = 1
+    }
+}
+function indent(s) {
+    match(s, /^ */)
+    return RLENGTH
+}
+# Replace each [text](target) and [text][ref] by its text, and drop images.
+function linktext(s,    t, a) {
+    while (match(s, /!\[[^]]*\]\([^)]*\)/)) s = substr(s, 1, RSTART - 1) substr(s, RSTART + RLENGTH)
+    while (match(s, /\[[^]]*\](\([^)]*\)|\[[^]]*\])/)) {
+        t = substr(s, RSTART, RLENGTH)
+        a = index(t, "]")
+        s = substr(s, 1, RSTART - 1) substr(t, 2, a - 2) substr(s, RSTART + RLENGTH)
+    }
+    return s
+}
+# The text a reader sees: no code spans (one word each), comments, link targets or tags.
+function plain(s) {
+    gsub(/<!--.*-->/, " ", s)
+    gsub(/`[^`]*`/, "C0DE", s)
+    s = linktext(s)
+    gsub(/<https?:[^>]*>/, "URL", s)
+    gsub(/<\/?[A-Za-z][^>]*>/, " ", s)
+    return s
+}
+# The anchor GitHub gives a heading text: lower case, only letters, digits, "_", "-" and
+# spaces, each space a "-". Bytes above ASCII stay, as GitHub keeps such letters.
+function slug(h,    s, out, i, c) {
+    s = linktext(h)
+    gsub(/<[^>]*>/, "", s)
+    gsub(/[`*]/, "", s)
+    sub(/^[ \t]+/, "", s)
+    sub(/[ \t]+$/, "", s)
+    s = tolower(s)
+    out = ""
+    for (i = 1; i <= length(s); i++) {
+        c = substr(s, i, 1)
+        if (c == " ") out = out "-"
+        else if (c ~ /[a-z0-9_-]/ || c > "~") out = out c
+    }
+    return out
+}
+# A finding on the lines ln to to: the lines that, when one of them changes, may change it.
+# A finding of the whole file passes whole as 1: it spans every line, so only its text says
+# whether it is new.
+function report(ln, check, msg, to, whole) {
+    gsub(/\t/, " ", msg)
+    printf "%s\t%d\t%d\t%s\t%s\t%d\n", cur, ln, (to > ln ? to : ln), check, msg, whole > found
+}
+# Check the link target t of line ln. A scheme or // leaves the repository; a bare #anchor stays
+# in this file.
+function checklink(t, ln,    p, a, n, i, part, out, k, what) {
+    sub(/^</, "", t); sub(/>$/, "", t)
+    if (t == "" || t ~ /^[A-Za-z][A-Za-z0-9+.-]*:/ || t ~ /^\/\//) return
+    a = ""
+    if (index(t, "#")) { a = substr(t, index(t, "#") + 1); t = substr(t, 1, index(t, "#") - 1) }
+    sub(/\?.*/, "", t)
+    gsub(/%20/, " ", t)
+    if (t == "") p = cur
+    else {
+        if (substr(t, 1, 1) == "/") t = substr(t, 2)
+        else if (dirof(cur) != "") t = dirof(cur) "/" t
+        n = split(t, part, "/")
+        k = 0
+        for (i = 1; i <= n; i++) {
+            if (part[i] == "" || part[i] == ".") continue
+            if (part[i] == "..") {
+                if (k == 0) { report(ln, "link", "the link leads outside the repository"); return }
+                k--
+                continue
+            }
+            out[++k] = part[i]
+        }
+        p = ""
+        for (i = 1; i <= k; i++) p = p (i > 1 ? "/" : "") out[i]
+    }
+    if (p != "" && !(p in tr) && !(p in dir)) {
+        report(ln, "link", p " is not a tracked file or folder")
+        return
+    }
+    a = unescape(a)
+    # tolower() changes ASCII only, so an anchor with other letters is not compared.
+    if (a != "" && p ~ /\.md$/ && (p in tr) && !wide(a) && !((p SUBSEP tolower(a)) in anchor)) {
+        report(ln, "link", "no heading of " p " gives the anchor #" a)
+        return
+    }
+    if (p != "" && !(cur in ign) && ((p in ign) || ((p in dir) && !(p in shipdir)))) {
+        what = (p in dir) ? "the folder " p : p
+        report(ln, "archive-link", what " stays out of the release archive (export-ignore), so" \
+            " the link is dead there; link to its page on GitHub")
+    }
+}
+# s with each %XX replaced by its byte.
+function unescape(s,    out, i, h) {
+    out = ""
+    while ((i = index(s, "%")) > 0) {
+        h = toupper(substr(s, i + 1, 2))
+        if (h ~ /^[0-9A-F][0-9A-F]$/) {
+            out = out substr(s, 1, i - 1) \
+                sprintf("%c", 16 * hexval[substr(h, 1, 1)] + hexval[substr(h, 2, 1)])
+            s = substr(s, i + 3)
+        } else {
+            out = out substr(s, 1, i)
+            s = substr(s, i + 1)
+        }
+    }
+    return out s
+}
+# True when s holds a byte above ASCII.
+function wide(s,    i) {
+    for (i = 1; i <= length(s); i++) if (substr(s, i, 1) > "~") return 1
+    return 0
+}
+# Every link target on line s: inline links and images, a reference definition (not a footnote),
+# href and src. A target in <...> may hold spaces; any other ends at the first one.
+function links(s, ln,    t, r) {
+    s = plain_code(s)
+    r = s
+    while (match(r, /\]\([^)]*\)/)) {
+        t = substr(r, RSTART + 2, RLENGTH - 3)
+        sub(/^ +/, "", t)
+        if (substr(t, 1, 1) == "<" && index(t, ">")) t = substr(t, 2, index(t, ">") - 2)
+        else sub(/ .*/, "", t)
+        checklink(t, ln)
+        r = substr(r, RSTART + RLENGTH)
+    }
+    if (match(s, /^ *\[[^]^][^]]*\]:[ \t]*/)) {
+        t = substr(s, RSTART + RLENGTH)
+        sub(/[ \t].*/, "", t)
+        checklink(t, ln)
+    }
+    r = s
+    while (match(r, /(href|src)="[^"]*"/)) {
+        t = substr(r, RSTART, RLENGTH)
+        sub(/^[a-z]*="/, "", t)
+        sub(/"$/, "", t)
+        checklink(t, ln)
+        r = substr(r, RSTART + RLENGTH)
+    }
+}
+function plain_code(s) {
+    gsub(/<!--.*-->/, " ", s)
+    gsub(/`[^`]*`/, "C0DE", s)
+    return s
+}
+# Internal codes: a letter r, d, c or i followed by a number; an answer such as "Q2 = A";
+# "phase N"; "note N". A name such as i386 or c99 is no code, and a code span is never read, so
+# such a code as a variable name in a code span passes.
+function codes(s, ln,    t, r, w, found) {
+    if (ck !~ /^(readme|security|docs|page|blocksec|changelog)$/) return
+    t = plain(s)
+    # A bare address is no prose: a path such as /r2-tool/ in it is no code.
+    gsub(/[A-Za-z][A-Za-z0-9+.-]*:\/\/[^ \t<>)]*/, "URL", t)
+    found = ""
+    r = t
+    while (match(r, /(^|[^A-Za-z0-9_])[rdci][0-9]+([^A-Za-z0-9_]|$)/)) {
+        w = substr(r, RSTART, RLENGTH)
+        gsub(/^[^A-Za-z]+|[^A-Za-z0-9]+$/, "", w)
+        if (!(w in codename)) { found = w; break }
+        r = substr(r, RSTART + RLENGTH - 1)
+    }
+    if (found == "" && (match(t, /(^|[^A-Za-z0-9_])[A-Z][0-9]+ ?= ?[A-Z]([^A-Za-z0-9_]|$)/) ||
+        match(t, /[Pp]hase [0-9]+/) || match(t, /[Nn]ote [0-9]+/))) {
+        found = substr(t, RSTART, RLENGTH)
+        gsub(/^[^A-Za-z]+|[^A-Za-z0-9]+$/, "", found)
+    }
+    if (found != "")
+        report(ln, "internal-code", "\"" found "\" is an internal code; say what it means instead")
+}
+# The words of s, as a sentence counts them.
+function nwords(s,    n, w, i, k) {
+    n = split(plain(s), w, /[ \t]+/)
+    k = 0
+    for (i = 1; i <= n; i++) if (w[i] ~ /[A-Za-z0-9]/) k++
+    return k
+}
+# A table row s on line ln, read as GitHub reads it: the row under the header row must be the
+# delimiter row, with as many cells, or the lines are no table. A pipe splits a cell even in a
+# code span; only "\|" does not. A cell to the right of the last header cell is not shown, so
+# doc-check does not read it.
+function row(s, ln,    n, c, i, ch, cell, k, w) {
+    trow = (tline == ln - 1) ? trow + 1 : 1
+    tline = ln
+    n = 0; c = ""
+    for (i = 1; i <= length(s); i++) {
+        ch = substr(s, i, 1)
+        if (ch == "\\" && substr(s, i + 1, 1) == "|") { c = c "|"; i++ }
+        else if (ch == "|") { cell[++n] = c; c = "" }
+        else c = c ch
+    }
+    # The pipe that opens the row leaves an empty first cell; one that closes it, an empty rest.
+    if (c !~ /^[ \t]*$/) cell[++n] = c
+    if (trow == 1) {
+        tcols = n - 1; theadln = ln; tistable = 0
+        for (k = 1; k <= tcols; k++) {
+            c = cell[k + 1]
+            gsub(/^[ \t]+|[ \t]+$/, "", c)
+            thead[k] = c
+        }
+        return
+    }
+    if (trow == 2) {
+        tistable = n - 1 == tcols
+        for (k = 2; k <= n && tistable; k++) if (cell[k] !~ /^[ \t]*:?-+:?[ \t]*$/) tistable = 0
+        if (!tistable) return
+        for (k = 1; k <= tcols; k++)
+            if ((w = nwords(thead[k])) > 30)
+                report(theadln, "table-cell", w " words in the heading of column " k "; keep it" \
+                    " to 30: say the rest below the table")
+        return
+    }
+    if (!tistable) return
+    for (k = 1; k < n && k <= tcols; k++)
+        if ((w = nwords(cell[k + 1])) > 30)
+            report(ln, "table-cell", w " words in a cell of " \
+                (thead[k] == "" ? "column " k : "the column \"" thead[k] "\"") "; keep it to 30:" \
+                " move the detail below the table, or split the row")
+}
+function sentence_end() {
+    if (swords > 30)
+        report(sline, "sentence", swords " words in one sentence; keep it to 30, or make a list",
+            slast)
+    swords = 0
+}
+function unit_end() {
+    if (!inunit) return
+    sentence_end()
+    if (uwords > 80)
+        report(uline, "paragraph", uwords " words in one paragraph or list item; keep it to 80",
+            ulast)
+    if (ck == "changelog" && ubullet && ulines > 3)
+        report(uline, "length", "a new CHANGELOG.md bullet of " ulines " lines; keep it to 3 and" \
+            " link to the details", ulast)
+    if (ck == "readme" && h1 && !h2 && !introend && uwords > 0) {
+        introline = uline
+        introend = ulast
+    }
+    inunit = 0
+}
+function unit_start(ln, bullet) {
+    unit_end()
+    inunit = 1; uwords = 0; ulines = 0; swords = 0
+    uline = ln; ubullet = bullet
+}
+function prose(s, ln,    n, w, i, t) {
+    ulines++
+    ulast = ln
+    n = split(plain(s), w, /[ \t]+/)
+    for (i = 1; i <= n; i++) {
+        if (w[i] ~ /[A-Za-z0-9]/) {
+            if (swords == 0) sline = ln
+            slast = ln
+            swords++
+            uwords++
+        }
+        t = w[i]
+        sub(/[])"\047*_]+$/, "", t)
+        if (t ~ /[.!?]$/ && tolower(t) !~ /^\(?(e\.g|i\.e|vs|cf)\.$/) sentence_end()
+    }
+}
+# The README sections of rule 5, from the heading text.
+function slot(h,    s) {
+    s = tolower(linktext(h))
+    gsub(/[^a-z0-9]+/, " ", s)
+    sub(/^ +/, "", s)
+    s = s " "
+    if (s ~ /^(what you need|requirements?|prerequisites?|before you (start|begin)) /) return 1
+    # Before "get": "getting started" is about use.
+    if (s ~ /^(get(ting)? started|quick ?start|use( it)?|usage|using( it)?) /) return 3
+    if (s ~ /^(how to use( it)?|run it|running it) /) return 3
+    # "get", "more" and "details" count only as the whole heading: "More options" is no slot.
+    if (s ~ /^(get it|install(ing|ation)?|download(ing)?|set ?up|setting up) /) return 2
+    if (s == "get ") return 2
+    if (s ~ /^(what can go wrong|troubleshooting|problems|known (issues|problems)|faq) /) return 4
+    if (s ~ /^when (something|it|things) goes? wrong /) return 4
+    if (s ~ /^(where the details are|more details|documentation|docs) /) return 5
+    if (s ~ /^(further reading|see also|learn more|reference) /) return 5
+    if (s == "details " || s == "more ") return 5
+    if (s ~ /^(licen[cs]e|licen[cs]ing|third party|credits|copyright) /) return 6
+    return 0
+}
+function finish(    i, miss, n) {
+    if (cur == "" || cphase != "check") return
+    unit_end()
+    # A Mermaid diagram is no reading length, and the steps below it count already (rule 4).
+    # One in a standard block is left out only where the block counts.
+    own = last - blocklines - mlines
+    long = last - mlines - mblock
+    aside = mlines + mblock ? ", diagrams aside" : ""
+    if (ck == "readme") {
+        # These and the length budgets are findings of the whole file: each line may change them.
+        if (h1line == 0 || (firstline && firstline < h1line))
+            report(firstline ? firstline : 1, "readme-start", "a README opens with its # heading",
+                last, 1)
+        if (!introend)
+            report(h2 ? h2 : 1, "readme-start", "no intro before the first ## heading: say what" \
+                " it is and who it is for", last, 1)
+        else if (introend > 25)
+            report(introline, "readme-start", "the intro ends on line " introend "; it fits in" \
+                " the first 25 lines", last, 1)
+        miss = ""
+        for (i = 1; i <= 6; i++) {
+            if (seen[i] || (i == 6 && !("LICENSE" in tr))) continue
+            miss = miss (miss == "" ? "" : ", ") name[i]
+        }
+        if (miss != "") report(1, "readme-order", "no section for: " miss, last, 1)
+        if (long > 300)
+            report(1, "length", long " lines" aside "; a README keeps to 300 and moves the rest" \
+                " to docs/", last, 1)
+    }
+    if (ck == "contributing" && own > 200)
+        report(1, "length", own " lines of its own" aside "; CONTRIBUTING.md keeps to 200 and" \
+            " moves the rest to docs/", last, 1)
+    if (ck == "security" && own > 120)
+        report(1, "length", own " lines of its own" aside "; SECURITY.md keeps to 120", last, 1)
+    if ((ck == "docs" || ck == "page") && long > 400 && !runbook)
+        report(1, "length", long " lines" aside "; a docs page keeps to 400, or is split", last, 1)
+}
+BEGIN {
+    while ((getline l < tracked) > 0) {
+        tr[l] = 1
+        mark(l, dir)
+    }
+    while ((getline l < ignored) > 0) out_[l] = 1
+    # A file stays out when it, or a folder above it, is marked.
+    for (l in tr) {
+        p = l
+        while (1) {
+            if (p in out_) { ign[l] = 1; break }
+            if (!(i = lastslash(p))) break
+            p = substr(p, 1, i - 1)
+        }
+        if (!(l in ign)) mark(l, shipdir)
+    }
+    name[1] = "What you need"; name[2] = "Get it"; name[3] = "Use it"
+    name[4] = "What can go wrong"; name[5] = "Where the details are"; name[6] = "Licence"
+    # The digits in two pieces: sixteen in a row are what ntfs-serial in the disk pack matches.
+    # Names that look like codes: processors and C standards.
+    split("i386 i486 i586 i686 c89 c90 c99 c11 c17 c18 c23", w_)
+    for (i in w_) codename[w_[i]] = 1
+    hex = "0123456789" "ABCDEF"
+    for (i = 0; i < 16; i++) hexval[substr(hex, i + 1, 1)] = i
+}
+FNR == 1 {
+    finish()
+    cur = FILENAME; ck = kind; cphase = phase
+    fence = ""; comment = 0; inblock = 0; blocklines = 0; inunit = 0; unrel = 0; runbook = 0
+    mermaid = 0; mpend = 0; mlines = 0; mblock = 0; tline = -1; trow = 0
+    h1 = 0; h1line = 0; h2 = 0; firstline = 0; introend = 0; introline = 0; maxslot = 0
+    for (i = 1; i <= 6; i++) seen[i] = 0
+}
+{
+    sub(/\r$/, "")
+    last = FNR
+    line = $0
+    ind = indent(line)
+    t = substr(line, ind + 1)
+    # A fenced code block: nothing inside counts, a Mermaid diagram included. The lines of a
+    # diagram count in no length budget once its fence closes: one never closed does not stop
+    # the count of the rest of the file. Its fence lines count.
+    if (fence != "") {
+        if (match(t, substr(fence, 1, 1) == "`" ? "^`+" : "^~+") &&
+            RLENGTH >= length(fence) && substr(t, RLENGTH + 1) ~ /^[ \t]*$/) {
+            fence = ""
+            if (minblock) mblock += mpend
+            else mlines += mpend
+            mermaid = 0
+        } else if (mermaid) mpend++
+        if (inblock) blocklines++
+        next
+    }
+    # A fence counts at any indent, as inside a nested list item.
+    if (substr(t, 1, 3) == "```" || substr(t, 1, 3) == "~~~") {
+        match(t, substr(t, 1, 1) == "`" ? "^`+" : "^~+")
+        fence = substr(t, 1, RLENGTH)
+        # GitHub draws a diagram for the info string "mermaid" only, and none in a comment.
+        info = substr(t, RLENGTH + 1)
+        sub(/^[ \t]+/, "", info)
+        sub(/[ \t].*/, "", info)
+        mermaid = !comment && info == "mermaid"
+        minblock = inblock
+        mpend = 0
+        if (inblock) blocklines++
+        else if (phase == "check") unit_end()
+        next
+    }
+    if (comment) {
+        if (index(line, "-->")) comment = 0
+        if (inblock) blocklines++
+        next
+    }
+    if (t ~ /^<!--/) {
+        # The blocks count for anchors, as GitHub shows them, but are checked in repo-standard.
+        if (t ~ /^<!-- standard:begin [a-z0-9-]+ -->[ \t]*$/) inblock = phase == "check"
+        else if (t ~ /^<!-- standard:end [a-z0-9-]+ -->[ \t]*$/) { inblock = 0; blocklines++; next }
+        else if (t ~ /^<!-- doc-check: runbook -->/) runbook = 1
+        else if (!index(substr(t, 5), "-->")) comment = 1
+        if (inblock) blocklines++
+        if (phase == "check") unit_end()
+        next
+    }
+    if (inblock) { blocklines++; next }
+    # A comment that opens later on the line and closes on a later one: the rest is skipped.
+    if (match(t, /<!--/) && !index(substr(t, RSTART + 4), "-->")) {
+        t = substr(t, 1, RSTART - 1)
+        comment = 1
+    }
+    # A heading, as # to ######, with up to three spaces before it.
+    hl = 0
+    if (ind < 4 && match(t, /^#+([ \t]|$)/)) {
+        hl = RLENGTH - (substr(t, RLENGTH, 1) ~ /[ \t]/ ? 1 : 0)
+        if (hl > 6) hl = 0
+    }
+    if (phase == "anchors") {
+        if (hl) {
+            h = substr(t, hl + 1)
+            sub(/[ \t]+#+[ \t]*$/, "", h)
+            s = slug(h)
+            # GitHub numbers a repeated anchor: a, a-1, a-2.
+            if ((cur SUBSEP s) in seenslug) s = s "-" seenslug[cur SUBSEP s]++
+            else seenslug[cur SUBSEP s] = 1
+            anchor[cur SUBSEP s] = 1
+        }
+        r = line
+        while (match(r, /(id|name)="[^"]*"/)) {
+            a = substr(r, RSTART, RLENGTH)
+            sub(/^[a-z]*="/, "", a); sub(/"$/, "", a)
+            anchor[cur SUBSEP tolower(a)] = 1
+            r = substr(r, RSTART + RLENGTH)
+        }
+        next
+    }
+    # CHANGELOG.md: only the [Unreleased] section is new text.
+    if (ck == "changelog") {
+        if (hl == 2) {
+            unit_end()
+            unrel = t ~ /^## \[Unreleased\]/
+        }
+        if (!unrel) next
+    }
+    if (hl) {
+        unit_end()
+        if (!firstline) firstline = FNR
+        if (hl == 1 && !h1line) { h1line = FNR; h1 = 1 }
+        if (hl == 2 && !h2) h2 = FNR
+        if (hl > 3 && ck != "changelog")
+            report(FNR, "heading-depth", "a level-" hl " heading; go no deeper than ###")
+        if (ck == "readme" && hl == 2 && (n = slot(substr(t, hl + 1)))) {
+            if (n < maxslot)
+                report(FNR, "readme-order", "\"" name[n] "\" belongs before \"" name[maxslot] "\"")
+            else maxslot = n
+            seen[n] = 1
+        }
+        if (ck != "block" && ck != "blocksec") links(t, FNR)
+        codes(substr(t, hl + 1), FNR)
+        next
+    }
+    # A block quote reads as prose, and a bare ">" ends its paragraph.
+    while (match(t, /^> ?/)) t = substr(t, RLENGTH + 1)
+    if (t ~ /^[ \t]*$/) { unit_end(); next }
+    # Tables, reference definitions and HTML lines hold no prose, but links and codes; a table
+    # holds cells. A footnote is prose.
+    if (substr(t, 1, 1) == "|" || t ~ /^\[[^]^][^]]*\]:/ ||
+        (t ~ /^<\/?[A-Za-z]/ && t !~ /^<[A-Za-z][A-Za-z0-9+.-]*:/)) {
+        unit_end()
+        if (substr(t, 1, 1) == "|") row(t, FNR)
+        if (ck != "block" && ck != "blocksec") links(t, FNR)
+        codes(t, FNR)
+        next
+    }
+    if (match(t, /^([-*+]|[0-9]+[.)])([ \t]|$)/)) {
+        unit_start(FNR, 1)
+        t = substr(t, RLENGTH + 1)
+    } else if (!inunit) unit_start(FNR, 0)
+    if (!firstline && plain(t) ~ /[A-Za-z0-9]/) firstline = FNR
+    if (ck != "block" && ck != "blocksec") links(t, FNR)
+    codes(t, FNR)
+    prose(t, FNR)
+}
+END {
+    finish()
+    printf "" > found
+}' "${args[@]}" || rc=$?
+[[ $rc -eq 0 ]] || cant "awk failed"
+)
+
+note() {
+    if [[ ${GITHUB_ACTIONS:-} == true ]]; then
+        printf '::warning::%s: %s\n' "$std_tool" "$*" >&2
+    else
+        say "$@"
+    fi
+}
+
+mkdir "$tmp/head"
+scan "${rev:+$head}" "$tmp/head" || exit
+mode=$(cat "$tmp/head/mode")
+if (( warn )); then mode=warn; fi
+: > "$tmp/diff"
+: > "$tmp/old"
+if (( changed )); then
+    mb=
+    if [[ $'\n'$(git remote)$'\n' == *$'\n'"$base"$'\n'* ]]; then
+        from=$(default_branch "$base") || from=
+    else
+        from=$(git rev-parse --verify --quiet "$base^{commit}") || from=
+    fi
+    if [[ -n $from && -n $head ]]; then
+        mb=$(git merge-base "$from" "$head") || mb=
+    fi
+    mkdir "$tmp/base"
+    if [[ -z $mb ]]; then
+        note "no merge base with $base, so every finding is shown"
+        changed=0
+    # The merge base may hold a config that this version no longer reads, as before a sync.
+    elif ! scan "$mb" "$tmp/base" 2> /dev/null; then
+        note "cannot check the merge base with $base, so every finding is shown"
+        changed=0
+    else
+        cp "$tmp/base/found" "$tmp/old"
+        # Without rename detection a moved document is new as a whole: its relative links now
+        # start from another folder.
+        git -c core.quotePath=false diff -U0 --no-renames --no-ext-diff --no-textconv \
+            --no-color "$mb" ${rev:+"$head"} -- > "$tmp/diff" || cant "cannot compare with $base"
+    fi
+fi
+
+level=warning
+if [[ $mode == fail ]]; then level=error; fi
+# The changed lines of each file from the diff, then the findings of the merge base, then those
+# to show. A finding is old when none of its lines changed and the merge base has it on the
+# same line, with the same text: so a finding that a change elsewhere caused, as a link to a
+# moved file, still shows. A finding of the whole file is old when the merge base has it with the
+# same text apart from its numbers, so a sync that rewrites or grows a block of an over-long file
+# brings no finding of its own.
+rc=0
+awk -F '\t' -v changed="$changed" -v gha="${GITHUB_ACTIONS:-}" -v level="$level" \
+    -v count="$tmp/count" '
+FILENAME == ARGV[1] {
+    if (left > 0 || right > 0) {
+        c = substr($0, 1, 1)
+        if (c == "-") left--
+        else if (c == "+") right--
+        next
+    }
+    if (substr($0, 1, 4) == "+++ ") {
+        f = substr($0, 5)
+        # git ends the name with a tab when it holds a space.
+        sub(/\t$/, "", f)
+        if (f ~ /^".*"$/) f = substr(f, 2, length(f) - 2)
+        f = (substr(f, 1, 2) == "b/") ? substr(f, 3) : ""
+        next
+    }
+    if (f != "" && match($0, /^@@ -[0-9]+(,[0-9]+)? \+[0-9]+(,[0-9]+)? @@/)) {
+        split(substr($0, 4, RLENGTH - 6), r, " ")
+        b = (index(r[1], ",") ? substr(r[1], index(r[1], ",") + 1) : 1) + 0
+        split(substr(r[2], 2), nr, ",")
+        a = nr[1] + 0
+        d = (2 in nr ? nr[2] : 1) + 0
+        left = b; right = d
+        # A deletion changes the lines on both sides of it.
+        e = d ? a + d - 1 : a + 1
+        for (i = a; i <= e; i++) touched[f, i] = 1
+        h = ++hunks[f]
+        hend[f, h] = d ? a + d - 1 : a
+        hshift[f, h] = b - d
+    }
+    next
+}
+# The text of a whole-file finding without its numbers, such as the line count of a budget.
+function nonum(s) { gsub(/[0-9]+/, "#", s); return s }
+FILENAME == ARGV[2] { old[$1, $2, $4, $5] = 1; if ($6) oldwhole[$1, $4, nonum($5)] = 1; next }
+{
+    if (changed) {
+        new = 0
+        if ($6) new = !(($1, $4, nonum($5)) in oldwhole)
+        else for (i = $2; i <= $3 && !new; i++) if (($1, i) in touched) new = 1
+        if (!new && !$6) {
+            ln = $2
+            for (h = 1; h <= hunks[$1]; h++) if (hend[$1, h] < $2) ln += hshift[$1, h]
+            if (!(($1, ln, $4, $5) in old)) new = 1
+        }
+        if (!new) { hidden++; next }
+    }
+    shown++
+    files[$1] = 1
+    if (gha == "true") {
+        msg = $5; f = $1
+        gsub(/%/, "%25", msg)
+        gsub(/%/, "%25", f); gsub(/,/, "%2C", f); gsub(/:/, "%3A", f)
+        printf "::%s file=%s,line=%d,title=doc-check %s::%s\n", level, f, $2, $4, msg
+    } else printf "%s:%d: %s: %s\n", $1, $2, $4, $5
+}
+END {
+    n = 0
+    for (f in files) n++
+    print shown + 0, n, hidden + 0 > count
+}' "$tmp/diff" "$tmp/old" "$tmp/head/found" || rc=$?
+[[ $rc -eq 0 ]] || cant "awk failed"
+
+read -r found files hidden < "$tmp/count" || cant "cannot read the count"
+if (( changed )); then
+    if (( hidden == 0 )); then
+        say "no finding in text older than the merge base with $base is hidden"
+    elif (( hidden == 1 )); then
+        say "1 finding in text older than the merge base with $base is hidden:" \
+            "doc-check without --changed lists every finding"
+    else
+        say "$hidden findings in text older than the merge base with $base are hidden:" \
+            "doc-check without --changed lists every finding"
+    fi
+fi
+if (( found == 0 )); then
+    exit 0
+fi
+what="$found findings in $files files"
+if (( found == 1 )); then
+    what="1 finding in 1 file"
+elif (( files == 1 )); then
+    what="$found findings in 1 file"
+fi
+if [[ $mode == fail ]]; then
+    error "$what; docs/writing.md, What doc-check checks, says how to fix each"
+    exit 1
+fi
+how='DOC_CHECK=warn'
+if (( warn )); then how=--warn; fi
+say "$what, as warnings ($how); docs/writing.md says how to fix each"
+exit 0

@@ -1,47 +1,190 @@
 # Contributing
 
-Every change reaches `main` through a pull request, so that it is reviewed before it is merged.
-This holds for the maintainer too.
+jelly-stack is the configuration of a media stack on one Raspberry Pi, with its host scripts and
+checks. One maintainer runs it. Every change reaches `main` through a pull request, so that it is
+reviewed before it is merged.
 
+<!-- standard:begin workflow -->
 ## Workflow
 
-1. Start from an up-to-date `main` and create a branch for the change:
-   - `phase/<n>-<slug>` for a phase of the redesign, for example `phase/3-dead-man-and-backup-guards`;
-   - `fix/<slug>`, `feat/<slug>`, `docs/<slug>` or `chore/<slug>` for anything else.
-2. Commit on that branch. Commit messages follow
-   [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/), for example
-   `fix: alert when a data mount is missing`.
-3. Add an entry for the change under `## [Unreleased]` in [CHANGELOG.md](CHANGELOG.md), on the
-   same branch. Under `### Migration`, name every step the host needs before or after the
-   install: a new `.env` key, a new host-only file, a step by hand. The preflight refuses a
-   release whose host files or `.env` keys are missing, so a new one must be named there. A
-   change that needs a step by hand, migrates data or removes what the host relies on makes the
-   next release a major, and its Migration notes are required.
-4. Run `bash scripts/check-local.sh`. It runs every check that needs no container;
-   `.github/workflows/validate.yml` runs the rest in CI (nginx, Squid, Promtail, blackbox,
-   LogQL, systemd and a Grafana provisioning smoke test).
-5. Push the branch and open a pull request against `main`. CI and the secret scan run on it.
-6. Start the next phase only after the pull request is reviewed and merged. Its branch starts from
-   the updated `main`.
+Every change reaches `main` through a pull request that the maintainer reviews and merges. This
+holds for the maintainer too.
 
-One pull request holds one phase or one change.
+1. Branch from an up-to-date `main`: `fix/`, `feat/`, `docs/` or `chore/` plus a short slug.
+2. Write commit messages and the pull request title as Conventional Commits (`feat:`, `fix:`,
+   `docs:`, `chore:`, `ci:`, `test:`, `refactor:`).
+3. Add a line under `## [Unreleased]` in `CHANGELOG.md`. Three kinds of pull request add none
+   there:
 
-## Releasing
+   | Pull request | Where its change is listed |
+   |---|---|
+   | a release, `chore/release-X.Y.Z` | it moves the lines into the new version |
+   | the fix of a draft release, `fix/release-X.Y.Z-<slug>` | its line goes into that version's section |
+   | a Dependabot update | the next release pull request sums it up |
 
-A merge changes nothing on the host. The host installs only releases the maintainer sealed, and
-joins once, through the bootstrap in [docs/bootstrap.md](docs/bootstrap.md).
-[docs/releases.md](docs/releases.md) gives every step with its checks:
+4. Run the checks in Checks below, and fix what they find.
+5. Push the branch and open a pull request against `main`. Before every `gh pr create` and
+   `gh pr edit`, run `.github/standard/bin/pr-text` on the title and the body. It refuses
+   denylist terms and rule pack hits, and never prints them.
 
-1. A session opens the release pull request `chore/release-X.Y.Z`: `VERSION` and the dated
-   CHANGELOG section. The maintainer reviews and squash-merges it.
-2. The maintainer publishes the release `vX.Y.Z` on that merge commit, checks it, and seals it by
-   hand from their own clone: the annotated tag `seal/vX.Y.Z`, signed with the offline release
-   key, with the message `jelly-stack vX.Y.Z`.
-3. The host installs a patch or minor release at night by itself. A major waits until the
-   maintainer has read its Migration notes and runs `--apply`.
+One pull request holds one change.
 
-Never delete a published release, and never move or delete a seal. Sessions prepare release pull
-requests; they never create a tag or a seal, and never publish, edit or delete a release.
+The maintainer works on this repository only on a machine with the maintainer's git
+configuration, never in a hosted environment such as a codespace or a cloud workspace. Guard rails
+below says what that configuration does, and what any other clone of this repository needs, such
+as one made from a local path.
+
+An outside contributor's pull request is reviewed in the browser and through CI. Hooks run from
+the checked-out tree with the maintainer's credentials, even during a fetch, so:
+
+- never check out a fork's pull request branch in a clone with the hooks on;
+- clone a fork only with `git clone <fork URL>` or `gh repo clone <fork> <folder> --no-upstream`,
+  into a scratch folder, and never add a remote for this repository there.
+<!-- standard:end workflow -->
+
+### What the host needs from a change
+
+A merge changes nothing on the host: it installs only sealed releases (Release contract below).
+So a change that the host needs a step for says so in its `CHANGELOG.md` entry, under
+`### Migration`: a new `.env` key, a new host-only file, a step by hand. The preflight refuses a
+release whose host files or `.env` keys are missing, so a new one must be named there.
+
+A change that needs a step by hand, migrates data or removes what the host relies on makes the
+next release a major, and its Migration notes are required.
+
+A phase of a larger plan may use a branch `phase/<n>-<slug>`, such as
+`phase/3-dead-man-and-backup-guards`; the hooks accept any branch name but `main` and `master`.
+
+<!-- standard:begin guard-rails -->
+## Guard rails
+
+This repository is private, and its GitHub plan offers no rulesets: nothing on GitHub blocks a
+direct push to `main` or the merge of a pull request whose checks failed. The hooks and the
+maintainer's review are the guard. The maintainer's regular audit of every repository reports any
+commit on `main` that did not come from a merged pull request.
+
+The hooks in `.githooks/` guard every commit and push. They refuse:
+
+- **`pre-commit`**, and `pre-merge-commit` for a merge:
+  - a commit while `main` or `master` is checked out;
+  - a changed copy of the standard, or a staged file above `MAX_BLOB_KB`;
+  - staged content, path names, author or committer that hold a denylist term or a rule pack hit.
+- **`commit-msg`:** such a term or hit in the message.
+- **`pre-push`:**
+  - a push to `main` or `master`;
+  - every tag push except a `v*` tag under `RELEASE_KIND=legacy`;
+  - a branch or tag name with a term or hit;
+  - a term or hit in what the pushed commits bring in, which covers rebase, cherry-pick and `am`
+    too;
+  - a line that the branch adds to `CHANGELOG.md` in a form CI would refuse. A branch without its
+    line still goes through, and CI asks for it;
+  - under `DOC_CHECK=fail`, a `doc-check` finding that the pushed branch brings;
+  - what this repository's own `ci/pre-push` refuses, where there is one.
+
+Two sources say what is private:
+
+- **The denylists** hold names that must never be committed. They never leave the maintainer's
+  machine.
+- **The rule packs** in `.githooks/rules/` hold patterns: private addresses, local host names,
+  MAC addresses, home paths and e-mail addresses. Disk and VM identifiers count where the config
+  turns on their packs.
+
+A refusal names the file, the line and the kind of finding, never the value.
+
+The maintainer's git configuration turns the hooks on and loads the denylists for every clone of
+this repository's GitHub URL. In any other clone of this repository, such as one made from a
+local path, the hooks are off. Turn them on once, right after cloning:
+
+```sh
+git config core.hooksPath .githooks
+```
+
+Without the maintainer's configuration they may find no denylist; then they say so and run only
+the rule packs. Never use `--no-verify`.
+<!-- standard:end guard-rails -->
+
+<!-- standard:begin standard -->
+## The repository standard
+
+Some files here are copies from repo-standard, the standard that these repositories share:
+
+- the files that `.github/standard/MANIFEST` lists;
+- each block between `standard:begin` and `standard:end` markers, such as this one.
+
+Never edit them here. A change to them takes this way:
+
+```mermaid
+flowchart LR
+  A["Change merged<br>in repo-standard"] --> B["Release vX.Y.Z<br>published"]
+  B --> C["Sync: a pull request<br>from chore/standard-X.Y.Z"]
+  C --> D["CI checks the copies<br>against the MANIFEST"]
+  D --> E["Maintainer reviews<br>and merges"]
+```
+
+1. The change is merged in repo-standard, which publishes it in a release `vX.Y.Z`.
+2. The maintainer makes a branch `chore/standard-X.Y.Z` from an up-to-date `main`. A sync writes
+   that release's copies and blocks into it, for one pull request.
+3. CI fails when a copy or block differs from the MANIFEST, or changes on a branch other than
+   `chore/standard-*`.
+4. The maintainer reviews and merges the pull request.
+
+Some changes need a branch of their own kind:
+
+| A pull request that | comes from |
+|---|---|
+| switches `VISIBILITY` or `SEAL`, or moves off `RELEASE_KIND=legacy` | a `chore/standard-*` branch, since it changes blocks or copies |
+| loosens a check by rule 10 in `.github/standard/README.md`, such as a switch to `RELEASE_KIND=legacy` | a `chore/privacy-*` branch, in a pull request of its own |
+
+`.github/standard/README.md`, Sync, gives the order of the steps when `VISIBILITY` switches.
+<!-- standard:end standard -->
+
+## Checks
+
+Run these before every push, from the top of the repository:
+
+```sh
+bash scripts/check-local.sh
+sh .github/standard/bin/standard-check --local &&
+  sh .githooks/privacy-scan --tracked &&
+  git tag -l 'v*' | bash .github/standard/bin/release-meta check
+```
+
+`scripts/check-local.sh` runs every check that needs no container: shell syntax, ShellCheck,
+yamllint, JSON, cross-file consistency, and the firewall, updater, preflight, install, guards,
+mount watchdog, bootstrap helper and check-local skip harnesses. It also runs Compose, promtool,
+Loki and actionlint where they are on PATH. A tool that is missing here is skipped and named in
+its Skipped line; CI sets `REQUIRE_TOOLS`, so there a missing ShellCheck or yamllint fails.
+
+CI runs three stages of this repository's own, beside the standard's checks:
+
+- **`ci/lint`** runs `scripts/check-local.sh` twice, in the runner's locale and under
+  en_US.UTF-8, with the standard's pinned ShellCheck and a pinned yamllint.
+- **`ci/test`** checks every config the Pi loads with the tool that consumes it: Compose, the
+  image-backup mask, promtool, LogQL, blackbox_exporter, Loki, Promtail, nginx, Squid and
+  systemd-analyze. Then it runs the Grafana provisioning smoke test and the updater harnesses
+  inside Debian 12.
+- **`ci/system`** runs the preflight and the mount watchdog on real Docker as root, in the
+  runner's locale and under en_US.UTF-8, on amd64.
+
+`ci/test` and `ci/system` install files as root and start containers, so they refuse to run
+outside GitHub Actions. All three also run every Monday (`CI_WEEKLY=yes`).
+
+## Test data
+
+Every value in a test or an example is synthetic:
+
+- addresses in the documentation ranges `192.0.2.0/24`, `198.51.100.0/24` and `203.0.113.0/24`;
+  the firewall harness gives each of the stack's three networks one of them;
+- Cloudflare's ranges in the firewall harness from `233.252.0.0/24` (MCAST-TEST-NET), apart from
+  the networks' ranges;
+- host names under `example.invalid`;
+- the test keys and tokens that the harnesses make at run time.
+
+The config enables the `base` rule pack. Its one exemption is the stack's own Docker network
+addresses, in the three files that define them: `docker-compose.yml`, `.env.example` and
+`squid/squid.conf`. They are design values of the stack, the same on every host. Its accepted
+findings cover only old commits, whose test fixtures used addresses of a private range before
+they moved to the documentation ranges.
 
 ## What stays out of the repository
 
@@ -54,19 +197,73 @@ Commit no third-party file, whatever its licence. Download it on the host instea
 version and checked against a SHA-256 sum, as `scripts/fetch-community-dashboards.sh` does for
 Grafana's community dashboards.
 
-## Guard rails
+<!-- standard:begin releasing -->
+## Releasing
 
-`main` is never committed to or pushed to directly. Two git hooks in `.githooks` enforce this on
-each clone, whatever GitHub enforces:
+GitHub Actions builds each release, and only the maintainer publishes it, in the browser.
 
-- `pre-commit` refuses a commit while `main` or `master` is checked out;
-- `pre-push` refuses a push to `main` or `master`.
-
-Turn them on once after cloning:
-
-```text
-git config core.hooksPath .githooks
+```mermaid
+flowchart TD
+  A["Pull request chore/release-X.Y.Z<br>with release-prepare's changes"] --> B["Maintainer reviews<br>and squash-merges it"]
+  B --> C["release workflow: checks, build,<br>draft release vX.Y.Z"]
+  C --> D{"Is the draft right?"}
+  D -->|no| E["Fix pull request<br>fix/release-X.Y.Z-slug, rerun"]
+  E --> C
+  D -->|yes| F["Maintainer publishes it;<br>GitHub creates the tag"]
+  F --> G["verify job checks<br>the published release"]
 ```
 
-Do not bypass them with `--no-verify`. After a pull request is merged, bring the local `main` up
-to date with `git switch main` and `git pull --ff-only`.
+1. On a branch `chore/release-X.Y.Z` from an up-to-date `main`, run
+   `.github/standard/bin/release-prepare X.Y.Z`. It writes `VERSION`, the `VERSION_COPY` files
+   and the `CHANGELOG.md` section with its links. It prints the pull request's body, which names
+   the dependency updates since the last release. Commit, push and open the pull request with
+   that body. CI checks the version, the date and the links.
+
+   For a zip, tar or stack release, the dry run of the `release` workflow builds it twice and
+   compares the builds. It runs on every pull request that touches the release files:
+   `VERSION`, `.gitattributes`, the config, the `release` and `image` workflows,
+   `.github/standard/bin/release-*`, the `lib.bash` and `conf` they use, or `ci/release-*`.
+2. The maintainer reviews and squash-merges it. The push to `main` that changes `VERSION` runs
+   the `release` workflow on that commit:
+   - the checks of `ci`;
+   - the build;
+   - an attestation, in a public repository;
+   - a draft release `vX.Y.Z` of that commit.
+3. The maintainer checks the draft: notes, assets, target commit, image digest. For a zip, tar or
+   stack release, `gh release download` puts the draft's assets into a folder `DIR`. Then
+   `.github/standard/bin/release-build --compare DIR`, run at the target commit, compares them
+   with a local build, file by file. Then the maintainer clicks **Publish release**, and GitHub
+   creates the tag and the immutable release. The `verify` job then checks the published release,
+   and the maintainer looks for it to pass.
+4. To fix a draft, merge a pull request from `fix/release-X.Y.Z-<slug>`; its `CHANGELOG.md` line
+   goes into `## [X.Y.Z]`. Then run the `release` workflow on `main` (Actions, release, Run
+   workflow). Merge nothing else until the draft is published: CI says so on every pull request
+   while a release waits.
+5. Never delete a published release. Tick **Set as a pre-release** on a bad one instead, so that
+   clients and updaters ignore it, and ship X.Y.Z+1. For a container image, the tick also moves
+   `latest` back.
+
+No one creates a release tag by hand, and no script or automation edits or deletes a published
+release.
+<!-- standard:end releasing -->
+
+## Release contract
+
+A release is the tag `vX.Y.Z` on its commit on `main`. The `release` workflow also builds the
+archive `jelly-stack-X.Y.Z.tar.gz`, which holds `VERSION`; the host does not read it.
+
+The host installs a release only when the maintainer has sealed it: the annotated tag
+`seal/vX.Y.Z`, signed with the offline release key, with the message `jelly-stack vX.Y.Z`
+(SECURITY.md, Trust model). It joins once, through the bootstrap in
+[docs/bootstrap.md](docs/bootstrap.md), and then checks for a new sealed release every night. It
+installs a patch or minor release by itself. A major waits until the maintainer has read its
+Migration notes and runs `--apply`. [docs/releases.md](docs/releases.md) gives the host's side
+and every check.
+
+**The hold.** The hooks refuse every push of a seal tag: only the standard's seal tool pushes
+one, and it seals only once the repository is public and its config sets `SEAL=yes`. Until then
+the host stays on the last sealed release, 2.0.1, and no new release is published. The host
+warns about a published release that has no seal, and from its third night it reports an error.
+
+Never delete a published release, and never move or delete a seal. Sessions prepare release pull
+requests; they never create a tag or a seal, and never publish, edit or delete a release.

@@ -127,7 +127,7 @@ mountinfo_of() {
 scene() {
   local host="$1" spec name stale pid
   shift
-  rm -rf -- "$S/proc" "$S/inspect" "$S/fresh" "$S/run"/* "$S/log"/* "$S/docker.log" "$S/ps" \
+  rm -rf -- "${S:?}/proc" "$S/inspect" "$S/fresh" "${S:?}/run"/* "${S:?}/log"/* "$S/docker.log" "$S/ps" \
             "$S/docker-down" "$S/restart-fails" "$S/state/transaction"
   mkdir -p "$S/proc/1" "$S/inspect" "$S/fresh"
   { echo "$HOST_ROOT"

@@ -1,0 +1,527 @@
+#!/bin/sh
+# conf of the repository standard: the same file in every repository; never edit it here.
+# The one reader of .github/standard.conf, which is data: nothing sources it. It checks each
+# line against the keys and value forms of the standard and prints the values, with the
+# defaults filled in, for the hooks and the tools. It is POSIX sh and awk, so the hooks can run
+# it under dash.
+#   conf --check [FILE|-]     exit 0 when FILE parses
+#   conf --get KEY [FILE|-]   print KEY's value or its default; a repeatable key one per line
+#   conf --print [FILE|-]     print every key as KEY=value, with the defaults filled in
+#   conf --allow-lines FILE   print "LINE KIND" for each PRIVACY_ALLOW line, when FILE parses
+#   conf --defaults           print the defaults, for a repository without the file
+#   conf --ci [FILE]          print what CI runs, as lowercase key=value lines for $GITHUB_OUTPUT;
+#                             run it from the top of the checkout (it reads the MANIFEST and git)
+#   conf --samples KIND       print the realistic values of a pack kind that the checks use
+# FILE defaults to .github/standard.conf. Exit 0; 1 when the file does not parse, each problem on
+# stderr as "conf: line N: ...", or as "conf: ..." for a missing required key and for keys that
+# do not go together (SEAL=yes with RELEASE_KIND=legacy or VISIBILITY=private, RELEASE_KIND=image
+# without IMAGE_PLATFORMS); 2 when a check cannot run; 64 usage. A message never shows a value
+# from the file.
+#
+# --ci reads EVENT (github.event_name), WORKFLOW (github.workflow: "release" when release.yml
+# calls ci.yml), PRIVATE (github.event.repository.private), BASE (the pull request's base, or a
+# push's before) and REHEARSE (the release dispatch input). It prints:
+#   runner, release-runner   the labels of CI_RUNNER and RELEASE_RUNNER
+#   system-matrix  a JSON list of {"arch","runner"}, one per CI_SYSTEM_ARCH, amd64 first; never
+#              empty, since ci.yml expands it even where the system job is off
+#   stages, lint, test, system   the stages that run: none on schedule unless CI_WEEKLY=yes
+#   python, ps-modules, platforms (IMAGE_PLATFORMS joined with commas), kind (RELEASE_KIND)
+#   image      IMAGE_PLATFORMS is set, the workflow is ci, and the stages run
+#   windows    hooks-windows runs: a public repository or the source, never on schedule
+#   full-suite the whole vendored suite runs: public or source, schedule or dispatch, or a change
+#              between BASE and HEAD to a path the MANIFEST lists (or one that cannot be told)
+#   required   the jobs besides standard that all-passed requires
+#   public     the config says public and GitHub agrees
+#   rehearse   an image dispatch asked for a rehearsal
+set -eu
+
+# The keys, in the order --print prints them.
+keys="NAME VISIBILITY ROLE LICENSE CI_RUNNER CI_STAGES CI_SYSTEM_ARCH CI_WEEKLY PYTHON PS_MODULES \
+IMAGE_PLATFORMS RELEASE_KIND RELEASE_RUNNER RELEASE_MANIFEST RELEASE_ASSETS VERSION_COPY SEAL \
+DOC_CHECK PRIVACY_RULES PRIVACY_ALLOW PRIVACY_HISTORY_ACCEPT MAX_BLOB_KB"
+
+usage() {
+    echo "usage: conf --check [FILE|-] | --get KEY [FILE|-] | --print [FILE|-] | --allow-lines FILE | --defaults | --ci [FILE] | --samples KIND" >&2
+    exit 64
+}
+
+fail() {
+    printf 'conf: %s\n' "$1" >&2
+    exit 2
+}
+
+# Realistic values of each kind, built from fragments so that this file passes every rule pack.
+# A PRIVACY_ALLOW value ERE that matches one of them is too broad: exemptions are for synthetic
+# values only, such as a distribution's default user home.
+samples() {
+    case $1 in
+        ipv4-private) printf '%s.%s.%s.%s\n' 192 168 1 20 10 0 0 7 172 16 5 4 100 64 1 2 ;;
+        ipv6-private) printf '%s:%s::%s\n' fd12 3456 1 fe80 1c2b 5e6f ;;
+        host-name)
+            printf '%s.%s\n' nas lan printer home.arpa raspberrypi local server internal
+            printf '%s.%s.%s.%s\n' laptop tail1234 ts net
+            ;;
+        mac-address)
+            printf '%s:%s:%s:%s:%s:%s\n' 3c 22 fb 12 34 56
+            printf '%s-%s-%s-%s-%s-%s\n' B8 27 EB 12 34 56
+            ;;
+        home-path)
+            printf '/%s/%s\n' home alice Users bob
+            printf '%s:\\%s\\%s\n' C Users carol
+            printf '%s:/%s/%s\n' C Users dave
+            printf '/%s/%s/%s\n' c Users erin
+            ;;
+        e-mail) printf '%s@%s.%s\n' alice gmail com bob.smith outlook com ;;
+        uuid)
+            printf '%s-%s-%s-%s-%s\n' d00dfeed cafe 4abc 8def 0123456789ab
+            printf '%s-%s-%s-%s-%s\n' 123e4567 e89b 12d3 a456 426614174000
+            ;;
+        uuid-dashless)
+            printf '%s%s%s%s\n' d00dfeed cafe4abc 8def0123 456789ab
+            printf '_%s%s%s%s\n' d00dfeed cafe4abc 8def0123 456789ab
+            ;;
+        ntfs-serial)
+            printf '%s%s\n' D00DFEED CAFEF00D
+            printf '_%s%s\n' 4C530001 23045601
+            ;;
+        fat-serial)
+            printf '%s="%s-%s\n' UUID 1A2B 3C4D
+            printf '%s --set=root %s-%s\n' --fs-uuid 1a2b 3c4d
+            ;;
+        lvm-uuid) printf '%s-%s-%s-%s-%s-%s-%s\n' Ab12Cd 3456 7890 abcd EfGh 1234 Zz99Yy ;;
+        partuuid) printf '%sUUID="%s\n' PART d00dfeed PT 0a1b2c3d ;;
+        disk-by-id)
+            printf '/dev/disk/%s/%s-%s_%s%s-%s\n' by-id usb SanDisk_Cruzer 4C5300 01230456 0:0
+            printf '/dev/disk/%s/%s-%s_%s%s-%s\n' by-id ata Samsung_SSD S3Z1NB0K 123456X part1
+            printf '%s-%s_%s%s-%s\n' usb SanDisk_Cruzer 4C5300 01230456 0:0
+            printf '%s-%s_%s%s\n' nvme Samsung_SSD_970 S4EWNX0N 123456
+            ;;
+        udev-serial)
+            printf '%s=%s_%s%s\n' ID_SERIAL SanDisk_Cruzer 4C5300 01230456
+            printf '%s}=="%s%s\n' ID_SERIAL_SHORT S3Z1NB0K 123456X
+            printf '%s=%s%s\n' ID_WWN 0x5000c500 a1b2c3d4
+            ;;
+        vmware-uuid)
+            printf '%s %s %s %s %s %s %s %s-%s %s %s %s %s %s %s %s\n' \
+                56 4d 12 34 56 78 9a bc de f0 12 34 56 78 9a bc
+            ;;
+        vbox-mac) printf '%s="%s\n' MACAddress 080027AB12CD ;;
+    esac
+}
+
+[ "$#" -ge 1 ] || usage
+mode=$1
+shift
+key=
+case $mode in
+    --check | --print | --ci) [ "$#" -le 1 ] || usage ;;
+    --allow-lines) [ "$#" -eq 1 ] || usage ;;
+    --samples)
+        [ "$#" -eq 1 ] || usage
+        samples "$1" | grep . || exit 1
+        exit 0
+        ;;
+    --get)
+        [ "$#" -ge 1 ] && [ "$#" -le 2 ] || usage
+        key=$1
+        shift
+        case " $keys " in
+            *" $key "*) ;;
+            *) usage ;;
+        esac
+        ;;
+    --defaults) [ "$#" -eq 0 ] || usage ;;
+    *) usage ;;
+esac
+file=${1:-.github/standard.conf}
+here=$(dirname -- "$0")
+us=$(printf '\037')
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/conf.XXXXXX" 2> /dev/null) || fail "cannot create a temp folder"
+trap 'rm -rf -- "$tmp"' EXIT
+trap 'exit 2' HUP INT TERM
+
+: > "$tmp/values"
+status=0
+if [ "$mode" != --defaults ]; then
+    if [ "$file" = - ]; then
+        cat > "$tmp/in" || fail "cannot read the config from stdin"
+    else
+        [ -f "$file" ] && [ -r "$file" ] || fail "the config file cannot be read"
+        cat -- "$file" > "$tmp/in" || fail "the config file cannot be read"
+    fi
+    # The packs and their kinds, from the rule files the hooks use.
+    rules="$here/../../../.githooks/rules"
+    [ -d "$rules" ] || fail "the rule packs (.githooks/rules) are missing"
+    LC_ALL=C awk -F '|' '
+        /^[ \t]*(#|$)/ { next }
+        { n = split(FILENAME, p, "/"); print p[n], $1 }' "$rules"/* > "$tmp/kinds" ||
+        fail "cannot read the rule packs"
+    [ -s "$tmp/kinds" ] || fail "the rule packs hold no rule"
+    # The EREs of every rule, to check that no PATH-ERE holds a value a pack would report. eres
+    # holds one per line for a first grep; rulesx holds "ERE US exempt-ERE" lines.
+    LC_ALL=C awk -v us="$us" -v rulesx="$tmp/rulesx" '
+        /^[ 	]*(#|$)/ { next }
+        {
+            n = 0; depth = 0; esc = 0
+            for (i = 1; i <= length($0); i++) {
+                c = substr($0, i, 1)
+                if (esc) { esc = 0; continue }
+                if (c == "\\") esc = 1
+                else if (c == "(") depth++
+                else if (c == ")") depth--
+                else if (c == "|" && depth == 0) at[++n] = i
+            }
+            if (n != 2) next
+            ere = substr($0, at[1] + 1, at[2] - at[1] - 1)
+            print ere
+            print ere us substr($0, at[2] + 1) > rulesx
+        }' "$rules"/* > "$tmp/eres" || fail "cannot read the rule packs"
+    # BINMODE=3 keeps gawk on Windows from dropping the CR of a CRLF line; other awks ignore it.
+    LC_ALL=C awk -v BINMODE=3 -v us="$us" -v keys="$keys" '
+        function problem(msg) {
+            printf "conf: line %d: %s\n", FNR, msg > "/dev/stderr"
+            bad = 1
+        }
+        # True when v lists words of the set allowed, each once, separated by single spaces.
+        function words(v, allowed,    n, w, i, seen) {
+            if (v == "") return 1
+            if (v ~ /^ / || v ~ / $/ || v ~ /  /) return 0
+            n = split(v, w, " ")
+            for (i = 1; i <= n; i++) {
+                if (index(" " allowed " ", " " w[i] " ") == 0 || (w[i] in seen)) return 0
+                seen[w[i]] = 1
+            }
+            return 1
+        }
+        # True when the ERE s holds a "|" outside parentheses and bracket expressions, or its
+        # parentheses do not balance: GNU grep takes an unmatched ")" as a literal, so ^a)|b$
+        # would leave the branch b$ without its ^.
+        function bar(s,    n, i, c, depth, inb, first, j) {
+            n = length(s); depth = 0; inb = 0
+            for (i = 1; i <= n; i++) {
+                c = substr(s, i, 1)
+                if (inb) {
+                    if (c == "[" && substr(s, i + 1, 1) ~ /[:.=]/) {
+                        j = index(substr(s, i + 2), substr(s, i + 1, 1) "]")
+                        if (j == 0) return 1
+                        i += j + 2
+                        continue
+                    }
+                    if (c == "]" && !first) inb = 0
+                    first = 0
+                    continue
+                }
+                if (c == "\\") { i++; continue }
+                if (c == "[") {
+                    inb = 1; first = 1
+                    if (substr(s, i + 1, 1) == "^") i++
+                } else if (c == "(") depth++
+                else if (c == ")") { if (--depth < 0) return 1 }
+                else if (c == "|" && depth == 0) return 1
+            }
+            return depth != 0
+        }
+        # True for a relative path without . or .. segments.
+        function relpath(p) {
+            return p ~ /^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/ && p !~ /(^|\/)\.\.?(\/|$)/
+        }
+        function paths(v,    n, w, i, seen) {
+            if (v == "") return 1
+            if (v ~ /^ / || v ~ / $/ || v ~ /  /) return 0
+            n = split(v, w, " ")
+            for (i = 1; i <= n; i++) {
+                if (!relpath(w[i]) || (w[i] in seen)) return 0
+                seen[w[i]] = 1
+            }
+            return 1
+        }
+        BEGIN {
+            n = split(keys, list, " ")
+            for (i = 1; i <= n; i++) known[list[i]] = 1
+            repeat["VERSION_COPY"] = repeat["PRIVACY_ALLOW"] = repeat["PRIVACY_HISTORY_ACCEPT"] = 1
+            form["NAME"] = "lower-case letters, digits and -"
+            form["VISIBILITY"] = "public or private"
+            form["ROLE"] = "consumer or source"
+            form["LICENSE"] = "MIT or none"
+            form["CI_RUNNER"] = form["RELEASE_RUNNER"] = "ubuntu or windows"
+            form["CI_STAGES"] = "lint, test or system, each once"
+            form["CI_SYSTEM_ARCH"] = "amd64 or arm64, each once"
+            form["CI_WEEKLY"] = form["SEAL"] = "yes or no"
+            form["PYTHON"] = "3.N or empty"
+            form["PS_MODULES"] = "pester or psscriptanalyzer, each once, or empty"
+            form["IMAGE_PLATFORMS"] = "linux/amd64 or linux/arm64, each once, or empty"
+            form["RELEASE_KIND"] = "zip, tar, stack, image or legacy"
+            form["RELEASE_MANIFEST"] = "a file name"
+            form["RELEASE_ASSETS"] = "relative paths, each once"
+            form["VERSION_COPY"] = "a relative path, |, and a line that holds X.Y.Z once"
+            form["DOC_CHECK"] = "warn or fail"
+            form["PRIVACY_RULES"] = "rule packs, each once"
+            form["PRIVACY_ALLOW"] = "KIND PATH-ERE VALUE-ERE: a rule kind (never denylist), a path ERE that starts with ^, a value ERE anchored with ^ and $, neither with | outside parentheses"
+            form["PRIVACY_HISTORY_ACCEPT"] = "a full commit SHA and a rule kind (never denylist)"
+            form["MAX_BLOB_KB"] = "a whole number from 1 to 9999999"
+            ctrl = sprintf("%c", 31)
+        }
+        NR == FNR { packs = packs " " $1; kinds[$2] = 1; next }
+        {
+            if ($0 ~ /\r$/) { problem("ends with a CR: save the file with LF line ends"); next }
+            if ($0 == "" || $0 ~ /^#/) next
+            eq = index($0, "=")
+            k = substr($0, 1, eq - 1)
+            v = substr($0, eq + 1)
+            if (eq < 2 || k !~ /^[A-Z_]+$/) { problem("not a KEY=value line"); next }
+            if (!(k in known)) { problem("the key " k " is unknown"); next }
+            if ((k in seen) && !(k in repeat)) { problem(k " is set twice"); next }
+            seen[k] = 1
+            if (index(v, "\t") || index(v, ctrl) || v ~ / $/) {
+                problem(k ": the value ends with a space or holds a tab or a control character")
+                next
+            }
+            if (k == "NAME") ok = v ~ /^[a-z0-9][a-z0-9-]*$/
+            else if (k == "VISIBILITY") ok = v == "public" || v == "private"
+            else if (k == "ROLE") ok = v == "consumer" || v == "source"
+            else if (k == "LICENSE") ok = v == "MIT" || v == "none"
+            else if (k == "CI_RUNNER" || k == "RELEASE_RUNNER") ok = v == "ubuntu" || v == "windows"
+            else if (k == "CI_STAGES") ok = words(v, "lint test system")
+            else if (k == "CI_SYSTEM_ARCH") ok = words(v, "amd64 arm64") && v != ""
+            else if (k == "CI_WEEKLY" || k == "SEAL") ok = v == "yes" || v == "no"
+            else if (k == "DOC_CHECK") ok = v == "warn" || v == "fail"
+            else if (k == "PYTHON") ok = v == "" || v ~ /^3\.[0-9]+$/
+            else if (k == "PS_MODULES") ok = words(v, "pester psscriptanalyzer")
+            else if (k == "IMAGE_PLATFORMS") ok = words(v, "linux/amd64 linux/arm64")
+            else if (k == "RELEASE_KIND") ok = words(v, "zip tar stack image legacy") && v != "" && v !~ / /
+            else if (k == "RELEASE_MANIFEST") ok = v ~ /^[A-Za-z0-9._-]+$/ && v != "." && v != ".."
+            else if (k == "RELEASE_ASSETS") ok = paths(v)
+            else if (k == "VERSION_COPY") {
+                p = index(v, "|"); line = substr(v, p + 1)
+                ok = p > 1 && relpath(substr(v, 1, p - 1)) && index(line, "X.Y.Z") > 0 &&
+                    index(substr(line, index(line, "X.Y.Z") + 5), "X.Y.Z") == 0
+            } else if (k == "PRIVACY_RULES") ok = words(v, packs)
+            else if (k == "PRIVACY_ALLOW") {
+                a = index(v, " "); kind = substr(v, 1, a - 1); rest = substr(v, a + 1)
+                b = index(rest, " "); path = substr(rest, 1, b - 1); value = substr(rest, b + 1)
+                # Both EREs start with ^ and hold no "|" outside parentheses, and the value ERE
+                # ends with an unescaped $: an alternation could otherwise leave a branch
+                # unanchored, as in ^a$|b$.
+                ok = a > 1 && b > 1 && (kind in kinds) && kind != "denylist" && value != "" &&
+                    substr(path, 1, 1) == "^" && !bar(path) &&
+                    substr(value, 1, 1) == "^" && value ~ /\$$/ && value !~ /\\\$$/ && !bar(value)
+            } else if (k == "PRIVACY_HISTORY_ACCEPT") {
+                c = split(v, w, " ")
+                ok = c == 2 && w[1] ~ /^[0-9a-f]+$/ && (length(w[1]) == 40 || length(w[1]) == 64) &&
+                    (w[2] in kinds) && w[2] != "denylist" && v !~ /  /
+            } else if (k == "MAX_BLOB_KB") ok = v ~ /^[1-9][0-9]*$/ && length(v) <= 7
+            if (!ok) { problem(k ": expected " form[k]); next }
+            print FNR us k us v
+            got[k] = v
+        }
+        END {
+            if (!("NAME" in seen)) { print "conf: NAME is required" > "/dev/stderr"; bad = 1 }
+            if (!("VISIBILITY" in seen)) { print "conf: VISIBILITY is required" > "/dev/stderr"; bad = 1 }
+            if (!("RELEASE_KIND" in seen)) { print "conf: RELEASE_KIND is required" > "/dev/stderr"; bad = 1 }
+            # A seal follows a release of the standard flow, and only its releasing block has the
+            # Seal step.
+            if (got["SEAL"] == "yes" && got["RELEASE_KIND"] == "legacy") {
+                print "conf: SEAL=yes needs a RELEASE_KIND other than legacy" > "/dev/stderr"
+                bad = 1
+            }
+            # A seal needs a tag ruleset that keeps every login from moving or deleting it, and
+            # the GitHub plan offers rulesets to public repositories only.
+            if (got["SEAL"] == "yes" && got["VISIBILITY"] == "private") {
+                print "conf: SEAL=yes needs VISIBILITY=public: make the repository public first," \
+                    " or keep SEAL off" > "/dev/stderr"
+                bad = 1
+            }
+            # Without platforms CI never smoke-tests the image, and the release would push it
+            # before release-build stops.
+            if (got["RELEASE_KIND"] == "image" && got["IMAGE_PLATFORMS"] == "") {
+                print "conf: RELEASE_KIND=image needs IMAGE_PLATFORMS" > "/dev/stderr"
+                bad = 1
+            }
+            exit bad
+        }' "$tmp/kinds" "$tmp/in" > "$tmp/values" || status=$?
+    [ "$status" -le 1 ] || fail "cannot parse the config"
+    # Each PRIVACY_ALLOW ERE must compile, and the value ERE may match no realistic sample.
+    while IFS=$us read -r line k v; do
+        [ "$k" = PRIVACY_ALLOW ] || continue
+        akind=${v%% *}
+        rest=${v#* }
+        apath=${rest%% *}
+        avalue=${rest#* }
+        for ere in "$apath" "$avalue"; do
+            st=0
+            grep -E -e "$ere" /dev/null > /dev/null 2>&1 || st=$?
+            if [ "$st" -ne 1 ]; then
+                printf 'conf: line %s: PRIVACY_ALLOW: an ERE does not compile\n' "$line" >&2
+                status=1
+                continue 2
+            fi
+        done
+        # A hit that the rule's own exempt ERE covers is no finding, as in a scan. A first grep
+        # with every rule keeps the common case, no hit at all, to one process.
+        printf '%s\n' "$apath" > "$tmp/apath"
+        if LC_ALL=C.UTF-8 grep -q -E -f "$tmp/eres" "$tmp/apath"; then
+            while IFS=$us read -r rere rex; do
+                LC_ALL=C.UTF-8 grep -o -E -e "$rere" "$tmp/apath" > "$tmp/ahits" || continue
+                if [ -z "$rex" ] || LC_ALL=C.UTF-8 grep -q -v -i -E -e "$rex" "$tmp/ahits"; then
+                    printf 'conf: line %s: PRIVACY_ALLOW: the path ERE holds a value a rule pack matches\n' \
+                        "$line" >&2
+                    status=1
+                    break
+                fi
+            done < "$tmp/rulesx"
+        fi
+        samples "$akind" > "$tmp/samples"
+        if LC_ALL=C.UTF-8 grep -q -i -E -e "$avalue" "$tmp/samples"; then
+            printf 'conf: line %s: PRIVACY_ALLOW: the value ERE matches a realistic %s;' \
+                "$line" "$akind" >&2
+            printf ' exempt synthetic values only\n' >&2
+            status=1
+        fi
+    done < "$tmp/values"
+    [ "$status" -eq 0 ] || exit 1
+fi
+[ "$mode" != --check ] || exit 0
+if [ "$mode" = --allow-lines ]; then
+    awk -F "$us" '$2 == "PRIVACY_ALLOW" { split($3, w, " "); print $1, w[1] }' "$tmp/values" || fail "cannot read the config"
+    exit 0
+fi
+
+# Print the value of key $1 with its default, or every key as KEY=value when $1 is empty.
+print_values() {
+    LC_ALL=C awk -F "$us" -v keys="$keys" -v want="$1" '
+        BEGIN {
+            n = split(keys, order, /[ \n]+/)
+            repeat["VERSION_COPY"] = repeat["PRIVACY_ALLOW"] = repeat["PRIVACY_HISTORY_ACCEPT"] = 1
+            d["ROLE"] = "consumer"; d["LICENSE"] = "MIT"; d["CI_RUNNER"] = "ubuntu"
+            d["CI_STAGES"] = "test"; d["CI_WEEKLY"] = "no"; d["RELEASE_RUNNER"] = "ubuntu"
+            d["CI_SYSTEM_ARCH"] = "amd64"
+            d["MAX_BLOB_KB"] = "1024"; d["SEAL"] = "no"; d["DOC_CHECK"] = "warn"
+            # Without the line the base pack runs: leaving a key out never turns the packs off.
+            d["PRIVACY_RULES"] = "base"
+        }
+        {
+            if ($2 in repeat) list[$2] = list[$2] (want == "" ? $2 "=" : "") $3 "\n"
+            else { val[$2] = $3; set[$2] = 1 }
+        }
+        END {
+            if (!("RELEASE_MANIFEST" in set) && val["NAME"] != "") {
+                val["RELEASE_MANIFEST"] = val["NAME"] "-release.json"
+                set["RELEASE_MANIFEST"] = 1
+            }
+            for (i = 1; i <= n; i++) {
+                k = order[i]
+                if (want != "" && k != want) continue
+                v = (k in set) ? val[k] : d[k]
+                if (k in repeat) printf "%s", list[k]
+                else if (want != "") print v
+                else print k "=" v
+            }
+        }' "$tmp/values"
+}
+
+if [ "$mode" != --ci ]; then
+    print_values "$key" || fail "cannot print the config"
+    exit 0
+fi
+
+# --ci from here on.
+print_values "" > "$tmp/print" || fail "cannot print the config"
+
+# The value of key $1, which does not repeat.
+val() {
+    awk -v k="$1" 'index($0, k "=") == 1 { print substr($0, length(k) + 2); exit }' "$tmp/print"
+}
+
+# The runner label of a CI_RUNNER or RELEASE_RUNNER value.
+label() {
+    case $1 in
+        windows) echo windows-2025 ;;
+        *) echo ubuntu-26.04 ;;
+    esac
+}
+
+# The system job's matrix: one {"arch","runner"} per architecture of CI_SYSTEM_ARCH, amd64 first,
+# so the order of the value never reorders the checks. Both legs run the same Ubuntu.
+system_matrix() {
+    matrix=
+    for arch in amd64 arm64; do
+        case " $(val CI_SYSTEM_ARCH) " in
+            *" $arch "*) ;;
+            *) continue ;;
+        esac
+        case $arch in
+            arm64) runner=ubuntu-26.04-arm ;;
+            *) runner=ubuntu-26.04 ;;
+        esac
+        matrix="${matrix:+$matrix,}{\"arch\":\"$arch\",\"runner\":\"$runner\"}"
+    done
+    printf '[%s]\n' "$matrix"
+}
+
+# Exit 0 when the change from $BASE to HEAD touches a path the MANIFEST lists (a copy, the file
+# of a block, or the MANIFEST itself), or when that cannot be told: no BASE, an all-zero one (a
+# first push), one this clone does not hold, or no MANIFEST.
+vendored_change() {
+    [ -n "${BASE:-}" ] || return 0
+    [ -n "$(printf '%s' "$BASE" | tr -d 0)" ] || return 0
+    git cat-file -e "$BASE^{commit}" 2> /dev/null || return 0
+    [ -f .github/standard/MANIFEST ] || return 0
+    git -c core.quotePath=false diff --name-only --no-renames "$BASE" HEAD > "$tmp/changed" \
+        2> /dev/null || return 0
+    awk 'NR == FNR {
+            if (($1 == "file" || $1 == "block") && NF == 5) { p = $5; sub(/#.*/, "", p); listed[p] = 1 }
+            next
+        }
+        $0 == ".github/standard/MANIFEST" || ($0 in listed) { found = 1 }
+        END { exit !found }' .github/standard/MANIFEST "$tmp/changed"
+}
+
+event=${EVENT:-}
+visibility=$(val VISIBILITY)
+role=$(val ROLE)
+kind=$(val RELEASE_KIND)
+platforms=$(val IMAGE_PLATFORMS | tr ' ' ',')
+stages=
+if [ "$event" != schedule ] || [ "$(val CI_WEEKLY)" = yes ]; then
+    stages=$(val CI_STAGES)
+fi
+lint=false
+test=false
+system=false
+for stage in $stages; do
+    case $stage in
+        lint) lint=true ;;
+        test) test=true ;;
+        system) system=true ;;
+    esac
+done
+image=false
+if [ -n "$platforms" ] && [ "${WORKFLOW:-}" = ci ] &&
+    { [ "$event" != schedule ] || [ "$(val CI_WEEKLY)" = yes ]; }; then
+    image=true
+fi
+windows=false
+if [ "$event" != schedule ] && { [ "$visibility" = public ] || [ "$role" = source ]; }; then
+    windows=true
+fi
+full=false
+if [ "$role" = source ] || [ "$visibility" = public ] || [ "$event" = schedule ] ||
+    [ "$event" = workflow_dispatch ] || vendored_change; then
+    full=true
+fi
+required=$stages
+[ "$image" = false ] || required="${required:+$required }image"
+[ "$windows" = false ] || required="${required:+$required }hooks-windows"
+public=false
+if [ "$visibility" = public ] && [ "${PRIVATE:-}" = false ]; then
+    public=true
+fi
+rehearse=false
+if [ "$kind" = image ] && [ "$event" = workflow_dispatch ] && [ "${REHEARSE:-}" = true ]; then
+    rehearse=true
+fi
+printf '%s\n' "runner=$(label "$(val CI_RUNNER)")" "stages=$stages" "lint=$lint" "test=$test" \
+    "system=$system" "system-matrix=$(system_matrix)" "python=$(val PYTHON)" \
+    "ps-modules=$(val PS_MODULES)" "platforms=$platforms" "image=$image" "windows=$windows" "full-suite=$full" \
+    "required=$required" "kind=$kind" "release-runner=$(label "$(val RELEASE_RUNNER)")" \
+    "public=$public" "rehearse=$rehearse"

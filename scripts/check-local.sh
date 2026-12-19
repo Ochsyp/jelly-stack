@@ -6,10 +6,10 @@
 # Runs every config check that needs no container: shell syntax, JSON, cross-file
 # consistency, the firewall, updater, preflight, install, guards, mount watchdog, bootstrap
 # helper and check-local skip harnesses, plus ShellCheck, yamllint, Compose, promtool, Loki and
-# actionlint when they are on PATH. CI runs it too, beside
-# the checks this machine cannot run (nginx, Squid, Promtail, blackbox, LogQL, systemd, Grafana
-# and the preflight and the mount watchdog on real Docker, those two also under en_US.UTF-8),
-# and once more under en_US.UTF-8 in its locale job.
+# actionlint when they are on PATH. CI's ci/lint runs it twice, in the runner's locale and under
+# en_US.UTF-8; ci/test and ci/system run the checks this machine cannot run (nginx, Squid,
+# Promtail, blackbox, LogQL, systemd, Grafana, and the preflight and the mount watchdog on real
+# Docker, those two also under en_US.UTF-8).
 # Exits 1 on a failure.
 # -------------------------------------------------------
 
@@ -87,7 +87,9 @@ fi
 
 optional shellcheck "ShellCheck" shellcheck -x -S warning "${SCRIPTS[@]}"
 optional yamllint "yamllint" yamllint -f parsable "${YAMLS[@]}"
-optional actionlint "actionlint" actionlint
+# The standard's workflows run on ubuntu-26.04, which actionlint 1.7.12 does not know yet; its own
+# CI ignores that one message the same way.
+optional actionlint "actionlint" actionlint -ignore 'label "ubuntu-26\.04" is unknown'
 
 # .env.example stands in for the host's .env, so no live secret is ever read here.
 optional docker-compose "compose config" docker-compose --env-file .env.example config -q

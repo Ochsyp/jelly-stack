@@ -1,0 +1,145 @@
+#!/bin/bash
+# shellcheck disable=SC2329 # the checks are functions that step runs, which ShellCheck cannot follow
+# ci/test of jelly-stack (the standard's ci/ interface): every config the Pi loads, checked with
+# the tool that consumes it, the Grafana provisioning smoke test, and the updater harnesses once
+# more inside Debian 12. The images are at tags that matched the Pi when last bumped by hand; the
+# Pi re-pulls :latest nightly, so bump them with it. Compose and systemd-analyze are the
+# runner's own. Every check runs, also after one failed. It needs Docker and sudo, and installs
+# units' scripts under /srv and /usr/local, so it refuses to run outside GitHub Actions.
+set -uo pipefail
+if [[ ${GITHUB_ACTIONS:-} != true ]]; then
+    echo 'ci/test: runs on a GitHub runner only; it needs Docker and installs files as root' >&2
+    exit 2
+fi
+tmp=${RUNNER_TEMP:-${TMPDIR:-/tmp}}
+status=0
+step() {
+    local name=$1
+    shift
+    echo "== $name"
+    "$@" || { echo "ci/test: FAILED: $name" >&2; status=1; }
+}
+
+# A venv because the runner's Python is externally managed.
+python3 -m venv "$tmp/venv" && "$tmp/venv/bin/pip" install --quiet pyyaml || exit 1
+PATH=$tmp/venv/bin:$PATH
+
+# .env.example stands in for the host's .env.
+step 'docker compose config' docker compose --env-file .env.example config -q
+
+# image-backup's folder holds the image of the system disk, .env and every host key included.
+# Checked on the model Compose builds with every profile enabled, so flow style, anchors,
+# comments, profiles and ${VAR:-default} sources cannot hide a mount from it.
+image_mask() {
+    docker compose --env-file .env.example --profile '*' config --format json |
+        python3 scripts/ci/check-image-mask.py
+}
+step "image-backup's folder masked in every container that reaches it" image_mask
+
+# The probe target files are host-only; their .example copies stand in, so promtool also checks
+# the file_sd format they share with the host's.
+promtool_checks() {
+    python3 scripts/ci/extract-queries.py grafana/provisioning/alerting/rules.yaml prometheus \
+        > "$tmp/promql-rules.yml" || return 1
+    cp -R prometheus "$tmp/prom" || return 1
+    local f
+    for f in "$tmp"/prom/targets/*.yml.example; do cp "$f" "${f%.example}" || return 1; done
+    docker run --rm -v "$tmp/prom:/p:ro" --entrypoint promtool prom/prometheus:v3.15.1 \
+        check config /p/prometheus.yml &&
+        docker run --rm -v "$tmp:/r:ro" --entrypoint promtool prom/prometheus:v3.15.1 \
+            check rules /r/promql-rules.yml
+}
+step "promtool check config and the PromQL inside Grafana's rules" promtool_checks
+
+# Loki's format_query endpoint rejects invalid LogQL, so each query in the rules is sent to a
+# throwaway Loki running its image's default config.
+logql_checks() {
+    local query rc=0
+    python3 scripts/ci/extract-queries.py grafana/provisioning/alerting/rules.yaml loki \
+        > "$tmp/logql.txt" || return 1
+    docker run -d --name loki-ci -p 127.0.0.1:3100:3100 grafana/loki:3.7.9 > /dev/null || return 1
+    for _ in $(seq 60); do
+        curl -fsS http://127.0.0.1:3100/ready > /dev/null 2>&1 && break
+        sleep 2
+    done
+    while IFS= read -r query; do
+        curl -fsS --get --data-urlencode "query=$query" \
+            http://127.0.0.1:3100/loki/api/v1/format_query > /dev/null ||
+            { echo "invalid LogQL: $query"; rc=1; }
+    done < "$tmp/logql.txt"
+    docker rm -f loki-ci > /dev/null
+    return "$rc"
+}
+step "LogQL inside Grafana's rules" logql_checks
+
+step 'blackbox config check' docker run --rm -v "$PWD/prometheus:/p:ro" \
+    prom/blackbox-exporter:v0.29.1 --config.file=/p/blackbox_exporter.yml --config.check
+step 'loki -verify-config' docker run --rm -v "$PWD/loki:/etc/loki:ro" grafana/loki:3.7.9 \
+    -config.file=/etc/loki/loki-config.yml -verify-config
+
+# -check-syntax only unmarshals the YAML; -dry-run also compiles every pipeline stage and then
+# keeps running, so a container still up after 15s passed.
+promtail_dry_run() {
+    local running
+    docker run -d --name promtail-ci --tmpfs /positions -v "$PWD/promtail:/etc/promtail:ro" \
+        grafana/promtail:3.6.8 -config.file=/etc/promtail/promtail-config.yml -dry-run > /dev/null ||
+        return 1
+    sleep 15
+    running=$(docker inspect -f '{{.State.Running}}' promtail-ci)
+    docker logs promtail-ci 2>&1 | tail -n 20
+    docker rm -f promtail-ci > /dev/null
+    [[ $running == true ]]
+}
+step 'promtail pipelines compile (-dry-run)' promtail_dry_run
+
+# Throwaway certificates stand in for the host's, which never leave it. The stream upstream
+# resolves `tdarr` when the config loads, so it gets a stub.
+nginx_t() {
+    mkdir -p "$tmp/certs" &&
+        openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=ci \
+            -keyout "$tmp/certs/jellyfin.key" -out "$tmp/certs/jellyfin.crt" 2> /dev/null &&
+        docker run --rm --add-host tdarr:127.0.0.1 \
+            -v "$PWD/nginx/nginx.conf:/etc/nginx/nginx.conf:ro" \
+            -v "$PWD/nginx/conf.d:/etc/nginx/conf.d:ro" \
+            -v "$tmp/certs:/etc/nginx/certs:ro" \
+            nginx:1.31.8-alpine nginx -t
+}
+step 'nginx -t' nginx_t
+
+# Squid resolves `src <container>` ACLs while parsing, so every such name gets a stub address,
+# and each host-only ACL file is stood in by its .example. The tag carried the digest of
+# ubuntu/squid:latest when bumped.
+squid_parse() {
+    local -a hosts
+    mapfile -t hosts < <(awk '$1 == "acl" && $3 == "src" && $4 !~ /^[0-9]/ { print "--add-host=" $4 ":127.0.0.1" }' squid/squid.conf)
+    docker run --rm "${hosts[@]}" -v "$PWD/squid/squid.conf:/etc/squid/squid.conf:ro" \
+        -v "$PWD/squid/blackbox_targets.txt.example:/etc/squid/blackbox_targets.txt:ro" \
+        -v "$PWD/squid/subtitle_domains.txt.example:/etc/squid/subtitle_domains.txt:ro" \
+        -v "$PWD/squid/torrent_domains.txt.example:/etc/squid/torrent_domains.txt:ro" \
+        --entrypoint squid ubuntu/squid:6.6-24.04_beta -k parse -f /etc/squid/squid.conf
+}
+step 'squid -k parse' squid_parse
+
+# verify checks that ExecStart exists, so the script goes where the unit expects it.
+# --recursive-errors=one fails on warnings in this unit, not the runner's.
+systemd_verify() {
+    sudo install -D -m 0755 host/update-firewall.sh /srv/jelly-stack/host/update-firewall.sh &&
+        systemd-analyze verify --recursive-errors=one ./host/update-firewall.service &&
+        sudo install -D -m 0755 host/update-release.sh /usr/local/lib/jelly-stack/update-release.sh &&
+        systemd-analyze verify --recursive-errors=one ./host/update-release-recover.service &&
+        systemd-analyze verify --recursive-errors=one ./host/docker-waits-for-mounts.service
+}
+step 'systemd-analyze verify' systemd_verify
+
+# The community dashboards are downloaded, not committed: fetch the pinned versions so the smoke
+# test provisions them too.
+step 'fetch the community dashboards' bash scripts/fetch-community-dashboards.sh
+step 'Grafana provisioning smoke test' bash scripts/ci/grafana-smoke.sh
+
+# The updater harnesses once more inside Debian 12, as root, for bookworm's git 2.39.5 and the
+# ssh-keygen of OpenSSH 9.2p1 that check seals on the Pi; ci/lint runs them with the runner's
+# newer ones. A stub stands in for the ssh client. The image is pinned by digest.
+step 'updater harnesses on Debian 12' docker run --rm -v "$PWD:/repo:ro" -w /repo \
+    debian:12@sha256:268fb24c39bca92d326dd83ea3abebe4a3f7751c804ffef23bb6d857dd343ff8 \
+    bash -c 'apt-get update -qq && apt-get install -y -qq --no-install-recommends git openssh-client python3 >/dev/null && git --version && bash scripts/ci/update-release-test.sh && bash scripts/ci/preflight-test.sh'
+exit "$status"

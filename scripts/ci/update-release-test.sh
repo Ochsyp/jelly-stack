@@ -588,7 +588,7 @@ end
 begin 'refused: tags that change between the listing and the fetch'
 release 1.1.0; push_case
 seed_installed
-cp -r "$REMOTE" "$SCRATCH/remote2.git"
+cp -R "$REMOTE" "$SCRATCH/remote2.git"
 g -C "$WORK" tag -d seal/v1.1.0 >/dev/null
 g -C "$WORK" -c gpg.format=ssh -c user.signingKey="$KEYS/release" tag -s -m 'jelly-stack v1.1.0' \
   -m 'signed again' seal/v1.1.0 v1.1.0
@@ -1074,7 +1074,7 @@ ib_begin() {
   for t in $(g -C "$IB_WORK" tag -l); do g -C "$IB_WORK" tag -d "$t" > /dev/null; done
   g -C "$IB_WORK" fetch -q "$IB_BASE" 'refs/tags/*:refs/tags/*'
   rm -rf -- "$IB_REMOTE"
-  cp -r "$IB_BASE" "$IB_REMOTE"
+  cp -R "$IB_BASE" "$IB_REMOTE"
   printf '%s\n' "$IB_REMOTE" > "$SCRATCH/ib-remote-path"
   mkdir -p "$(dirname "$IB")"
   g clone -q "$IB_BASE" "$IB"
@@ -1267,7 +1267,7 @@ ib_release 1.1.0; ib_push
 printf '# edited by hand\n' >> "$IB/image-backup"
 run_ur
 expect_error 'image-backup: refusing v1\.1\.0: tracked files changed in'
-tail -n 1 "$IB/image-backup" | grep -qx '# edited by hand' || fail 'the edit by hand was lost'
+[[ "$(tail -n 1 "$IB/image-backup")" == '# edited by hand' ]] || fail 'the edit by hand was lost'
 [[ "$(ib_state version)" == 1.0.0 ]] || fail "image-backup.state records v$(ib_state version)"
 end
 
