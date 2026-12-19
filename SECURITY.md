@@ -6,8 +6,8 @@ Raspberry Pi; the host installs only releases the maintainer has sealed.
 <!-- standard:begin reporting -->
 ## Reporting a vulnerability
 
-This repository is private, and GitHub offers private vulnerability reporting only for public
-repositories. Report a problem to the maintainer directly.
+Report a vulnerability through GitHub's private vulnerability reporting: the **Security** tab,
+then **Report a vulnerability**. Do not open a public issue.
 <!-- standard:end reporting -->
 
 ## Trust model
@@ -32,10 +32,11 @@ seal tag, so no new release reaches the host (CONTRIBUTING.md, Release contract)
 
 ## Known exposure
 
-While the repository is private, the host reads it over SSH with a deploy key that reads this
-one repository and cannot push. The repository holds no secret, and the trust stays with the
-seal, so a leaked deploy key exposes only what a public repository would. If the host or its
-image is lost, delete the deploy key on GitHub. The key goes away once the repository is public.
+The repository is public and holds no secret; the trust stays with the seal. The host can read
+it over HTTPS and needs no key. A host that still reads it over SSH holds a read-only deploy key
+for this one repository, which exposes nothing a public clone does not. Delete that key on GitHub
+once the host reads over HTTPS ([docs/releases.md](docs/releases.md), "Switching the host to
+HTTPS"), and at once if the host or its image is lost.
 
 ## Data that stays private
 
@@ -70,13 +71,15 @@ image is lost, delete the deploy key on GitHub. The key goes away once the repos
 <!-- standard:begin automated-checks -->
 ## Automated checks
 
-- **Secret scan.** GitHub offers no secret scanning for this private repository, so the
-  `secret-scan` workflow is its only server-side secret scanner. It runs gitleaks and this
-  repository's rule packs over the commits of each pull request and each push to `main`. It
-  scans the whole history every Monday and when run by hand.
+- **Secret scan.** The `secret-scan` workflow runs gitleaks and this repository's rule packs over
+  the commits of each pull request and each push to `main`. It scans the whole history every
+  Monday and when run by hand.
   - Gitleaks (MIT) is pinned by version and SHA-256, and always runs with its default rules.
   - Positive controls run first, so a scanner that finds nothing fails.
   - Findings are redacted.
+  - GitHub's secret scanning and push protection are on as well.
+  - GitHub turns the Monday run off after 60 days without activity in this repository; the
+    maintainer's audit, below, reports it.
 - **Hooks.** The hooks in `.githooks/` check every commit and push on the maintainer's machine.
   They check content, path names, messages, ref names and identities against the rule packs and
   a denylist that never leaves that machine.
@@ -84,8 +87,8 @@ image is lost, delete the deploy key on GitHub. The key goes away once the repos
   checks what reached it, pull request texts and release notes included.
 - **CI and releases.** The `ci` workflow runs the tests and checks the standard's copies, the
   privacy rules over the tree, the version, the changelog and the pull request. Unless
-  `.github/standard.conf` sets `RELEASE_KIND=legacy`, the `release` workflow builds and drafts
-  each release, and verifies it once it is published.
+  `.github/standard.conf` sets `RELEASE_KIND=legacy`, the `release` workflow builds, attests and
+  drafts each release, and verifies it once it is published.
 - **Dependencies.** Dependabot watches the ecosystems in `.github/dependabot.yml`, with security
   updates on.
 

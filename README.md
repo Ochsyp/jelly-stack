@@ -8,7 +8,7 @@ track `:latest` and are re-pulled nightly.
 
 > **Status:** the host joined through the one-time bootstrap ([docs/bootstrap.md](docs/bootstrap.md))
 > and installs only releases the owner sealed (see [docs/releases.md](docs/releases.md)). The
-> repository follows the shared repository standard. Every pull request and every push to `main`
+> repository follows the [shared repository standard](https://github.com/Ochsyp/repo-standard). Every pull request and every push to `main`
 > runs its `ci` workflow, with this repository's three stages in `ci/`. Locally,
 > `bash scripts/check-local.sh` runs the checks that need no container. Architecture
 > documentation and diagrams follow.
@@ -74,7 +74,7 @@ folder still plays.
 | `prometheus/` | scrape and probe config, with the probe targets' examples |
 | `scripts/` | `check-local.sh`, the consistency checks, the dashboard fetch, and the test harnesses in `ci/` |
 | `squid/` | the egress proxy and the examples of its host-only lists |
-| `.github/`, `.githooks/` | the standard's workflows, checks and hooks, and this repository's config |
+| `.github/`, `.githooks/` | the [standard's](https://github.com/Ochsyp/repo-standard) workflows, checks and hooks, and this repository's config |
 
 ## Host layout
 

@@ -58,10 +58,8 @@ A phase of a larger plan may use a branch `phase/<n>-<slug>`, such as
 <!-- standard:begin guard-rails -->
 ## Guard rails
 
-This repository is private, and its GitHub plan offers no rulesets: nothing on GitHub blocks a
-direct push to `main` or the merge of a pull request whose checks failed. The hooks and the
-maintainer's review are the guard. The maintainer's regular audit of every repository reports any
-commit on `main` that did not come from a merged pull request.
+GitHub's ruleset on `main` blocks direct pushes, force pushes and its deletion, and the merge
+of a pull request whose `all-passed` or `scan` check failed.
 
 The hooks in `.githooks/` guard every commit and push. They refuse:
 
@@ -265,5 +263,6 @@ one, and it seals only once the repository is public and its config sets `SEAL=y
 the host stays on the last sealed release, 2.0.1, and no new release is published. The host
 warns about a published release that has no seal, and from its third night it reports an error.
 
-Never delete a published release, and never move or delete a seal. Sessions prepare release pull
-requests; they never create a tag or a seal, and never publish, edit or delete a release.
+Never delete a published release, and never move or delete a seal. Contributors and tools only
+prepare release pull requests; they never create a tag or a seal, and never publish, edit or
+delete a release.

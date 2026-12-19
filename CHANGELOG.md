@@ -24,6 +24,8 @@ names it under `### Migration`.
   and paragraphs became lists. No command, path, number or check changed.
 - `docs/bootstrap.md` says at each check of the cron jobs whether it runs before or after step
   7.6 moves them from root's crontab to `/etc/cron.d/jelly-stack`.
+- The repository is public: its config says so, and a sync wrote the standard's public texts.
+  The docs say the host reads it over HTTPS; the deploy key is only for a private repository.
 - The README links image-backup as a public repository. The release guide keeps the deploy key
   only as the way to reach a private image-backup repository.
 
@@ -225,8 +227,8 @@ file's history.
 - `scripts/ci/preflight-test.sh` tests the preflight against a stub Docker, and runs in
   `check-local.sh` and the Debian 12 job. A new CI job runs `scripts/ci/preflight-real.sh`, the
   preflight with the real Compose, systemd-analyze and service images (phase 25).
-- `docs/bootstrap-helpers.sh`: the shell functions the one-time bootstrap uses on the host, from
-  the adoption guide: reading Squid ACLs and Prometheus targets, hiding secrets in output,
+- `docs/bootstrap-helpers.sh`: the shell functions the one-time bootstrap uses on the host:
+  reading Squid ACLs and Prometheus targets, hiding secrets in output,
   checking the firewall's catch-all DROPs, the docker lock, stale single-file mounts and
   Grafana's rule count. `scripts/ci/bootstrap-helpers-test.sh` tests each one on made-up files
   and against stubs, and runs in `check-local.sh` (phase 25f).
@@ -343,7 +345,7 @@ Compared with the files the host runs now:
   a failed call whose message no list knows, it knocks on GitHub's port, sending nothing: no
   answer is a night without network, a `[WARN]`; an answer means git fails while the network
   works, a `[WARN]` on the first night and an `[ERROR]` from the second. A run that stops early
-  keeps the first night of every open notice (requests r15 and r16).
+  keeps the first night of every open notice.
 - `update-release.sh --status` says when it cannot read `/etc/jelly-stack` or a file it shows,
   instead of leaving the hold and skip lines out, and prints every stored line as plain text.
 - The release updater installs the release it chose once the preflight passed, between 04:55 and
@@ -458,7 +460,7 @@ Compared with the files the host runs now:
   Jellyfin could change it until the mount. The bootstrap runbook, `docs/bootstrap.md`, says
   what that means for the secrets in it and for the image and its copies. cAdvisor, which is
   privileged, and Promtail, which holds the Docker socket, can still reach the image as root, as
-  they can every host file; phase 16 takes that up. node-exporter mounts `/` too, but runs as
+  they can every host file. node-exporter mounts `/` too, but runs as
   `nobody`, which the folder's mode keeps out.
 - `.gitleaksignore` accepts two gitleaks findings by fingerprint: a made-up token and a made-up
   `curl -u` login in the test of the masking helper, from the merge of pull request 12. Neither
