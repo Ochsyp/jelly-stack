@@ -55,8 +55,8 @@ seal's message, reaches the log as one line of printable ASCII.
   night. A major needs manual steps.
 - A release with no seal, or a seal with no release, is a `[WARN]` for two nights, then an
   `[ERROR]`. Seal it, or skip it.
-- `/etc/jelly-stack/hold` stops everything; from the seventh night it is an `[ERROR]`, so a freeze
-  cannot stay quiet.
+- `/etc/jelly-stack/hold` stops every nightly install; `--apply` still installs. From the seventh
+  night it is an `[ERROR]`, so a freeze cannot stay quiet.
 - `/etc/jelly-stack/skip` lists releases to pass over, one `jelly-stack vX.Y.Z` per line; a `#`
   starts a comment, on its own line or after the words. A line that names no release, such as
   `jelly-stack 1.1.0`, is an `[ERROR]` and holds everything like the hold file until it is
@@ -95,8 +95,9 @@ and the host checks them like any other.
   `/etc/jelly-stack/skip` within two nights; its notice then ends. Then ship X.Y.(Z+1). Leave the
   GitHub release and its tag in place.
 - **Sealed, not installed yet:** before 04:55, create `/etc/jelly-stack/hold` with
-  `sudo touch /etc/jelly-stack/hold`, or add the release to the skip list. Then ship
-  X.Y.(Z+1), and remove the hold file once it is sealed.
+  `sudo touch /etc/jelly-stack/hold`, or add the release to the skip list. Both bind the nightly
+  run only: `--apply` goes past them. Then ship X.Y.(Z+1), and remove the hold file once it is
+  sealed.
 - **Installed:** `sudo /usr/local/lib/jelly-stack/update-release.sh --rollback` goes back to the
   previous release and puts this one on the failed list, so it is not installed again. Then ship
   X.Y.(Z+1).
