@@ -38,11 +38,9 @@ names it under `### Migration`.
 
 ### Fixed
 
-- The health gate after an install no longer misses an error in Grafana's provisioning log.
-  Its check stopped at the first error line; under `pipefail` the grep before it could then
-  die of SIGPIPE, and the gate took the log as clean. It now reads the whole log, and a
-  `docker logs` that fails no longer hides an error line it printed. The install harness has a
-  case for each.
+- The health gate no longer misses an error in Grafana's provisioning log: once its `grep -q`
+  quit, the grep before it could die of SIGPIPE under `pipefail`. It now reads the whole log,
+  and a failing `docker logs` no longer hides an error line it printed.
 
 ## [2.0.1] - 2026-12-18
 
