@@ -718,11 +718,15 @@ expect_equal "debian:12 digest in mount-watchdog-real.sh and ci/test" \
 
 # Each real-Docker check runs once in the runner's locale and once under en_US.UTF-8, which
 # `sudo env "LC_ALL=..."` carries to the script whatever sudoers keeps.
+# The watchdog runs under `timeout -k 30 300` inside sudo, so a hang ends and its KILL reaches the
+# root shell; the preflight runs without one.
 for script in preflight-real.sh mount-watchdog-real.sh; do
+  limit=''
+  [[ $script == mount-watchdog-real.sh ]] && limit='timeout -k 30 300 '
   expect_equal "ci/system: $script runs once in the runner's locale" \
-    "$(grep -cE "^ +(timeout -k 30 300 )?sudo env \"PATH=\\\$PATH\" bash scripts/ci/${script//./\\.}\$" ci/system)" 1
+    "$(grep -cE "^ +sudo env \"PATH=\\\$PATH\" ${limit}bash scripts/ci/${script//./\\.}\$" ci/system)" 1
   expect_equal "ci/system: $script runs once with sudo env passing LC_ALL=en_US.UTF-8" \
-    "$(grep -cE "^ +(timeout -k 30 300 )?sudo env \"LC_ALL=en_US\.UTF-8\" \"PATH=\\\$PATH\" bash scripts/ci/${script//./\\.}\$" ci/system)" 1
+    "$(grep -cE "^ +sudo env \"LC_ALL=en_US\.UTF-8\" \"PATH=\\\$PATH\" ${limit}bash scripts/ci/${script//./\\.}\$" ci/system)" 1
   expect_equal "ci/system: every run of $script is one of those two" \
     "$(grep -cE "bash scripts/ci/${script//./\\.}" ci/system)" 2
 done
