@@ -159,7 +159,7 @@ copy from the installed release, checked against its seal:
 4. `sudo git -C /srv/jelly-stack show 'seal/vX.Y.Z:host/update-release.sh' | sudo install -o root -g root -m 0755 /dev/stdin /usr/local/lib/jelly-stack/update-release.sh`
    prints nothing.
 5. `sudo /usr/local/lib/jelly-stack/update-release.sh --check` ends with
-   `Release check complete`.
+   `Release check complete`, or waits as [Commands](#commands) says.
 
 If step 2 or 3 prints anything else, stop and find out why before you go on: the checkout or the
 trust anchor is in doubt.
@@ -190,7 +190,10 @@ deploy key. A host of a private repository keeps SSH and the key.
 1. `echo 'https://github.com/OWNER/jelly-stack.git' | sudo tee /etc/jelly-stack/remote` prints the
    address back.
 2. `sudo /usr/local/lib/jelly-stack/update-release.sh --check` ends with
-   `Release check complete`.
+   `Release check complete`. While a newer sealed release waits for the install window, it ends
+   with exit 75 after `vX.Y.Z passed the preflight` and the `[WARN]` that the time is outside the
+   window. That counts too: the preflight read the release over HTTPS. The completion line then
+   comes with the next nightly run.
 3. Delete the deploy key in the repository's settings on GitHub, then move the host's copy out of
    the way: `sudo mv /etc/jelly-stack/deploy_key /root/deploy_key.retired`.
 
@@ -417,7 +420,7 @@ in `/etc/jelly-stack/image-backup.deploy_key`; then step 2 uses that key too.
 
 | Command | Does |
 |---|---|
-| `sudo /usr/local/lib/jelly-stack/update-release.sh --check` | The nightly check, by hand |
+| `sudo /usr/local/lib/jelly-stack/update-release.sh --check` | The nightly check, by hand. Exit 0: `Release check complete`. Exit 75: a release waits, for example for the install window; a `[WARN]`, no completion line |
 | `sudo /usr/local/lib/jelly-stack/update-release.sh --preflight vX.Y.Z` | Test a sealed release against this host; installs nothing. Exit 0 passed, 1 refused, 75 waiting |
 | `sudo /usr/local/lib/jelly-stack/update-release.sh --status` | What is installed, held, skipped or failed, and the last preflight; changes nothing |
 | `sudo /usr/local/lib/jelly-stack/update-release.sh --record vX.Y.Z` | The bootstrap's last step: check the seal and record the version |

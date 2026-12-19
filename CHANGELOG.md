@@ -26,6 +26,8 @@ names it under `### Migration`.
   7.6 moves them from root's crontab to `/etc/cron.d/jelly-stack`.
 - The repository is public: its config says so, and a sync wrote the standard's public texts.
   The docs say the host reads it over HTTPS; the deploy key is only for a private repository.
+- The release guide says a check by hand that waits for the install window ends with exit 75,
+  without its completion line.
 - The README links image-backup as a public repository. The release guide keeps the deploy key
   only as the way to reach a private image-backup repository.
 
