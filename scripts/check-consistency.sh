@@ -699,6 +699,17 @@ expect_equal "ci/lint: one pin of yamllint" \
   "$(grep -oE 'yamllint==[0-9.]+' ci/lint | sort -u | wc -l | tr -d ' ')" 1
 expect_equal "ci/lint: one install of yamllint" "$(grep -cE 'yamllint==[0-9.]+' ci/lint)" 1
 
+# ci/lint runs check-local.sh once in the runner's locale and once under en_US.UTF-8, both with
+# REQUIRE_TOOLS exported, so a missing ShellCheck or yamllint fails CI instead of skipping.
+expect_equal "ci/lint: exports REQUIRE_TOOLS='shellcheck yamllint'" \
+  "$(grep -cxE "export PATH REQUIRE_TOOLS='shellcheck yamllint'" ci/lint)" 1
+expect_equal "ci/lint: check-local.sh runs once in the runner's locale" \
+  "$(grep -cxE ' *bash scripts/check-local\.sh \|\| status=1' ci/lint)" 1
+expect_equal "ci/lint: check-local.sh runs once under en_US.UTF-8" \
+  "$(grep -cxE ' *LC_ALL=en_US\.UTF-8 bash scripts/check-local\.sh \|\| status=1' ci/lint)" 1
+expect_equal "ci/lint: every run of check-local.sh is one of those two" \
+  "$(grep -cE 'bash scripts/check-local\.sh' ci/lint)" 2
+
 # The real-Docker watchdog check reuses ci/test's Debian image for the updater harnesses;
 # Dependabot bumps neither pin, so a hand bump of one must take the other along.
 expect_equal "debian:12 digest in mount-watchdog-real.sh and ci/test" \
@@ -709,9 +720,9 @@ expect_equal "debian:12 digest in mount-watchdog-real.sh and ci/test" \
 # `sudo env "LC_ALL=..."` carries to the script whatever sudoers keeps.
 for script in preflight-real.sh mount-watchdog-real.sh; do
   expect_equal "ci/system: $script runs once in the runner's locale" \
-    "$(grep -cE "^ +(timeout [0-9]+ )?sudo env \"PATH=\\\$PATH\" bash scripts/ci/${script//./\\.}\$" ci/system)" 1
+    "$(grep -cE "^ +(timeout -k 30 300 )?sudo env \"PATH=\\\$PATH\" bash scripts/ci/${script//./\\.}\$" ci/system)" 1
   expect_equal "ci/system: $script runs once with sudo env passing LC_ALL=en_US.UTF-8" \
-    "$(grep -cE "^ +(timeout [0-9]+ )?sudo env \"LC_ALL=en_US\.UTF-8\" \"PATH=\\\$PATH\" bash scripts/ci/${script//./\\.}\$" ci/system)" 1
+    "$(grep -cE "^ +(timeout -k 30 300 )?sudo env \"LC_ALL=en_US\.UTF-8\" \"PATH=\\\$PATH\" bash scripts/ci/${script//./\\.}\$" ci/system)" 1
   expect_equal "ci/system: every run of $script is one of those two" \
     "$(grep -cE "bash scripts/ci/${script//./\\.}" ci/system)" 2
 done

@@ -650,6 +650,7 @@ end
 # The monitoring network came back on a new range: the saved chain's DROP names the old one, so
 # replaying it would reopen the new range that the partial chain already drops.
 # The old range is a /25 of a documentation range, since the three /24s are the current networks.
+# has_all_drops compares the rule text exactly, never the ranges, so the overlap changes nothing.
 begin 'a subnet moved and the rebuild fails: keeps the partial chain'
 previous_rules | sed 's|-s 203.0.113.0/24 -j DROP|-s 203.0.113.128/25 -j DROP|' > "$FW_STATE/v4.DOCKER-USER"
 echo 20 > "$FW_STATE/fail_insert"

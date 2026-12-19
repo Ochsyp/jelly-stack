@@ -24,7 +24,7 @@ step() {
 step 'preflight on real Docker' \
     sudo env "PATH=$PATH" bash scripts/ci/preflight-real.sh
 step 'mount watchdog on real Docker' \
-    timeout 300 sudo env "PATH=$PATH" bash scripts/ci/mount-watchdog-real.sh
+    timeout -k 30 300 sudo env "PATH=$PATH" bash scripts/ci/mount-watchdog-real.sh
 
 # Without the locale bash only warns and carries on in C, so the runs below would pass untested.
 # The probe shows that sort, run as root through sudo env, collates as en_US does.
@@ -33,7 +33,7 @@ if grep -qixE 'en_US\.utf-?8' < <(locale -a) &&
     step 'preflight on real Docker under en_US.UTF-8' \
         sudo env "LC_ALL=en_US.UTF-8" "PATH=$PATH" bash scripts/ci/preflight-real.sh
     step 'mount watchdog on real Docker under en_US.UTF-8' \
-        timeout 300 sudo env "LC_ALL=en_US.UTF-8" "PATH=$PATH" bash scripts/ci/mount-watchdog-real.sh
+        timeout -k 30 300 sudo env "LC_ALL=en_US.UTF-8" "PATH=$PATH" bash scripts/ci/mount-watchdog-real.sh
 else
     echo 'ci/system: en_US.UTF-8 is not installed, or sort under it does not collate as en_US' >&2
     status=1
