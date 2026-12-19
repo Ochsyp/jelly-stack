@@ -18,8 +18,8 @@ bootstrap in [bootstrap.md](bootstrap.md); after that it changes only through se
 
 ## What the host checks
 
-The host trusts one file, `/etc/jelly-stack/allowed_signers`: one line, the principal
-`maintainer` and the public half of the release key, and a second such line only while keys
+The host trusts one file, `/etc/jelly-stack/allowed_signers`. It holds one line: the principal
+`maintainer` and the public half of the release key. A second such line is there only while keys
 change (see "A new release key"). Root owns it, and the updater never takes it
 from the repository. A release counts only when:
 
@@ -38,9 +38,11 @@ HTTPS once the repository is public. It uses no GitHub API and no token, so "Set
 pre-release" on GitHub is invisible to the host.
 
 Root runs git in `/srv/jelly-stack`, so root must own that folder and its `.git`, and no one
-else may write `.git` or its config: git refuses a checkout another user owns, and a config
+else may write `.git` or its config. Git refuses a checkout another user owns, and a config
 someone else wrote could make root run a program. The updater stops with an `[ERROR]` when
-either holds. It also ignores the caller's `PATH`, `GIT_*`, TLS and proxy variables, and pins
+either holds.
+
+It also ignores the caller's `PATH`, `GIT_*`, TLS and proxy variables, and pins
 the config keys that would start a program. Text taken from the repository, such as a refused
 seal's message, reaches the log as one line of printable ASCII.
 
@@ -74,22 +76,29 @@ seal tag: only the standard's seal tool pushes one, once the repository is publi
 sets `SEAL=yes`. Until then no release is made, and the host stays on 2.0.1, the last release
 sealed by hand. The steps below made the releases up to 2.0.1 and stay for reference.
 
-Until this repository takes over the shared release flow of the repository standard, you make
-each release by hand and seal it from your own clone with the offline release key. In the
-commands, X.Y.Z is the new release, W the last sealed one, N the number of the release pull
-request, RELEASE_KEY the path to the private half of the release key and ALLOWED_SIGNERS the
-path to your allowed-signers file, which lists the key for `maintainer`. The commands run the
-same in Git Bash and in PowerShell. Seal within two nights of publishing: the host warns about a
+Until this repository takes over the standard's shared release flow, you make each release by
+hand. You seal it from your own clone with the offline release key. In the commands:
+
+- X.Y.Z is the new release, and W the last sealed one;
+- N is the number of the release pull request;
+- RELEASE_KEY is the path to the private half of the release key;
+- ALLOWED_SIGNERS is the path to your allowed-signers file, which lists the key for `maintainer`.
+
+The commands run the same in Git Bash and in PowerShell. Seal within two nights of publishing: the host warns about a
 release without a seal, and from the third night that is an `[ERROR]`.
 
 1. **The release pull request.** A session opens `chore/release-X.Y.Z`: `VERSION` says `X.Y.Z`,
    and the CHANGELOG's `## [Unreleased]` becomes `## [X.Y.Z] - YYYY-MM-DD` under a new, empty
    `## [Unreleased]`. A release that needs a step on the host names it under `### Migration`; a
    major always does. You review it and squash-merge it.
-2. **Publish.** On GitHub, under Releases, draft a new release: the tag `vX.Y.Z`, created on
-   publish, on the merge commit of pull request N (pick it under the target's recent commits);
-   the title `jelly-stack vX.Y.Z`; the CHANGELOG section as the notes; not a pre-release. Then
-   **Publish release**.
+2. **Publish.** On GitHub, under Releases, draft a new release:
+   - the tag `vX.Y.Z`, created on publish, on the merge commit of pull request N (pick it under
+     the target's recent commits);
+   - the title `jelly-stack vX.Y.Z`;
+   - the CHANGELOG section as the notes;
+   - not a pre-release.
+
+   Then **Publish release**.
 3. **Check before you seal.** Each command prints what follows it. Any other result: stop, seal
    nothing, and fix it with a new release.
    1. `git fetch origin main --tags` fetches the new tag.
@@ -118,7 +127,7 @@ The next night the host checks the seal again and, for a patch or minor release,
 
 A seal on the wrong commit is never moved or deleted: add the release to the host's skip list
 and ship X.Y.(Z+1). Once this repository uses the standard's release flow with seals switched on,
-the standard's seal tool runs the checks of step 3 and makes and pushes the seal, and
+the standard's seal tool runs the checks of step 3. It also makes and pushes the seal, and
 `CONTRIBUTING.md` takes the standard's text.
 
 ## Stopping a release
@@ -241,10 +250,14 @@ afterwards, also after a timeout or a stop signal. Only an image whose name the 
 is pulled. No script from the release runs: check 18 uses the installed release's checker, and
 only the bootstrap uses the release's own.
 
-The run waits instead of refusing when a container that Squid or nginx names is stopped, or Docker
-cannot say whether it runs, when a changed image cannot be pulled, when Docker or a check does not
-answer, or when a signal, such as a restart of Docker, ends a check. All pulls of one run
-share a limit of 15 minutes.
+The run waits instead of refusing when:
+
+- a container that Squid or nginx names is stopped, or Docker cannot say whether it runs;
+- a changed image cannot be pulled;
+- Docker or a check does not answer;
+- a signal, such as a restart of Docker, ends a check.
+
+All pulls of one run share a limit of 15 minutes.
 
 Tool messages can quote domains or `.env` values, so they never reach the log or Discord. They go
 to `/var/lib/jelly-stack/preflight-detail`, which only root reads.
@@ -275,27 +288,37 @@ does this for the release it chose. In order:
    Squid restarts last and must turn healthy within 120 s, then the release's
    `host/update-firewall.sh` runs.
 8. A changed `scripts/fetch-community-dashboards.sh` runs; a failure only warns.
-9. The health gate, at most 300 s and then a 60 s soak: every container that ran runs again, one
-   that was healthy is healthy again, a new one runs, no restart count grows in the soak, the
-   firewall's rules match the containers' addresses, the catch-all DROP stands for every
-   container subnet, `nginx -t` passes, and Grafana's provisioning logged no error when Grafana
-   was touched. A container that was unhealthy before does not count against the release.
+9. The health gate, at most 300 s and then a 60 s soak. It passes when:
+   - every container that ran runs again, and one that was healthy is healthy again;
+   - a new one runs;
+   - no restart count grows in the soak;
+   - the firewall's rules match the containers' addresses;
+   - the catch-all DROP stands for every container subnet;
+   - `nginx -t` passes;
+   - Grafana's provisioning logged no error, when Grafana was touched.
+
+   A container that was unhealthy before does not count against the release.
 10. The release's updater is installed, the state and `history` are written, the transaction is
     removed, and the log says `vX.Y.Z installed (was vW)`.
 
-While the transaction exists, the container update logs an `[ERROR]` and does nothing, the two
-watchdogs stay silent, and every run of the updater but the nightly one and `--recover` stops
-with an `[ERROR]`.
+While the transaction exists:
+
+- the container update logs an `[ERROR]` and does nothing;
+- the two watchdogs stay silent;
+- every run of the updater but the nightly one and `--recover` stops with an `[ERROR]`.
 
 ## Rollback
 
 A failure in steps 4 to 9, an error, or TERM ends in a rollback; HUP and INT are ignored during
-an install. The rollback checks out the old commit, puts back the cron and unit files, recreates
-the same services from the old files, removes the containers the release added, restarts the same
-ones, runs the old firewall script and then the same gate. When it passes, the log says
-`vX.Y.Z failed during STEP; rolled back to vW`, which pages, and the release goes on the failed
-list, unless Docker did not answer when the install tried to recreate. When the rollback's own
-gate fails, the log says `the stack needs manual repair`, the transaction stays, and every run
+an install. The rollback:
+
+- checks out the old commit and puts back the cron and unit files;
+- recreates the same services from the old files, and removes the containers the release added;
+- restarts the same ones, runs the old firewall script and then the same gate.
+
+When it passes, the log says `vX.Y.Z failed during STEP; rolled back to vW`, which pages. The
+release goes on the failed list, unless Docker did not answer when the install tried to recreate.
+When the rollback's own gate fails, the log says `the stack needs manual repair`, the transaction stays, and every run
 stops until you repaired the stack (see below).
 
 No rollback undoes data a container migrated while the new release ran, or what the 05:07
@@ -313,13 +336,13 @@ firewall unit; the next nightly run does the same when the unit did not. Either 
 stack's update lock and then:
 
 - finishes the install when its gate had passed: the new updater, the state and `history`;
-- otherwise undoes it from the copies the install kept, as a rollback does, and puts the release
+- otherwise undoes it from the copies the install kept, as a rollback does. It puts the release
   on the failed list, so a release that stops the host is not tried again by itself;
 - removes a `.git/index.lock` the stopped git left, but only when no git process runs.
 
 It needs no network, and waits while image-backup runs. A nightly run that recovered installs
 nothing more that night. After a failed rollback, `--recover` stops too: that needs a repair by
-hand. The undo's gate compares with the containers as they ran before the install; after a
+hand. The undo's gate compares with the containers as they ran before the install. After a
 reboot, a container that Docker does not start again by itself fails it, and the repair is by
 hand.
 
@@ -328,8 +351,12 @@ hand.
 When a rollback failed, look at `/var/lib/jelly-stack/apply-detail` and the `[WARN]` lines of the
 night, and bring the stack back to the release `--status` names. The line `dir=` in
 `/var/lib/jelly-stack/transaction` names the folder that holds what a repair needs:
-`host-old/` the cron and unit files the install replaced, `carry/` the host-only files it
-carried across, and `uncarry/` the host copies it moved aside. Copy out what you need first: the
+
+- `host-old/`: the cron and unit files the install replaced;
+- `carry/`: the host-only files it carried across;
+- `uncarry/`: the host copies it moved aside.
+
+Copy out what you need first: the
 next install deletes that folder. Then `sudo update-release.sh --health` must pass, and you move
 the transaction aside:
 `sudo mv /var/lib/jelly-stack/transaction /var/lib/jelly-stack/transaction.repaired`. The last
@@ -393,11 +420,14 @@ in `/etc/jelly-stack/image-backup.deploy_key`; then step 2 uses that key too.
 | `sudo /usr/local/lib/jelly-stack/update-release.sh --preflight vX.Y.Z` | Test a sealed release against this host; installs nothing. Exit 0 passed, 1 refused, 75 waiting |
 | `sudo /usr/local/lib/jelly-stack/update-release.sh --status` | What is installed, held, skipped or failed, and the last preflight; changes nothing |
 | `sudo /usr/local/lib/jelly-stack/update-release.sh --record vX.Y.Z` | The bootstrap's last step: check the seal and record the version |
-| `sudo /usr/local/lib/jelly-stack/update-release.sh --apply vX.Y.Z` | Install a sealed release newer than the installed one, a major too, also under the hold file. Runs as a transient systemd unit, so a closed terminal cannot stop it. A major becomes the floor `--rollback` stops at. Outside 04:55-07:00, set a Grafana silence first |
+| `sudo /usr/local/lib/jelly-stack/update-release.sh --apply vX.Y.Z` | Install a sealed release newer than the installed one, a major too, also under the hold file. Outside 04:55-07:00, set a Grafana silence first |
 | `sudo /usr/local/lib/jelly-stack/update-release.sh --rollback` | Go back to the previous release, never below the floor, and put the current one on the failed list. Runs like `--apply` |
 | `sudo /usr/local/lib/jelly-stack/update-release.sh --health` | The health gate on the stack as it runs: every container running, and healthy when it has a health check; changes nothing |
 | `sudo /usr/local/lib/jelly-stack/update-release.sh --recover` | Finish or undo an install a power cut stopped, as the boot unit does; without one it does nothing |
 | `sudo /usr/local/lib/jelly-stack/update-release.sh --record vX.Y.Z --component image-backup` | Record the release checked out in `/opt/image-backup`, at image-backup's switch-on |
+
+`--apply` runs as a transient systemd unit, so a closed terminal cannot stop it. A major it
+installs becomes the floor `--rollback` stops at.
 
 cron runs the installed copy, never the one in the stack folder, so a release cannot change the
 code that checks it.
@@ -429,10 +459,15 @@ code that checks it.
 ## Logs and alerts
 
 The log goes to Loki as `job="jelly-stack-cron", script="update-release"`. Every `[ERROR]` pages
-through `jelly-stack-cron-error`. A night without network is a `[WARN]`, but a changed host key,
-a refused deploy key or a stale ref lock in the checkout is an `[ERROR]` at once. When git fails
-with a message the updater does not know, it knocks on GitHub's port (22 over SSH, 443 over
-HTTPS) and sends nothing. No answer counts as a night without network. An answer means git fails
-while the network works: a `[WARN]` on the first night, an `[ERROR]` from the second.
+through `jelly-stack-cron-error`.
+
+A night without network is a `[WARN]`, but a changed host key, a refused deploy key or a stale
+ref lock in the checkout is an `[ERROR]` at once. When git fails with a message the updater does
+not know, it knocks on GitHub's port (22 over SSH, 443 over HTTPS) and sends nothing:
+
+- no answer counts as a night without network;
+- an answer means git fails while the network works: a `[WARN]` on the first night, an `[ERROR]`
+  from the second.
+
 `jelly-stack-release-check-stale` warns when no check has completed for 50 hours, two nights, so
 one night lost to the network does not page.

@@ -33,9 +33,11 @@ Values only this host knows stay in your own host note, never in this repository
   example `v2.0.0`; step 2.3 writes it, with its commit `C`, into a file every later session
   reads. Read the `### Migration` notes of the release you use first.
 - Steps 1.4 to 2.4 set the shell variables `SSHCMD`, `REL`, `S` and `C`, which only that shell
-  keeps. Run them in one session. If it ends, set them again as those steps do, before you go on:
-  `SSHCMD` and `REL` as in step 1.4, `S=/root/jelly-bootstrap/staging`, and `C` as in step 2.2
-  once the clone exists.
+  keeps. Run them in one session. If it ends, set them again before you go on, as those steps
+  do:
+  - `SSHCMD` and `REL` as in step 1.4;
+  - `S=/root/jelly-bootstrap/staging`;
+  - `C` as in step 2.2, once the clone exists.
 - From step 2.3 on, start every session with:
 
   ```bash
@@ -519,8 +521,8 @@ What each section must show:
 6. **Nothing.** A tracked file below a symbolic link makes the checkout replace that link with a
    real folder. For example, a `prometheus` folder that links to another disk: Prometheus would
    then start on an empty database. Stop.
-7. **Nothing.** A `D` path that exists, or a parent of it that is a file or a link, is in the way:
-   the checkout deletes it with everything in it, ignored files included. Stop. Never accept an
+7. **Nothing.** A `D` path is in the way when it exists, or when a parent of it is a file or a
+   link. The checkout deletes it with everything in it, ignored files included. Stop. Never accept an
    unexpected `D` until `ls -ld` on the path and each of its parents shows ordinary folders.
 
 ### 4.2 docker-compose.yml
@@ -665,15 +667,15 @@ For each `-` line you want to keep:
 
 - **A host in Squid's indexer or subtitle lists, or a probe target:** nothing to do. Part 5
   takes those from the host's current files.
-- **Any other setting** (a Squid directive, a host in another ACL, an alert threshold, a compose
-  option): put it into the repository with a pull request first, and bootstrap from the release
-  that carries it. Or accept the loss: Part 6 keeps the original.
+- **Any other setting,** such as a Squid directive, a host in another ACL, an alert threshold or
+  a compose option: put it into the repository with a pull request first. Then bootstrap from
+  the release that carries it. Or accept the loss: Part 6 keeps the original.
 - **Do not keep a change by editing a tracked file on the host.** The checkout would overwrite
   it, and every later release too.
 
-To bootstrap from a newer release while the tracked files on disk are still the host's (before
-step 7.4, or after "From step 7.4 on" in "Rollback" restored them), follow "To try again" at the
-end of "Rollback", with the new `REL`.
+To bootstrap from a newer release, follow "To try again" at the end of "Rollback", with the new
+`REL`. This holds while the tracked files on disk are still the host's: before step 7.4, or after
+"From step 7.4 on" in "Rollback" restored them.
 
 Never run Part 5 or 6 again on a tree that holds a release's files.
 
@@ -981,7 +983,7 @@ Check: it ends with `jelly-stack: v2.0.0 passed the preflight`, then `exit 0`.
 
 The tarball holds every tracked file that exists on disk, every untracked file, the community
 dashboards and the new host-only files. It leaves out `.env` and `cloudflared/`, which git
-ignores and the checkout never touches: step 5.1 kept a root-only copy of `.env`, and the last
+ignores and the checkout never touches. Step 5.1 kept a root-only copy of `.env`, and the last
 two lines below keep one of `cloudflared/`.
 
 ```bash
@@ -1003,7 +1005,7 @@ sudo diff -rq /srv/jelly-stack/cloudflared "$BAK/cloudflared.before" && echo 'cl
 
 Check: `tarball: complete`, `checksums: match`, the count is 5, and `cloudflared: copied`. On a
 repeat, the first line keeps the earlier tarball and checksums as dated copies before the new
-ones replace them, and the copy of `cloudflared/` is kept as it is.
+ones replace them. The copy of `cloudflared/` is kept as it is.
 
 ### 6.2 Root's crontab, the firewall unit and the folder's owner
 
@@ -1598,10 +1600,9 @@ lock as in step 7.3.
      done
    ```
 
-   Check: `files: restored`. This also brings back the old root copies if Part 9 moved them, but
-   not an old image-backup copy: `.gitignore` covers it, so it stays in `$BAK/old-root`, where
-   nothing needs it. If
-   step 6.1 left dated copies (`pre-checkout.<date>.tgz`), the oldest holds the host's files
+   Check: `files: restored`. This also brings back the old root copies if Part 9 moved them. An
+   old image-backup copy stays in `$BAK/old-root`, where nothing needs it, because `.gitignore`
+   covers it. If step 6.1 left dated copies (`pre-checkout.<date>.tgz`), the oldest holds the host's files
    from before any checkout.
 
    The last command prints nothing unless section 2 of step 4.1 listed a file in
