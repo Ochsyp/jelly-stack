@@ -21,7 +21,7 @@ NONE="$SCRATCH/none" NOYAML="$SCRATCH/noyaml" ALL="$SCRATCH/all"
 cleanup() {
   local d
   for d in "$NONE" "$NOYAML" "$ALL" "$SCRATCH/tmp"; do
-    rm -f -- "$d"/*
+    rm -f -- "${d:?}"/*
     rmdir -- "$d" 2>/dev/null
   done
   rmdir -- "$SCRATCH"

@@ -1,0 +1,436 @@
+#!/bin/bash
+# release-build of the repository standard: the same file in every repository; never edit it
+# here. The build and dry-run jobs of release.yml, and the last step of image.yml.
+# Archive kinds (zip, tar, stack): ci/release-build builds the archive when the repository has
+# one. Otherwise the build is the generic archive: git archive of HEAD under TZ=UTC, with the
+# RELEASE_MANIFEST added through --add-file, and without a folder that export-ignore leaves
+# empty. NAME-X.Y.Z/VERSION in the archive must hold, as one
+# line, the version that VERSION names at HEAD. Then ci/release-check, when present, runs with
+# --archive FILE --version X.Y.Z. Then each RELEASE_ASSETS file comes out of the archive as an
+# asset of its own. An asset that a hook already wrote must equal its archive member byte for
+# byte. When a hook wrote SHA256SUMS, it must list exactly the assets; otherwise the build writes
+# it. Last, notes.md gets the version's CHANGELOG section.
+# --dry-run builds twice and compares every file. A real build refuses any ref but main.
+# --compare DIR builds HEAD into a temporary folder, or into KEEP with --out KEEP, and compares
+# it with a draft's assets in DIR, fetched with gh release download. Another zlib deflates the
+# same files into other bytes, so the archive passes when its entries are equal: a tar.gz by its
+# tar stream, a zip by each entry's name, place, attributes, CRC-32 and contents. Every other
+# asset must be equal byte for byte, and SHA256SUMS apart from the archive's hash. KEEP keeps the
+# build whatever the compare finds; it may not be DIR or lie in it, where its files would count
+# as the draft's.
+# The image kind (--image, in image.yml) writes image.json (schema 1) for the pushed digest,
+# SHA256SUMS and notes.md.
+#   release-build --out DIR [--dry-run]
+#   release-build --compare DIR [--out KEEP]
+#   release-build --image --digest sha256:HEX --out DIR
+# --out DIR must be empty or absent; it gets assets/ and notes.md. GITHUB_REF names the ref of a
+# real archive build, GITHUB_REPOSITORY the image's repository. Exit 0; 1 a failed build or
+# check, or a draft that differs; 64 usage.
+set -euo pipefail
+shopt -s nullglob
+here=$(CDPATH='' cd -- "${BASH_SOURCE[0]%/*}" && pwd)
+# shellcheck source=SCRIPTDIR/lib.bash
+. "$here/lib.bash"
+
+usage() {
+    echo "usage: release-build --out DIR [--dry-run]" >&2
+    echo "       release-build --compare DIR [--out KEEP]" >&2
+    echo "       release-build --image --digest sha256:HEX --out DIR" >&2
+    exit 64
+}
+
+out=''
+draft=''
+dry=0
+image=0
+digest=''
+while (( $# )); do
+    case $1 in
+        --out) [[ -n ${2:-} ]] || usage; out=$2; shift ;;
+        --compare) [[ -n ${2:-} ]] || usage; draft=$2; shift ;;
+        --dry-run) dry=1 ;;
+        --image) image=1 ;;
+        --digest) [[ ${2:-} =~ ^sha256:[0-9a-f]{64}$ ]] || usage; digest=$2; shift ;;
+        *) usage ;;
+    esac
+    shift
+done
+if [[ -n $draft ]]; then
+    if (( dry || image )); then usage; fi
+else
+    [[ -n $out ]] || usage
+fi
+if (( image )); then
+    if [[ -z $digest ]] || (( dry )); then usage; fi
+else
+    [[ -z $digest ]] || usage
+fi
+# An absolute path of $1, which may be a Windows path.
+abs_path() {
+    local path=$1
+    if command -v cygpath > /dev/null 2>&1; then
+        path=$(cygpath -u "$path")
+    fi
+    [[ $path == /* ]] || path=$PWD/$path
+    printf '%s\n' "$path"
+}
+# Whether the folder $1, which may not exist yet, is the folder $2 or lies in it. The folders
+# themselves are compared (-ef), so neither another spelling nor a symlink hides it.
+inside() {
+    local path=$1
+    while [[ ! -d $path ]]; do
+        path=${path%/*}
+        path=${path:-/}
+    done
+    path=$(cd -- "$path" && pwd -P) || return 1
+    while [[ ! $path -ef $2 ]]; do
+        [[ $path != / ]] || return 1
+        path=${path%/*}
+        path=${path:-/}
+    done
+}
+[[ -z $out ]] || out=$(abs_path "$out")
+if [[ -n $draft ]]; then
+    draft=$(abs_path "$draft")
+    [[ -d $draft ]] || die "the draft folder $draft does not exist"
+    if [[ -n $out ]] && inside "$out" "$draft"; then
+        die "the output folder $out lies in the draft folder $draft, where its files would count as the draft's"
+    fi
+fi
+
+top=$(git rev-parse --show-toplevel 2> /dev/null) || die "not in a git work tree"
+cd "$top"
+conf_get() {
+    sh "$here/conf" --get "$1" .github/standard.conf || die "cannot read $1 from .github/standard.conf"
+}
+name=$(conf_get NAME)
+kind=$(conf_get RELEASE_KIND)
+case $kind in
+    zip) ext=zip ;;
+    tar | stack) ext=tar.gz ;;
+    image) ext='' ;;
+    *) die "RELEASE_KIND=$kind has no build here: legacy keeps the repository's own release workflow" ;;
+esac
+if (( image )) && [[ $kind != image ]]; then
+    die "release-build --image needs RELEASE_KIND=image, not $kind"
+fi
+if (( ! image )) && [[ $kind == image ]]; then
+    die "RELEASE_KIND=image is built by image.yml, which runs release-build --image"
+fi
+if (( ! dry && ! image )) && [[ -z $draft && ${GITHUB_REF:-} != refs/heads/main ]]; then
+    die "a release is built from refs/heads/main only; GITHUB_REF is ${GITHUB_REF:-unset}"
+fi
+if [[ -n $out && -e $out ]]; then
+    [[ -d $out && -z $(ls -A "$out") ]] || die "the output folder $out is not empty"
+fi
+
+commit=$(git rev-parse --verify 'HEAD^{commit}')
+version=$(git show HEAD:VERSION 2> /dev/null | tr -d '\r') || die "HEAD has no VERSION"
+[[ $version =~ ^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(-dev)?$ ]] ||
+    die "VERSION holds no X.Y.Z or X.Y.Z-dev"
+if [[ $version == *-dev ]] && (( ! dry && ! image )); then
+    die "VERSION is $version, which is no release"
+fi
+
+umask 077
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/release-build.XXXXXX") || die "cannot create a temp folder"
+trap 'rm -rf -- "$tmp"' EXIT
+
+# Write SHA256SUMS in the folder $1 over every other file there, two spaces before each name.
+write_sums() {
+    local -a names=()
+    local file
+    for file in "$1"/*; do
+        [[ -f $file && ${file##*/} != SHA256SUMS ]] || continue
+        names+=("${file##*/}")
+    done
+    (( ${#names[@]} )) || die "there are no assets to sum"
+    (cd "$1" && sha256sum -- "${names[@]}") | sed 's/^\([0-9a-f]\{64\}\) [ *]/\1  /' > "$1/SHA256SUMS"
+}
+
+# Write notes.md into $1 from the version's CHANGELOG section; a -dev version has none.
+write_notes() {
+    if [[ $version == *-dev ]]; then
+        say "VERSION is $version, so there are no release notes to write"
+        return 0
+    fi
+    bash "$here/release-meta" notes "$version" --root . > "$1/notes.md" ||
+        die "release-meta found no notes for $version"
+}
+
+if (( image )); then
+    [[ -n ${GITHUB_REPOSITORY:-} ]] || die "GITHUB_REPOSITORY is not set, so the image has no name"
+    image_name=ghcr.io/$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')
+    platforms=''
+    read -r -a platform_list <<< "$(conf_get IMAGE_PLATFORMS)"
+    for platform in "${platform_list[@]}"; do
+        platforms+="${platforms:+, }\"$platform\""
+    done
+    [[ -n $platforms ]] || die "IMAGE_PLATFORMS is empty, so the image has no platform"
+    mkdir -p "$out/assets"
+    printf '{\n  "schema": 1,\n  "name": "%s",\n  "version": "%s",\n  "tag": "v%s",\n  "commit": "%s",\n  "image": "%s",\n  "digest": "%s",\n  "platforms": [%s]\n}\n' \
+        "$name" "$version" "$version" "$commit" "$image_name" "$digest" "$platforms" \
+        > "$out/assets/image.json"
+    write_sums "$out/assets"
+    write_notes "$out"
+    say "wrote image.json for $image_name@$digest"
+    exit 0
+fi
+
+manifest=$(conf_get RELEASE_MANIFEST)
+read -r -a assets <<< "$(conf_get RELEASE_ASSETS)"
+archive_name=$name-$version.$ext
+declare -A seen=()
+for asset in "${assets[@]}"; do
+    base=${asset##*/}
+    [[ $base != SHA256SUMS && $base != "$archive_name" ]] ||
+        die "RELEASE_ASSETS names $asset, whose name an asset of the build already has"
+    [[ -z ${seen[$base]:-} ]] || die "RELEASE_ASSETS names two files $base; each asset needs a name of its own"
+    seen[$base]=1
+done
+
+# Write the generic archive of HEAD into the folder $1, with the release manifest added under
+# the prefix.
+generic_archive() {
+    local format=tar.gz
+    [[ $kind != zip ]] || format=zip
+    if git cat-file -e "$commit:$manifest" 2> /dev/null; then
+        die "the tree holds $manifest already, and the build adds that file"
+    fi
+    mkdir -p "$tmp/manifest"
+    printf '{\n  "schema": 1,\n  "name": "%s",\n  "version": "%s",\n  "tag": "v%s",\n  "commit": "%s"\n}\n' \
+        "$name" "$version" "$version" "$commit" > "$tmp/manifest/$manifest"
+    # The pathspec leaves out what export-ignore marks, as git archive does anyway, and so also a
+    # folder that would be left empty, such as docs/ when only docs/writing.md is in it.
+    TZ=UTC git archive --format="$format" --prefix="$name-$version/" \
+        --add-file="$tmp/manifest/$manifest" "$commit" -- . ':(exclude,attr:export-ignore)' \
+        > "$1/$archive_name" || die "git archive failed"
+}
+
+# Write the member $2 of the archive $1 into the file $3. Exit 1 when the archive cannot be read,
+# after extract's error, or holds no $2, which the error names, with $4 behind when given.
+member() {
+    local status=0
+    extract "$1" "$2" > "$3" || status=$?
+    (( status != 1 )) || die "the archive holds no $2${4:+ $4}"
+    (( status == 0 )) || exit 1
+}
+
+# Build the release into the folder $1: $1/assets/* and $1/notes.md.
+build() {
+    local dir=$1 asset base file
+    local -a extra=()
+    mkdir -p "$dir/assets"
+    if has_hook release-build; then
+        (( ! dry )) || extra=(--dry-run)
+        run_hook release-build --version "$version" --commit "$commit" --out "$(mixed_path "$dir")" \
+            "${extra[@]}" || die "ci/release-build failed"
+    else
+        generic_archive "$dir/assets"
+    fi
+    for file in "$dir"/*; do
+        [[ $file == "$dir/assets" ]] || die "the build wrote ${file##*/} beside assets/, where it writes nothing"
+    done
+    for file in "$dir"/assets/*; do
+        [[ -f $file ]] || die "the build wrote ${file#"$dir"/}, but assets/ holds files only"
+    done
+    [[ -f $dir/assets/$archive_name ]] || die "the build wrote no $archive_name"
+    # The same rule as the verify job after the publish, where a miss costs a new version.
+    member "$dir/assets/$archive_name" "$name-$version/VERSION" "$tmp/VERSION"
+    check_version_file "$tmp/VERSION" "$version" || exit 1
+    if has_hook release-check; then
+        run_hook release-check --archive "$(mixed_path "$dir/assets/$archive_name")" \
+            --version "$version" || die "ci/release-check failed"
+    fi
+    for asset in "${assets[@]}"; do
+        base=${asset##*/}
+        member "$dir/assets/$archive_name" "$name-$version/$asset" "$tmp/member" "(RELEASE_ASSETS)"
+        if [[ -e $dir/assets/$base ]]; then
+            cmp -s "$tmp/member" "$dir/assets/$base" ||
+                die "the asset $base differs from $asset in the archive"
+        else
+            cp "$tmp/member" "$dir/assets/$base"
+        fi
+    done
+    if [[ -f $dir/assets/SHA256SUMS ]]; then
+        check_sums "$dir/assets" || exit 1
+    else
+        write_sums "$dir/assets"
+    fi
+    write_notes "$dir"
+}
+
+# Print the number of the first line where the files $1 and $2 differ, or nothing. The "" keeps
+# awk from comparing two lines that look like numbers as numbers.
+first_difference() {
+    awk 'NR == FNR { line[FNR] = $0; n = FNR; next }
+        FNR > n || line[FNR] "" != $0 "" { print FNR; found = 1; exit }
+        { m = FNR }
+        END { if (!found && m < n) print m + 1 }' "$1" "$2"
+}
+
+# Write the listings of the archive $1 into the folder $2: names (one entry a line, in the
+# archive's order), entries (their attributes in the same order, fields apart by \037) and
+# outside (what the archive holds beside its entries). A tar.gz leaves its tar stream in
+# $2/stream.
+list_archive() {
+    local file=$1 dir=$2 names entries
+    mkdir -p "$dir"
+    case $file in
+        *.zip)
+            unzip -Z1 "$file" > "$dir/names" || die "cannot read ${file##*/}"
+            # The offsets, the compressed sizes and the method say how the entries were packed,
+            # not what they hold. TZ=UTC: the listing writes the time in the local zone too.
+            TZ=UTC unzip -Z -v "$file" > "$dir/verbose" || die "cannot read ${file##*/}"
+            awk '/^Central directory entry #[0-9]+:$/ { if (n++) print rec; rec = ""; next }
+                !n || /^-+$/ || /^ *$/ || /^ +\([0-9A-F]+h\) bytes$/ { next }
+                /^  (offset of local header|compressed size|compression method|compression sub-type|minimum software version required to extract)/ { next }
+                { sub(/^ +/, ""); gsub(/  +/, " "); rec = rec (rec == "" ? "" : "\037") $0 }
+                END { if (n) print rec }' "$dir/verbose" > "$dir/entries"
+            awk '/zipfile comment ends/ { exit } p { print } /zipfile comment begins/ { p = 1 }' \
+                "$dir/verbose" > "$dir/outside"
+            ;;
+        *)
+            # Literal names, so each one is the path its file unpacks to, in any locale.
+            gzip -dc "$file" > "$dir/stream" || die "cannot decompress ${file##*/}"
+            tar -tf "$dir/stream" --quoting-style=literal > "$dir/names" ||
+                die "cannot read ${file##*/}"
+            TZ=UTC tar -tvf "$dir/stream" --full-time --numeric-owner --quoting-style=literal \
+                > "$dir/entries" || die "cannot read ${file##*/}"
+            : > "$dir/outside"
+            ;;
+    esac
+    # A listing in a form this parser does not know must fail, not pass with nothing compared.
+    names=$(wc -l < "$dir/names")
+    entries=$(wc -l < "$dir/entries")
+    if (( names == 0 || names != entries )); then
+        die "cannot read the entries of the ${dir##*/}'s ${file##*/}: its listing names $names entries but describes $entries"
+    fi
+}
+
+# Unpack the archive $1, listed in the folder $2, into $2/files.
+unpack_archive() {
+    mkdir -p "$2/files"
+    case $1 in
+        *.zip) unzip -q -o "$1" -d "$2/files" ;;
+        *) tar -xf "$2/stream" -C "$2/files" ;;
+    esac || die "cannot unpack ${1##*/}"
+}
+
+# Compare the archive $2 of the draft with the archive $1 of the build; exit 1 at the first
+# difference. Equal names, types and modes come first, so unpacking the draft writes nothing the
+# build would not.
+compare_archive() {
+    local build=$tmp/compare/build draft=$tmp/compare/draft at name other one two i
+    local -a fields_one fields_two names
+    list_archive "$1" "$build"
+    list_archive "$2" "$draft"
+    if [[ $1 != *.zip ]] && cmp -s "$build/stream" "$draft/stream"; then
+        return 0
+    fi
+    at=$(first_difference "$build/names" "$draft/names")
+    if [[ -n $at ]]; then
+        name=$(sed -n "${at}p" "$build/names")
+        other=$(sed -n "${at}p" "$draft/names")
+        if [[ -n $name ]] && ! grep -q -x -F -- "$name" "$draft/names"; then
+            die "the draft lacks the entry $name"
+        fi
+        if [[ -n $other ]] && ! grep -q -x -F -- "$other" "$build/names"; then
+            die "the draft has the entry $other, which the build has not"
+        fi
+        [[ -n $name && -n $other ]] || die "the draft lacks the entry ${name:-$other}, or holds it twice"
+        die "the draft has the entry $other where the build has $name: the order differs"
+    fi
+    mapfile -t names < "$build/names"
+    at=$(first_difference "$build/entries" "$draft/entries")
+    if [[ -n $at ]]; then
+        IFS=$'\037' read -r -a fields_one <<< "$(sed -n "${at}p" "$build/entries")"
+        IFS=$'\037' read -r -a fields_two <<< "$(sed -n "${at}p" "$draft/entries")"
+        for (( i = 0; i < ${#fields_one[@]} || i < ${#fields_two[@]}; i++ )); do
+            one=${fields_one[i]:-} two=${fields_two[i]:-}
+            [[ $one == "$two" ]] || break
+        done
+        die "the entry ${names[at - 1]} differs: the build has '$one', the draft '$two'"
+    fi
+    unpack_archive "$1" "$build"
+    unpack_archive "$2" "$draft"
+    for name in "${names[@]}"; do
+        one=$build/files/$name two=$draft/files/$name
+        if [[ -L $one || -L $two ]]; then
+            [[ -L $one && -L $two && $(readlink -- "$one") == "$(readlink -- "$two")" ]] ||
+                die "the entry $name differs in its contents"
+        elif [[ -f $one || -f $two ]]; then
+            if [[ ! -f $one || ! -f $two ]] || ! cmp -s -- "$one" "$two"; then
+                die "the entry $name differs in its contents"
+            fi
+        elif [[ $name != */ && $1 != *.zip ]]; then
+            # unzip may store a name under another spelling; there CRC-32 and size stand in.
+            die "the entry $name has no file after unpacking, so its contents cannot be compared"
+        fi
+    done
+    if [[ $1 == *.zip ]]; then
+        cmp -s "$build/outside" "$draft/outside" || die "the zip comments differ"
+    else
+        die "the tar streams differ outside their entries"
+    fi
+}
+
+# Compare the draft's assets in the folder $1 with the build's in $2. Exit 1 at the first
+# difference; say how they are equal otherwise.
+compare_draft() {
+    local draft=$1 build=$2 file base
+    for file in "$build"/*; do
+        [[ -e $draft/${file##*/} ]] || die "the draft has no ${file##*/}"
+    done
+    for file in "$draft"/*; do
+        [[ -e $build/${file##*/} ]] || die "the draft has ${file##*/}, which the build has not"
+    done
+    for file in "$build"/*; do
+        base=${file##*/}
+        [[ $base != SHA256SUMS && $base != "$archive_name" ]] || continue
+        cmp -s -- "$file" "$draft/$base" || die "the asset $base differs from the build's"
+    done
+    if cmp -s -- "$build/$archive_name" "$draft/$archive_name"; then
+        cmp -s -- "$build/SHA256SUMS" "$draft/SHA256SUMS" || die "SHA256SUMS differs from the build's"
+        say "the draft and the build are equal, byte for byte"
+        return 0
+    fi
+    mkdir -p "$tmp/compare"
+    compare_archive "$build/$archive_name" "$draft/$archive_name"
+    check_sums "$draft" || exit 1
+    # The archive's line, with its hash left out, must match too: its name and its place.
+    for file in build draft; do
+        base=$build
+        [[ $file == build ]] || base=$draft
+        awk -v name="$archive_name" 'substr($0, 67) == name { $0 = "-" substr($0, 65) } { print }' \
+            "$base/SHA256SUMS" > "$tmp/compare/sums-$file"
+    done
+    cmp -s "$tmp/compare/sums-build" "$tmp/compare/sums-draft" ||
+        die "SHA256SUMS differs from the build's beyond the archive's hash"
+    say "the files are equal; only the compression differs"
+}
+
+if [[ -n $draft ]]; then
+    # extract falls back on Windows' tar.exe where unzip is missing; the comparison has none.
+    if [[ $archive_name == *.zip ]] && ! command -v unzip > /dev/null 2>&1; then
+        die "comparing a zip needs unzip, which this host lacks; compare on Linux"
+    fi
+    dir=${out:-$tmp/build}
+    build "$dir"
+    [[ -z $out ]] || say "wrote the build of $commit to $out"
+    compare_draft "$draft" "$dir/assets"
+    exit 0
+fi
+
+build "$out"
+if (( dry )); then
+    build "$tmp/second"
+    files_one=$(cd "$out" && find . -type f | LC_ALL=C sort)
+    files_two=$(cd "$tmp/second" && find . -type f | LC_ALL=C sort)
+    [[ $files_one == "$files_two" ]] || die "the two builds wrote different files"
+    while IFS= read -r file; do
+        cmp -s "$out/$file" "$tmp/second/$file" || die "the two builds differ in ${file#./}"
+    done <<< "$files_one"
+    say "the two builds are the same, byte for byte"
+fi
+say "built $archive_name at $commit"

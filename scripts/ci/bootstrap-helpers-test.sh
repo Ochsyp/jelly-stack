@@ -17,7 +17,7 @@ HELPERS="$ROOT/docs/bootstrap-helpers.sh"
 SCRATCH="$(mktemp -d)"
 # Every file sits directly in the scratch folder, so it goes without a recursive delete.
 cleanup() {
-  rm -f -- "$SCRATCH"/*
+  rm -f -- "${SCRATCH:?}"/*
   rmdir -- "$SCRATCH"
 }
 trap cleanup EXIT

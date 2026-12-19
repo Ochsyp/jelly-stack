@@ -48,7 +48,7 @@ copy_of() {
 # Run the copy of SCRIPT once, with or without a transaction; RC gets its exit status.
 run_once() {
   local script="$1" with="$2"
-  rm -rf -- "$S/log"/* "$S/run"/* "$S/docker.log" "$S/state/transaction"
+  rm -rf -- "${S:?}/log"/* "${S:?}/run"/* "$S/docker.log" "$S/state/transaction"
   if [[ "$with" == with ]]; then printf 'version=1.1.0\nwas=1.0.0\n' > "$S/state/transaction"; fi
   PATH="$S/bin:$PATH" timeout 60 bash "$S/$script" > "$S/out" 2>&1
   RC=$?

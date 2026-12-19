@@ -29,7 +29,7 @@ mkdir "$BIN" "$FW_STATE"
 
 # Every file sits directly in one of these folders, so they go without a recursive delete.
 cleanup() {
-  rm -f -- "$BIN"/* "$FW_STATE"/* "$COPY" "$EXPECTED_RULES"
+  rm -f -- "${BIN:?}"/* "${FW_STATE:?}"/* "$COPY" "$EXPECTED_RULES"
   rmdir -- "$BIN" "$FW_STATE" "$SCRATCH"
 }
 trap cleanup EXIT
@@ -313,7 +313,7 @@ case "$cmd" in
     fi
     if [[ -e "$st/slow_exec" ]]; then /usr/bin/sleep 12; fi
     if [[ -e "$st/move_squid" && "$count" == 2 ]]; then
-      sed -i 's/^\(squid [^ ]* 10\.9[123]\.0\.\)25$/\145/' "$st/ips"
+      sed -i -E 's/^(squid [^ ]* (192\.0\.2|198\.51\.100|203\.0\.113)\.)25$/\145/' "$st/ips"
       touch "$st/squid_ready"
     fi
     [[ -e "$st/squid_ready" ]]
@@ -369,10 +369,10 @@ chmod +x "$BIN"/*
 NET_INT=jelly-stack_jelly_internal
 NET_LAN=jelly-stack_proxy_lan
 NET_MON=jelly-stack_monitoring
-SUBNETS=(10.91.0.0/24 10.92.0.0/24 10.93.0.0/24)
+SUBNETS=(192.0.2.0/24 198.51.100.0/24 203.0.113.0/24)
 
 # Each service with the last octet of its addresses and the networks it is on: i for
-# jelly_internal (10.91.0.x), l for proxy_lan (10.92.0.x), m for monitoring (10.93.0.x).
+# jelly_internal (192.0.2.x), l for proxy_lan (198.51.100.x), m for monitoring (203.0.113.x).
 CONTAINERS=(
   'jellyfin 10 i' 'seerr 11 i' 'youtube-manager 12 il' 'youtube-worker 13 il'
   'bgutil-provider 14 il' 'qbittorrent 15 il' 'jackett 16 i' 'radarr 17 i' 'sonarr 18 i'
@@ -392,9 +392,9 @@ write_fixture() {
   for entry in "${CONTAINERS[@]}"; do
     read -r name host nets <<< "$entry"
     echo "$name" >> "$FW_STATE/containers"
-    if [[ $nets == *i* ]]; then echo "$name $NET_INT 10.91.0.$host" >> "$FW_STATE/ips"; fi
-    if [[ $nets == *l* ]]; then echo "$name $NET_LAN 10.92.0.$host" >> "$FW_STATE/ips"; fi
-    if [[ $nets == *m* ]]; then echo "$name $NET_MON 10.93.0.$host" >> "$FW_STATE/ips"; fi
+    if [[ $nets == *i* ]]; then echo "$name $NET_INT 192.0.2.$host" >> "$FW_STATE/ips"; fi
+    if [[ $nets == *l* ]]; then echo "$name $NET_LAN 198.51.100.$host" >> "$FW_STATE/ips"; fi
+    if [[ $nets == *m* ]]; then echo "$name $NET_MON 203.0.113.$host" >> "$FW_STATE/ips"; fi
   done
   printf '%s\n' "${SUBNETS[@]}" > "$FW_STATE/subnets"
   echo "${SUBNETS[2]}" > "$FW_STATE/subnet_monitoring"
@@ -445,7 +445,7 @@ CASE_OK=1
 begin() {
   CASE="$1"
   CASE_OK=1
-  rm -f -- "$FW_STATE"/*
+  rm -f -- "${FW_STATE:?}"/*
   write_fixture
 }
 fail() {
@@ -509,7 +509,7 @@ grep -v '^#' "$EXPECTED" > "$EXPECTED_RULES"
 # The previous run's rules with one stale rule among them and Docker's RETURN after them.
 previous_rules() {
   head -n 1 "$EXPECTED_RULES"
-  echo '-A DOCKER-USER -s 10.91.0.250/32 -j ACCEPT'
+  echo '-A DOCKER-USER -s 192.0.2.250/32 -j ACCEPT'
   tail -n +2 "$EXPECTED_RULES"
   echo '-A DOCKER-USER -j RETURN'
 }
@@ -647,8 +647,9 @@ end
 
 # The monitoring network came back on a new range: the saved chain's DROP names the old one, so
 # replaying it would reopen the new range that the partial chain already drops.
+# The old range is a /25 of a documentation range, since the three /24s are the current networks.
 begin 'a subnet moved and the rebuild fails: keeps the partial chain'
-previous_rules | sed 's|-s 10.93.0.0/24 -j DROP|-s 10.99.0.0/24 -j DROP|' > "$FW_STATE/v4.DOCKER-USER"
+previous_rules | sed 's|-s 203.0.113.0/24 -j DROP|-s 203.0.113.128/25 -j DROP|' > "$FW_STATE/v4.DOCKER-USER"
 echo 20 > "$FW_STATE/fail_insert"
 run_fw
 expect_failed
@@ -745,9 +746,9 @@ rm -f "$FW_STATE/squid_ready"
 touch "$FW_STATE/move_squid"
 run_fw
 expect_rc 0
-grep -qxF -- '-A DOCKER-USER -s 10.91.0.10 -d 10.91.0.45 -p tcp --dport 3128 -j ACCEPT' "$FW_STATE/v4.DOCKER-USER" ||
+grep -qxF -- '-A DOCKER-USER -s 192.0.2.10 -d 192.0.2.45 -p tcp --dport 3128 -j ACCEPT' "$FW_STATE/v4.DOCKER-USER" ||
   fail 'no proxy rule names the address Squid moved to'
-! grep -qF -- '10.91.0.25' "$FW_STATE/v4.DOCKER-USER" || fail 'a rule names the address Squid left'
+! grep -qF -- '192.0.2.25' "$FW_STATE/v4.DOCKER-USER" || fail 'a rule names the address Squid left'
 end
 
 begin 'the seerr restart fails: keeps the new rules'

@@ -1,25 +1,16 @@
 # Security policy
 
-This is a single-maintainer repository.
+This is a single-maintainer repository. It holds the configuration of a media stack on one
+Raspberry Pi; the host installs only releases the maintainer has sealed.
 
-## Reporting a problem
+<!-- standard:begin reporting -->
+## Reporting a vulnerability
 
-Report a vulnerability privately with **Report a vulnerability** on the repository's
-Security tab, not in an issue. Never paste tokens, keys or logs that contain them into
-issues, pull requests or commits.
+This repository is private, and GitHub offers private vulnerability reporting only for public
+repositories. Report a problem to the maintainer directly.
+<!-- standard:end reporting -->
 
-## Secrets
-
-- Live values exist only on the host: `.env`, the tunnel credentials, TLS keys and each
-  app's own configuration and database. `.gitignore` excludes all of them;
-  `.env.example` lists the variable names.
-- `examples/` holds sanitised seed configs. Never copy a live host config over them:
-  the apps write API keys and session cookies back into their files.
-- If a secret is ever committed, rotate it first (Cloudflare tunnel token, Jellyfin
-  API key, Pi-hole password, Discord webhook), then remove it from history: deleting
-  the file leaves it in earlier commits.
-
-## Sealed releases
+## Trust model
 
 The host installs a release only when the maintainer has sealed it: an annotated tag
 `seal/vX.Y.Z` with the message `jelly-stack vX.Y.Z`, signed with the maintainer's offline SSH
@@ -30,22 +21,35 @@ on `main`, that its `VERSION` matches, that no tag it has seen has moved, and th
 is newer. A stolen GitHub token or session can publish a release but cannot seal it, so the host
 never installs that release. [docs/releases.md](docs/releases.md) has the details.
 
+Until the repository is public and its config sets `SEAL=yes`, the hooks refuse every push of a
+seal tag, so no new release reaches the host (CONTRIBUTING.md, Release contract).
+
+## Known exposure
+
 While the repository is private, the host reads it over SSH with a deploy key that reads this
 one repository and cannot push. The repository holds no secret, and the trust stays with the
 seal, so a leaked deploy key exposes only what a public repository would. If the host or its
 image is lost, delete the deploy key on GitHub. The key goes away once the repository is public.
 
-## Automated checks
+## Data that stays private
 
-- gitleaks scans the commits each push and pull request adds, and the whole history every
-  week (`.github/workflows/secret-scan.yml`). GitHub pauses the weekly run after 60 days
-  without activity; re-enable it under Actions.
-- `.github/workflows/validate.yml` checks nginx, Squid, Prometheus, blackbox_exporter,
-  Loki, Promtail and Grafana provisioning, plus the PromQL and LogQL inside the alert
-  rules, with those tools at image tags bumped by hand to match the Pi. Compose and
-  systemd-analyze are the runner's own. `scripts/check-consistency.sh` checks the cron jobs
-  in `host/cron.d/` for the form cron reads, and that every script they or a unit run is
-  tracked with its executable bit; `host/fstab.example` is not checked.
+- Live values exist only on the host: `.env`, the tunnel credentials, TLS keys and each
+  app's own configuration and database. `.gitignore` excludes all of them;
+  `.env.example` lists the variable names.
+- `examples/` holds sanitised seed configs. Never copy a live host config over them:
+  the apps write API keys and session cookies back into their files.
+- If a secret is ever committed, rotate it first: the Cloudflare tunnel token, the Jellyfin
+  API key, the Pi-hole password or the Discord webhook. Then remove it from history, since
+  deleting the file leaves it in earlier commits.
+
+## What this repository's own checks cover
+
+- `ci/test` checks nginx, Squid, Prometheus, blackbox_exporter, Loki, Promtail and Grafana
+  provisioning, plus the PromQL and LogQL inside the alert rules. Those tools run at image tags
+  bumped by hand to match the Pi; Compose and systemd-analyze are the runner's own.
+- `scripts/check-consistency.sh` checks the cron jobs in `host/cron.d/` for the form cron reads.
+  It also checks that every script they or a unit run is tracked with its executable bit.
+  `host/fstab.example` is not checked.
 - `scripts/ci/update-release-test.sh` runs the release updater against a throwaway repository
   with test keys: a good seal passes, and unsigned, foreign, renamed, moved or misplaced tags are
   refused, also when the caller's environment or the checkout's config names another verifier.
@@ -56,4 +60,28 @@ image is lost, delete the deploy key on GitHub. The key goes away once the repos
   `/etc/jelly-stack` and `/var/lib/jelly-stack` file the docs name exists in the updater.
   `scripts/ci/bootstrap-helpers-test.sh` tests the bootstrap's helpers, including the one that
   hides secrets in what the owner copies out of the host.
-- Dependabot keeps the pinned GitHub Actions up to date.
+
+<!-- standard:begin automated-checks -->
+## Automated checks
+
+- **Secret scan.** GitHub offers no secret scanning for this private repository, so the
+  `secret-scan` workflow is its only server-side secret scanner. It runs gitleaks and this
+  repository's rule packs over the commits of each pull request and each push to `main`. It
+  scans the whole history every Monday and when run by hand.
+  - Gitleaks (MIT) is pinned by version and SHA-256, and always runs with its default rules.
+  - Positive controls run first, so a scanner that finds nothing fails.
+  - Findings are redacted.
+- **Hooks.** The hooks in `.githooks/` check every commit and push on the maintainer's machine.
+  They check content, path names, messages, ref names and identities against the rule packs and
+  a denylist that never leaves that machine.
+- **Audit.** The maintainer regularly audits every repository of the standard on GitHub, and
+  checks what reached it, pull request texts and release notes included.
+- **CI and releases.** The `ci` workflow runs the tests and checks the standard's copies, the
+  privacy rules over the tree, the version, the changelog and the pull request. Unless
+  `.github/standard.conf` sets `RELEASE_KIND=legacy`, the `release` workflow builds and drafts
+  each release, and verifies it once it is published.
+- **Dependencies.** Dependabot watches the ecosystems in `.github/dependabot.yml`, with security
+  updates on.
+
+If a secret is ever committed, rotate it first, then remove it from the history.
+<!-- standard:end automated-checks -->

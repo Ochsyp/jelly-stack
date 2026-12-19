@@ -6,11 +6,11 @@ firewalling, automation and alerting. This repository holds the deployed configu
 and documents how the pieces fit together. Image versions are not pinned: most services
 track `:latest` and are re-pulled nightly.
 
-> **Status:** configuration imported; the release path is built. Once v1.0.0 is out, the host
-> joins through a one-time bootstrap ([docs/bootstrap.md](docs/bootstrap.md)) and from then on
-> installs only releases the owner sealed (see [docs/releases.md](docs/releases.md)). Every pull
-> request and every push to `main` is checked by `.github/workflows/validate.yml`, and
-> `bash scripts/check-local.sh` runs the same checks that need no container. Architecture
+> **Status:** the host joined through the one-time bootstrap ([docs/bootstrap.md](docs/bootstrap.md))
+> and installs only releases the owner sealed (see [docs/releases.md](docs/releases.md)). The
+> repository follows the shared repository standard. Every pull request and every push to `main`
+> runs its `ci` workflow, with this repository's three stages in `ci/`. Locally,
+> `bash scripts/check-local.sh` runs the checks that need no container. Architecture
 > documentation and diagrams follow.
 
 ## Services
@@ -53,6 +53,23 @@ folder still plays.
   error-log, load and disk-I/O rules are muted during the nightly maintenance windows,
   02:55-04:30 for the image backup and 04:55-07:00 for the updates; the backup, update,
   cron, disk-space, memory and certificate rules still page.
+
+## Layout
+
+| Folder | What it holds |
+|---|---|
+| `ci/` | the CI stages: `lint` (check-local.sh twice), `test` (every config with its own tool), `system` (preflight and watchdog on real Docker) |
+| `cloudflared/` | the tunnel config's example |
+| `docs/` | the bootstrap, releases and the updater, the writing rules |
+| `examples/` | sanitised seed configs for Jackett and Tdarr |
+| `grafana/` | provisioning: data sources, dashboards, alert rules |
+| `host/` | the host scripts, cron jobs and systemd units |
+| `loki/`, `promtail/` | log storage and collection |
+| `nginx/` | the reverse proxy |
+| `prometheus/` | scrape and probe config, with the probe targets' examples |
+| `scripts/` | `check-local.sh`, the consistency checks, the dashboard fetch, and the test harnesses in `ci/` |
+| `squid/` | the egress proxy and the examples of its host-only lists |
+| `.github/`, `.githooks/` | the standard's workflows, checks and hooks, and this repository's config |
 
 ## Host layout
 
@@ -172,8 +189,8 @@ source variable. They remain under their authors' terms.
 
 ## Contributing
 
-Changes reach `main` only through reviewed pull requests, one per phase or change. See
-[CONTRIBUTING.md](CONTRIBUTING.md); [CHANGELOG.md](CHANGELOG.md) lists every change.
+Changes reach `main` only through reviewed pull requests, one per change. See
+[CONTRIBUTING.md](https://github.com/Ochsyp/jelly-stack/blob/main/CONTRIBUTING.md); [CHANGELOG.md](CHANGELOG.md) lists every change.
 
 ## License
 

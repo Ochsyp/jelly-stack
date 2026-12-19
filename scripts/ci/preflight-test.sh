@@ -123,7 +123,7 @@ n="$(grep -c '^run ' "$F/docker.log")"
 [[ "$(grep -c '^run .*--name jsu-check-.*--network none' "$F/docker.log")" == 6 ]] || fail 'a container ran with a network or another name'
 [[ "$(grep -c '^run .*--log-driver none' "$F/docker.log")" == 6 ]] || fail 'a container logged to Docker, which Promtail ships'
 [[ "$(grep -c '^run .*--pull never' "$F/docker.log")" == 6 ]] || fail 'a container could pull'
-! grep '^run ' "$F/docker.log" | grep -qE 'docker\.sock|/host-logs|source=[^,]*/squid/log' || fail 'a container got a live data mount'
+! grep '^run ' "$F/docker.log" | grep -E 'docker\.sock|/host-logs|source=[^,]*/squid/log' > /dev/null || fail 'a container got a live data mount'
 end
 
 pf_begin 'passes: a config file comes from the candidate, not the live tree'
@@ -131,7 +131,7 @@ printf 'server: {changed: 1}\n' > "$WORK/loki/loki-config.yml"
 pf_release
 run_ur --preflight v1.1.0
 expect_passed
-grep -E '^run .*-verify-config' "$F/docker.log" | grep -qF "source=$STATE/" || fail 'Loki was not given the scratch copy'
+grep -E '^run .*-verify-config' "$F/docker.log" | grep -F "source=$STATE/" > /dev/null || fail 'Loki was not given the scratch copy'
 end
 
 # =======================================================
@@ -665,7 +665,7 @@ pf_release
 run_ur --preflight v1.1.0
 expect_passed
 [[ "$(grep -c "^compose .*config --format json" "$F/docker.log")" == 2 ]] || fail 'Compose did not build the model twice'
-! grep "^compose .*config" "$F/docker.log" | grep -qvF -- '--profile * config' || fail 'a Compose call left a profile out'
+! grep "^compose .*config" "$F/docker.log" | grep -vF -- '--profile * config' > /dev/null || fail 'a Compose call left a profile out'
 end
 
 pf_begin 'passes: a file tracked with its own example is no host-only file'

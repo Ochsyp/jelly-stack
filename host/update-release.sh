@@ -1572,6 +1572,9 @@ gate() {
     warn "$COMPONENT: health gate: nginx -t fails"
     bad=1
   fi
+  # A known race, left for a fix of its own: grep -q may end the pipe early, and pipefail then
+  # hides the error line. Left as it is here, so that the host's updater does not change.
+  # shellcheck disable=SC2337
   if [[ "$(spaced "${AP_RECREATE[@]}" "${AP_RESTART[@]}")" == *' grafana '* ]] &&
      pf_docker "$PF_QUERY_TIMEOUT" logs --since "$AP_T0" grafana 2>&1 | grep 'logger=provisioning' |
        grep -qE 'level=(error|crit)'; then

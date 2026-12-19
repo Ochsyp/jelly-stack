@@ -351,7 +351,7 @@ begin() {
   g -C "$WORK" reset -q --hard "$V100"
   g -C "$WORK" tag -l | while read -r t; do g -C "$WORK" tag -d "$t" >/dev/null; done
   g -C "$WORK" fetch -q "$BASE" 'refs/tags/*:refs/tags/*'
-  cp -r "$BASE" "$REMOTE"
+  cp -R "$BASE" "$REMOTE"
   printf '%s\n' "$REMOTE" > "$SCRATCH/remote-path"
   mkdir -p "$ETC" "$STATE" "$R/var/log" "$R/run" "$R/var/lock" "$R/etc/cron.d" "$R/etc/systemd/system" \
     "$(dirname "$INSTALLED")" "$(dirname "$STACK")"
@@ -361,7 +361,7 @@ begin() {
   printf 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl\n' \
     > "$ETC/known_hosts"
   cp "$COPY" "$INSTALLED"
-  cp -r "$STACK_SRC" "$STACK"
+  cp -R "$STACK_SRC" "$STACK"
 }
 
 # Publish what $WORK holds to this case's remote, every tag included.
