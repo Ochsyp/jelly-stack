@@ -22,6 +22,8 @@ names it under `### Migration`.
 - The older changelog sections list Migration first, in the standard's order.
 - The README, SECURITY.md and the release and bootstrap docs read more plainly: long sentences
   and paragraphs became lists. No command, path, number or check changed.
+- `docs/bootstrap.md` says at each check of the cron jobs whether it runs before or after step
+  7.6 moves them from root's crontab to `/etc/cron.d/jelly-stack`.
 
 ### Removed
 
