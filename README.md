@@ -188,7 +188,7 @@ Kept out of git and created on the host:
 | Repository | Role here |
 |---|---|
 | [youtube-manager](https://github.com/Ochsyp/youtube-manager) | Cloned to `/srv/jelly-stack/youtube-manager`; built and run by this Compose file |
-| image-backup (a private repository for now) | Checked out at a verified release tag in `/opt/image-backup`. Cron runs it through the link `/usr/local/sbin/image-backup`. Grafana monitors its nightly run |
+| [image-backup](https://github.com/Ochsyp/image-backup) | Checked out at a verified release tag in `/opt/image-backup`. Cron runs it through the link `/usr/local/sbin/image-backup`. Grafana monitors its nightly run |
 
 The link `/srv/jelly-stack/image-backup` shows image-backup's checkout in the stack folder.
 

@@ -409,7 +409,7 @@ the commands, OWNER stands for the repository's account and X.Y.Z for its releas
    `image-backup: vX.Y.Z installed`.
 
 Keep `/opt/image-backup.old` until the next morning's backup has succeeded. A repository that is
-still private needs `git@github.com:OWNER/image-backup.git` in step 6, and a read-only deploy key
+private needs `git@github.com:OWNER/image-backup.git` in step 6, and a read-only deploy key
 in `/etc/jelly-stack/image-backup.deploy_key`; then step 2 uses that key too.
 
 ## Commands
@@ -440,7 +440,7 @@ code that checks it.
 | `/etc/jelly-stack/remote` | The repository's address |
 | `/etc/jelly-stack/deploy_key`, `known_hosts` | Read access over SSH, and GitHub's host key |
 | `/etc/jelly-stack/hold`, `skip` | The owner's controls |
-| `/etc/jelly-stack/image-backup.remote`, `image-backup.deploy_key` | image-backup's repository, which switches the component on, and its key while that repository is private |
+| `/etc/jelly-stack/image-backup.remote`, `image-backup.deploy_key` | image-backup's repository, which switches the component on, and its key for a private repository |
 | `/srv/jelly-stack/.git` | The checkout the updater reads; root's alone |
 | `/var/lib/jelly-stack/jelly-stack.state` | The installed version and commit, the previous ones, and the floor |
 | `/var/lib/jelly-stack/image-backup.state` | image-backup's installed version and commit, once it is on |
