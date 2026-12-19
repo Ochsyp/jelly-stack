@@ -11,9 +11,9 @@ names it under `### Migration`.
 ### Changed
 
 - Repository standard 2.2.2: adopted, with the hooks, checks, workflows and blocks.
-- CI runs in the standard's `ci` workflow. The stages `ci/lint`, `ci/test` and `ci/system` take
-  over the jobs of `validate.yml` unchanged; the system stage runs on amd64, and all three also
-  run every Monday.
+- CI runs in the standard's `ci` workflow. The stages `ci/lint`, `ci/test` and `ci/system` run
+  the checks of `validate.yml`, now on the standard's ubuntu-26.04 runners. The system stage runs
+  on amd64, and all three also run every Monday.
 - Test data is synthetic: the firewall harness uses three documentation ranges, and the examples
   name hosts under `example.invalid`. Only the stack's own Docker network addresses are exempt
   from the privacy scan (CONTRIBUTING.md, Test data).

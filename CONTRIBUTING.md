@@ -175,6 +175,8 @@ Every value in a test or an example is synthetic:
 
 - addresses in the documentation ranges `192.0.2.0/24`, `198.51.100.0/24` and `203.0.113.0/24`;
   the firewall harness gives each of the stack's three networks one of them;
+- Cloudflare's ranges in the firewall harness from `233.252.0.0/24` (MCAST-TEST-NET), apart from
+  the networks' ranges;
 - host names under `example.invalid`;
 - the test keys and tokens that the harnesses make at run time.
 

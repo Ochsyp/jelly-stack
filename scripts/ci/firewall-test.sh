@@ -399,9 +399,11 @@ write_fixture() {
   printf '%s\n' "${SUBNETS[@]}" > "$FW_STATE/subnets"
   echo "${SUBNETS[2]}" > "$FW_STATE/subnet_monitoring"
   printf 'SUBNET_SERVICES=%s\nSUBNET_LAN=%s\nTUNNEL_TOKEN=not-a-secret\n' "${SUBNETS[0]}" "${SUBNETS[1]}" > "$FW_STATE/env"
-  printf '198.51.100.0/24\n203.0.113.0/24\n' > "$FW_STATE/cf4"
+  # Cloudflare's fixture ranges come from MCAST-TEST-NET (RFC 5771), apart from the three
+  # documentation ranges that the networks use, so a mix-up of the two shows.
+  printf '233.252.0.0/25\n233.252.0.128/25\n' > "$FW_STATE/cf4"
   printf '2001:db8::/32\n' > "$FW_STATE/cf6"
-  echo '192.0.2.0/24' > "$FW_STATE/set.cloudflare4"
+  echo '233.252.0.0/24' > "$FW_STATE/set.cloudflare4"
   : > "$FW_STATE/set.cloudflare6"
   touch "$FW_STATE/squid_ready"
   echo 'stale' > "$FW_STATE/applied"
@@ -694,7 +696,7 @@ touch "$FW_STATE/curl_fail"
 run_fw
 expect_rc 0
 expect_chain "$EXPECTED_RULES" 'the expected rules'
-[[ "$(cat "$FW_STATE/set.cloudflare4")" == 192.0.2.0/24 ]] || fail 'cloudflare4 lost its old list'
+[[ "$(cat "$FW_STATE/set.cloudflare4")" == 233.252.0.0/24 ]] || fail 'cloudflare4 lost its old list'
 expect_log 'Cloudflare IPv4 fetch failed'
 end
 
