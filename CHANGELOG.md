@@ -13,6 +13,9 @@ names it under `### Migration`.
 - A daily check posts one line to Discord at 07:00 UTC; a missing line means the alert path is
   broken. Critical alerts start with `@here` while they fire. The home dashboard shows failed sends
   and the last daily check ([README, Alerts](README.md#alerts)).
+- The host checks the alert path every 5 minutes and posts to Discord itself, with `@here`,
+  when Grafana, Prometheus or Loki stop answering for 20 minutes or Grafana's sends fail. It
+  also flags a `.env` readable by more than root ([README, Alerts](README.md#alerts)).
 
 ### Changed
 

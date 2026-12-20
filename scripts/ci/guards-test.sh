@@ -3,10 +3,11 @@
 # -------------------------------------------------------
 # Guards harness
 #
-# Runs update-containers.sh and the three watchdogs once each from a copy whose fixed paths point
+# Runs update-containers.sh and the four watchdogs once each from a copy whose fixed paths point
 # into a scratch folder, against stubs for docker, flock and curl. With an unfinished install of
-# the release updater, the container update logs an [ERROR] and the watchdogs stay silent, and
-# none of them calls Docker; without one, each goes on to Docker. Needs no root and no Docker.
+# the release updater, the container update logs an [ERROR] and the three repairing watchdogs
+# stay silent, and none of them calls Docker; without one, each goes on to Docker. The alert path
+# watchdog probes either way and only asks Docker. Needs no root and no Docker.
 # Exits 1 on a failed check.
 #
 #   bash scripts/ci/guards-test.sh
@@ -73,6 +74,23 @@ for script in update-containers.sh squid-watchdog.sh pihole-exporter-watchdog.sh
   CASE="$script without one"; CASE_OK=1
   run_once "$script" without
   [[ -s "$S/docker.log" ]] || fail 'it never reached Docker, so the guard stops it always'
+  (( CASE_OK )) && echo "PASS  $CASE"
+done
+
+# The alert path watchdog has no such guard on purpose: an install that needs repair while
+# Grafana is down must still be heard. With or without one, it probes and only asks Docker.
+sed -e "s|\"/var/log/|\"$S/log/|; s|\"/run/|\"$S/run/|" \
+    -e "s|^ENV_FILE=\"/srv/jelly-stack/.env\"\$|ENV_FILE=\"$S/stack/.env\"|" \
+    -e "s|^STATEDIR=\"/var/lib/jelly-stack/|STATEDIR=\"$S/state/|" \
+    -e "s|^PATH=/usr/local/sbin:|PATH=$S/bin:/usr/local/sbin:|" \
+    "$ROOT/host/alert-path-watchdog.sh" > "$S/alert-path-watchdog.sh"
+for with in with without; do
+  CASE="alert-path-watchdog.sh $with an unfinished install"; CASE_OK=1
+  run_once alert-path-watchdog.sh "$with"
+  [[ "$RC" == 0 ]] || fail "exit status $RC, expected 0"
+  [[ -s "$S/docker.log" ]] || fail 'it never asked Docker, so it probed nothing'
+  bad="$(grep -vE '^(info|inspect)( |$)' "$S/docker.log" 2>/dev/null)"
+  [[ -z "$bad" ]] || fail "it called docker $bad"
   (( CASE_OK )) && echo "PASS  $CASE"
 done
 

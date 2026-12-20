@@ -99,6 +99,13 @@ scrape_configs:
           job: jelly-stack-cron
           script: mount-watchdog
           __path__: /host-logs/mount-watchdog.log
+      # Silent while Grafana, Prometheus and Loki answer; its posts to Discord and failed ones.
+      - targets:
+          - localhost
+        labels:
+          job: jelly-stack-cron
+          script: alert-path-watchdog
+          __path__: /host-logs/alert-path-watchdog.log
       # The release updater, nightly at 04:57 and by hand; see host/update-release.sh.
       - targets:
           - localhost

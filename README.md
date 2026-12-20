@@ -121,6 +121,7 @@ firewall, including the boot unit's, also serialises on `/run/jelly-stack-firewa
 | Every 3 minutes | `squid-watchdog.sh` |
 | Every 5 minutes | `pihole-exporter-watchdog.sh` and the cron heartbeat |
 | Every 5 minutes, at :01, :06 and so on | `mount-watchdog.sh`: restarts a container that sees the empty folder under a data mount instead of the disk, with an `[ERROR]` that pages |
+| Every 5 minutes, at :02, :07 and so on | `alert-path-watchdog.sh`: posts to Discord itself when Grafana, Prometheus or Loki stop answering, or Grafana's sends fail (see Alerts) |
 | Boot and Docker start | `docker-waits-for-mounts.service` holds Docker back until the media disk and the two loop images have mounted, or have failed to |
 | Boot and Docker restart | `update-firewall.service` rebuilds the `DOCKER-USER` rules |
 | Boot | `update-release-recover.service` finishes or undoes an install a power cut stopped |
@@ -163,6 +164,14 @@ Grafana sends every alert to one Discord channel, through the webhook in `.env`.
   09:00 CEST). It shows that Prometheus, the rule evaluation and the send to Discord all work. No
   mute holds it, and it sends no resolve message.
 - The home dashboard shows "Alert sends failed, 24 h" and "Last daily check sent".
+- The host checks the alert path itself every 5 minutes (`host/alert-path-watchdog.sh`) and
+  posts straight to the webhook, past Grafana and Squid:
+  - with `@here`, when Grafana, Prometheus or Loki has not answered for 20 minutes; Docker not
+    answering counts as all three. It posts again every 6 hours while that lasts, then one
+    all-clear without a mention;
+  - with `@here`, when Grafana's failed sends have risen since its last check.
+- Once a day while `.env` is not `root:root` with mode `600` or `400`, that check logs an
+  `[ERROR]`, which pages. It never changes the mode.
 
 To test the path by hand: in Grafana, open Alerting, Contact points, `discord`, and press Test.
 Choose a custom alert with the label `severity` = `critical`: only that one carries `@here`. The
@@ -175,14 +184,15 @@ If no daily check came by 10:00:
    send shows why; a webhook that was deleted or rotated answers 401 or 404.
 2. It names no time this morning: the rule did not fire. Check that Grafana, Prometheus and Loki
    run, and the rule's state under Alerting, Alert rules.
-3. Grafana does not answer: no alert can reach Discord until it runs again.
+3. Grafana does not answer: no alert can reach Discord until it runs again. The host's check
+   posts that after 20 minutes; its log is `/var/log/alert-path-watchdog.log`.
 
 ## Secrets
 
 Kept out of git and created on the host:
 
 - `.env`: tunnel token, Jellyfin API key, Pi-hole password and Discord webhook (see
-  `.env.example`)
+  `.env.example`); `root:root` with mode `0600`, which the alert path watchdog checks
 - `cloudflared/CREDENTIALS.json`: tunnel credentials
 - `nginx/certs/` and `jellyfin/jellyfin-cert/`: TLS certificates and keys
 - Each app's own configuration and database (Jackett, Tdarr, Seerr, qBittorrent, the
