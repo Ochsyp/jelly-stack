@@ -159,8 +159,9 @@ CI runs three stages of this repository's own, beside the standard's checks:
   en_US.UTF-8, with the standard's pinned ShellCheck and a pinned yamllint.
 - **`ci/test`** checks every config the Pi loads with the tool that consumes it: Compose, the
   image-backup mask, promtool, LogQL, blackbox_exporter, Loki, Promtail, nginx, Squid and
-  systemd-analyze. Then it runs the Grafana provisioning smoke test, and inside Debian 12 the
-  harnesses of the host scripts that use awk, with mawk, the awk the Pi runs.
+  systemd-analyze. Then it runs promtool's unit tests of the daily check and the failed-sends
+  panel (`scripts/ci/heartbeat-test.yml`), the Grafana provisioning smoke test, and inside
+  Debian 12 the harnesses of the host scripts that use awk, with mawk, the awk the Pi runs.
 - **`ci/system`** runs the preflight and the mount watchdog on real Docker as root, in the
   runner's locale and under en_US.UTF-8, on amd64.
 

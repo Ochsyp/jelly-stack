@@ -8,6 +8,13 @@ names it under `### Migration`.
 
 ## [Unreleased]
 
+### Added
+
+- A daily check: every day at 07:00 UTC Grafana posts one line to Discord through its own
+  contact point, with no mute and no resolve message. A missing line means the alert path is
+  broken. Critical alerts start with `@here`. Prometheus scrapes Grafana, and the home dashboard
+  shows the failed alert sends of the last 24 hours and when the daily check last fired.
+
 ### Changed
 
 - CI runs the install, mount watchdog and bootstrap helper harnesses inside Debian 12 too,

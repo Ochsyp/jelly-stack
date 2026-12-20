@@ -153,6 +153,29 @@ cAdvisor, which runs privileged with the host's `/` mounted, and Promtail, which
 socket, can still reach the image as root, as they can every host file. node-exporter mounts `/`
 too, but runs as `nobody`, which the folder's mode keeps out.
 
+## Alerts
+
+Grafana sends every alert to one Discord channel, through the webhook in `.env`.
+
+- A critical alert starts with `@here`, so the phone rings even when the channel notifies only
+  for mentions. Warnings and the daily check carry no mention.
+- The daily check, "Alerts work: daily check", posts one line every day at 07:00 UTC (08:00 CET,
+  09:00 CEST). It shows that Prometheus, the rule evaluation and the send to Discord all work. No
+  mute holds it, and it sends no resolve message.
+- The home dashboard shows "Alert sends failed, 24 h" and "Last daily check sent".
+
+To test the path by hand: in Grafana, open Alerting, Contact points, `discord`, and press Test.
+The phone must ring. A test send that fails shows its error there; the failed-sends panel does not
+count it.
+
+If no daily check came by 10:00:
+
+1. "Last daily check sent" names a time this morning: the rule fired, so the send failed. A test
+   send shows why; a webhook that was deleted or rotated answers 401 or 404.
+2. It names no time this morning: the rule did not fire. Check that Grafana, Prometheus and Loki
+   run, and the rule's state under Alerting, Alert rules.
+3. Grafana does not answer: no alert can reach Discord until it runs again.
+
 ## Secrets
 
 Kept out of git and created on the host:

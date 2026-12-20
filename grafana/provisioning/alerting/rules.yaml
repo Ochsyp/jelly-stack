@@ -54,7 +54,7 @@ x-thresholds:
   # `> x` bound, where surviving the comparison implies being above zero.
   # Used by: cron-error, container-error, container-critical, disk-space,
   # mount-missing, disk-forecast, cpu-critical, memory-critical, app-log-error,
-  # promtail-dropped, tunnel-config-changed.
+  # promtail-dropped, tunnel-config-changed, alerts-heartbeat.
   above_0_over_5m: &above_0_over_5m
     refId: C
     relativeTimeRange:
@@ -1269,3 +1269,39 @@ groups:
           receiver: discord
           mute_time_intervals:
             - nightly-maintenance
+
+      # ------------------------------------------------------------------
+      # Alerts work: daily check                                    [info]
+      # ------------------------------------------------------------------
+      # Fires every day in the 07 UTC hour, outside both mute windows, so one
+      # message a day proves that Prometheus, the rule evaluation and the
+      # send to Discord all work. A missing message is the alarm. Its own
+      # contact point sends no resolve message and no mention.
+      - uid: jelly-stack-alerts-heartbeat
+        title: "Alerts work: daily check"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus
+            model:
+              # hour() is UTC. Outside 07 the query returns nothing, which
+              # noDataState OK reads as normal.
+              expr: hour() == 7
+              instant: true
+              refId: A
+          - *above_0_over_5m
+        noDataState: OK
+        execErrState: KeepLast
+        for: 0m
+        labels:
+          severity: info
+        annotations:
+          summary: "Alerts reach Discord. The next daily check comes tomorrow at 07:00 UTC."
+        notification_settings:
+          receiver: discord-heartbeat
+          # At most once a day, also when a failing query keeps it firing
+          # past 08:00 (KeepLast).
+          repeat_interval: 23h

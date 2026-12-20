@@ -1,0 +1,70 @@
+# promtool unit tests: the daily check's query in rules.yaml, and the query of the home
+# dashboard's "Alert sends failed, 24 h" panel. ci/test puts the rules that
+# extract-queries.py takes from rules.yaml beside this file and runs `promtool test rules`.
+# check-consistency.sh holds the panel query here equal to the dashboard's.
+
+rule_files:
+  - promql-rules.yml
+
+evaluation_interval: 1m
+
+tests:
+  # The daily check fires in the 07 UTC hour and at no other time. Time 0 is midnight UTC.
+  - interval: 1m
+    input_series:
+      - series: ci_placeholder
+        values: 1x600
+    alert_rule_test:
+      - eval_time: 6h59m
+        alertname: jelly-stack-alerts-heartbeat
+        exp_alerts: []
+      - eval_time: 7h
+        alertname: jelly-stack-alerts-heartbeat
+        exp_alerts:
+          - exp_labels: {}
+      - eval_time: 7h30m
+        alertname: jelly-stack-alerts-heartbeat
+        exp_alerts:
+          - exp_labels: {}
+      - eval_time: 8h
+        alertname: jelly-stack-alerts-heartbeat
+        exp_alerts: []
+      - eval_time: 8h30m
+        alertname: jelly-stack-alerts-heartbeat
+        exp_alerts: []
+
+  # Failed sends: Grafana has no failed series until a first failure, so none reads 0.
+  - interval: 1m
+    input_series:
+      - series: ci_placeholder
+        values: 1x1800
+    promql_expr_test:
+      - eval_time: 30h
+        expr: round((sum(increase(grafana_alerting_notifications_failed_total[24h]) and grafana_alerting_notifications_failed_total offset 24h) or vector(0)) + (sum(grafana_alerting_notifications_failed_total unless grafana_alerting_notifications_failed_total offset 24h) or vector(0)))
+        exp_samples:
+          - labels: '{}'
+            value: 0
+
+  # A series born at its first failure starts at 1, which increase() alone never sees.
+  - interval: 1m
+    input_series:
+      - series: 'grafana_alerting_notifications_failed_total{integration="discord",org="1",reason="other"}'
+        values: _x1560 1x240
+    promql_expr_test:
+      - eval_time: 28h
+        expr: round((sum(increase(grafana_alerting_notifications_failed_total[24h]) and grafana_alerting_notifications_failed_total offset 24h) or vector(0)) + (sum(grafana_alerting_notifications_failed_total unless grafana_alerting_notifications_failed_total offset 24h) or vector(0)))
+        exp_samples:
+          - labels: '{}'
+            value: 1
+
+  # A series older than a day counts only what it rose by within the day.
+  - interval: 1m
+    input_series:
+      - series: 'grafana_alerting_notifications_failed_total{integration="discord",org="1",reason="other"}'
+        values: 5x1680 7x120
+    promql_expr_test:
+      - eval_time: 30h
+        expr: round((sum(increase(grafana_alerting_notifications_failed_total[24h]) and grafana_alerting_notifications_failed_total offset 24h) or vector(0)) + (sum(grafana_alerting_notifications_failed_total unless grafana_alerting_notifications_failed_total offset 24h) or vector(0)))
+        exp_samples:
+          - labels: '{}'
+            value: 2

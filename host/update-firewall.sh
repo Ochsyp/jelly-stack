@@ -626,10 +626,11 @@ define_rules() {
     add_rule -s "$PIHOLE_PROXY" -p "$PROTO" --dport 53 -j ACCEPT
   done
 
-  # Grafana's UI, reachable only from the two things that actually call it: nginx proxies
-  # Grafana's LAN hostname here, and blackbox-exporter probes http://grafana:3000/login (see
-  # prometheus.yml). Both are dns_clients members whose hop the catch-all DROP would take.
-  for SRC in "$NGINX_MON" "$BLACKBOXEXPORTER_MON"; do
+  # Grafana, reachable only from the three things that call it: nginx proxies Grafana's LAN
+  # hostname here, blackbox-exporter probes http://grafana:3000/login, and Prometheus scrapes
+  # its /metrics (see prometheus.yml). All are dns_clients members whose hop the catch-all DROP
+  # would take.
+  for SRC in "$NGINX_MON" "$BLACKBOXEXPORTER_MON" "$PROMETHEUS_MON"; do
     [[ -z "$SRC" ]] && continue
     add_rule -s "$SRC" -d "$GRAFANA_MON" -p tcp --dport 3000 -j ACCEPT
   done

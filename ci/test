@@ -1,7 +1,8 @@
 #!/bin/bash
 # shellcheck disable=SC2329 # the checks are functions that step runs, which ShellCheck cannot follow
 # ci/test of jelly-stack (the standard's ci/ interface): every config the Pi loads, checked with
-# the tool that consumes it, the Grafana provisioning smoke test, and the host scripts' harnesses
+# the tool that consumes it, promtool's unit tests of the daily check and the failed-sends
+# panel, the Grafana provisioning smoke test, and the host scripts' harnesses
 # once more inside Debian 12, with the Pi's mawk. The images are at tags that matched the Pi when
 # last bumped by hand; the Pi re-pulls :latest nightly, so bump them with it. Compose and
 # systemd-analyze are the runner's own. Every check runs, also after one failed. It needs Docker
@@ -51,6 +52,18 @@ promtool_checks() {
             check rules /r/promql-rules.yml
 }
 step "promtool check config and the PromQL inside Grafana's rules" promtool_checks
+
+# The daily check fires only in the 07 UTC hour, and the failed-sends panel counts a series
+# born at its first failure: promtool's unit tests, on the rules extracted from rules.yaml.
+heartbeat_test() {
+    mkdir -p "$tmp/heartbeat" &&
+        python3 scripts/ci/extract-queries.py grafana/provisioning/alerting/rules.yaml prometheus \
+            > "$tmp/heartbeat/promql-rules.yml" &&
+        cp scripts/ci/heartbeat-test.yml "$tmp/heartbeat/" &&
+        docker run --rm -v "$tmp/heartbeat:/t:ro" --entrypoint promtool prom/prometheus:v3.15.1 \
+            test rules /t/heartbeat-test.yml
+}
+step 'promtool unit tests of the daily check and the failed-sends panel' heartbeat_test
 
 # Loki's format_query endpoint rejects invalid LogQL, so each query in the rules is sent to a
 # throwaway Loki running its image's default config.
