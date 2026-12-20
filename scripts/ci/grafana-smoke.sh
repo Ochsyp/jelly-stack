@@ -268,7 +268,8 @@ done
   || die "with the daily check's settings a failing query keeps the rule at '$STATE', not inactive"
 # The log is captured first, for the SIGPIPE reason above.
 GRAFANA_LOG="$(docker logs "$NAME" 2>&1)"
-grep -E 'rule_uid=ci-error-state' <<< "$GRAFANA_LOG" | grep -qF 'msg="Failed to evaluate rule"' \
+ERR_RULE_LOG="$(grep -F 'rule_uid=ci-error-state' <<< "$GRAFANA_LOG" || true)"
+[[ "$ERR_RULE_LOG" == *'msg="Failed to evaluate rule"'* ]] \
   || die "the error-state rule left firing, but Grafana logged no failed evaluation of it"
 
 # Only the provisioning loggers: rule evaluation fails here by design, since no Prometheus
