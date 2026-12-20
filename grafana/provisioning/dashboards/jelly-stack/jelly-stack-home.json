@@ -125,10 +125,66 @@
       }
     },
     {
+      "id": 27,
+      "type": "stat",
+      "title": "Alert sends failed, 24 h",
+      "description": "Sends to Discord that failed in the last 24 hours. A test send from the contact point page is not counted: it shows its error on the page.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 4, "w": 12, "x": 0, "y": 5 },
+      "targets": [
+        {
+          "expr": "round((sum(increase(grafana_alerting_notifications_failed_total[24h]) and grafana_alerting_notifications_failed_total offset 24h) or vector(0)) + (sum(grafana_alerting_notifications_failed_total unless grafana_alerting_notifications_failed_total offset 24h) or vector(0)))",
+          "instant": true,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "red", "value": 1 }
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 28,
+      "type": "stat",
+      "title": "Last daily check sent",
+      "description": "When the daily check last fired, from Grafana's alert state history in Loki. It fires every day at 07:00 UTC; a send that failed shows in the panel beside this one.",
+      "datasource": { "type": "loki", "uid": "loki" },
+      "gridPos": { "h": 4, "w": 12, "x": 12, "y": 5 },
+      "timeFrom": "2d",
+      "targets": [
+        {
+          "expr": "sum(count_over_time({from=\"state-history\"} |= \"jelly-stack-alerts-heartbeat\" | json ruleUID=\"ruleUID\", current=\"current\" | ruleUID=\"jelly-stack-alerts-heartbeat\" | current=\"Alerting\" [$__auto]))",
+          "queryType": "range",
+          "refId": "A"
+        }
+      ],
+      "options": {
+        "reduceOptions": { "values": false, "calcs": ["lastNotNull"], "fields": "/^Time$/" },
+        "colorMode": "none",
+        "graphMode": "none",
+        "textMode": "value"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "dateTimeFromNow",
+          "noValue": "None in 2 days"
+        },
+        "overrides": []
+      }
+    },
+    {
       "id": 6,
       "type": "row",
       "title": "Host (node-exporter)",
-      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 5 },
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 9 },
       "panels": []
     },
     {
@@ -136,7 +192,7 @@
       "type": "gauge",
       "title": "CPU Usage",
       "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "gridPos": { "h": 8, "w": 6, "x": 0, "y": 6 },
+      "gridPos": { "h": 8, "w": 6, "x": 0, "y": 10 },
       "targets": [
         {
           "expr": "100 - (avg(rate(node_cpu_seconds_total{mode=\"idle\"}[5m])) * 100)",
@@ -166,7 +222,7 @@
       "type": "gauge",
       "title": "Memory Usage",
       "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "gridPos": { "h": 8, "w": 6, "x": 6, "y": 6 },
+      "gridPos": { "h": 8, "w": 6, "x": 6, "y": 10 },
       "targets": [
         {
           "expr": "(1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)) * 100",
@@ -196,7 +252,7 @@
       "type": "gauge",
       "title": "Disk Usage (/)",
       "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "gridPos": { "h": 8, "w": 6, "x": 12, "y": 6 },
+      "gridPos": { "h": 8, "w": 6, "x": 12, "y": 10 },
       "targets": [
         {
           "expr": "(1 - (node_filesystem_avail_bytes{mountpoint=\"/\",fstype!=\"tmpfs\"} / node_filesystem_size_bytes{mountpoint=\"/\",fstype!=\"tmpfs\"})) * 100",
@@ -226,7 +282,7 @@
       "type": "stat",
       "title": "Host Uptime",
       "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "gridPos": { "h": 4, "w": 6, "x": 18, "y": 6 },
+      "gridPos": { "h": 4, "w": 6, "x": 18, "y": 10 },
       "targets": [
         {
           "expr": "time() - node_boot_time_seconds",
@@ -244,7 +300,7 @@
       "type": "stat",
       "title": "Containers Running",
       "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "gridPos": { "h": 4, "w": 6, "x": 18, "y": 10 },
+      "gridPos": { "h": 4, "w": 6, "x": 18, "y": 14 },
       "targets": [
         {
           "expr": "count(container_last_seen{name!=\"\"})",
@@ -266,7 +322,7 @@
       "id": 12,
       "type": "row",
       "title": "Containers (cAdvisor)",
-      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 14 },
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 18 },
       "panels": []
     },
     {
@@ -274,7 +330,7 @@
       "type": "timeseries",
       "title": "Top 5 Containers - CPU",
       "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 15 },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 19 },
       "targets": [
         {
           "expr": "topk(5, sum by (name) (rate(container_cpu_usage_seconds_total{name!=\"\"}[5m])))",
@@ -289,7 +345,7 @@
       "type": "timeseries",
       "title": "Top 5 Containers - Memory",
       "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 15 },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 19 },
       "targets": [
         {
           "expr": "topk(5, container_memory_usage_bytes{name!=\"\"})",
@@ -303,7 +359,7 @@
       "id": 15,
       "type": "row",
       "title": "Pi-hole",
-      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 23 },
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 27 },
       "panels": []
     },
     {
@@ -311,7 +367,7 @@
       "type": "stat",
       "title": "DNS Queries Today",
       "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "gridPos": { "h": 4, "w": 6, "x": 0, "y": 24 },
+      "gridPos": { "h": 4, "w": 6, "x": 0, "y": 28 },
       "targets": [{ "expr": "pihole_dns_queries_today", "refId": "A", "instant": true }],
       "fieldConfig": { "defaults": { "thresholds": { "mode": "absolute", "steps": [{ "color": "blue", "value": null }] } }, "overrides": [] }
     },
@@ -320,7 +376,7 @@
       "type": "stat",
       "title": "Ads Blocked Today",
       "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "gridPos": { "h": 4, "w": 6, "x": 6, "y": 24 },
+      "gridPos": { "h": 4, "w": 6, "x": 6, "y": 28 },
       "targets": [{ "expr": "pihole_ads_blocked_today", "refId": "A", "instant": true }],
       "fieldConfig": { "defaults": { "thresholds": { "mode": "absolute", "steps": [{ "color": "blue", "value": null }] } }, "overrides": [] }
     },
@@ -329,7 +385,7 @@
       "type": "stat",
       "title": "Domains on Blocklist",
       "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "gridPos": { "h": 4, "w": 6, "x": 12, "y": 24 },
+      "gridPos": { "h": 4, "w": 6, "x": 12, "y": 28 },
       "targets": [{ "expr": "pihole_domains_being_blocked", "refId": "A", "instant": true }],
       "fieldConfig": { "defaults": { "thresholds": { "mode": "absolute", "steps": [{ "color": "blue", "value": null }] } }, "overrides": [] }
     },
@@ -338,7 +394,7 @@
       "type": "stat",
       "title": "Pi-hole Status",
       "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "gridPos": { "h": 4, "w": 6, "x": 18, "y": 24 },
+      "gridPos": { "h": 4, "w": 6, "x": 18, "y": 28 },
       "targets": [{ "expr": "pihole_status", "refId": "A", "instant": true }],
       "fieldConfig": {
         "defaults": {
@@ -360,7 +416,7 @@
       "id": 20,
       "type": "row",
       "title": "Service reachability (blackbox-exporter)",
-      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 28 },
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 32 },
       "panels": []
     },
     {
@@ -368,7 +424,7 @@
       "type": "table",
       "title": "Internal Service Probes",
       "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 29 },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 33 },
       "targets": [
         {
           "expr": "probe_success{job=\"blackbox-internal\"}",
@@ -402,7 +458,7 @@
       "type": "table",
       "title": "External Service Probes",
       "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 29 },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 33 },
       "targets": [
         {
           "expr": "probe_success{job=\"blackbox-external\"}",
@@ -435,7 +491,7 @@
       "id": 23,
       "type": "row",
       "title": "Exporters / Agents (Prometheus self-monitoring)",
-      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 37 },
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 41 },
       "panels": []
     },
     {
@@ -443,7 +499,7 @@
       "type": "table",
       "title": "Scrape Target Health",
       "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "gridPos": { "h": 6, "w": 24, "x": 0, "y": 38 },
+      "gridPos": { "h": 6, "w": 24, "x": 0, "y": 42 },
       "targets": [
         {
           "expr": "up{job!~\"blackbox-internal|blackbox-external\"}",
@@ -476,7 +532,7 @@
       "id": 25,
       "type": "row",
       "title": "Recent errors (all sources)",
-      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 44 },
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 48 },
       "panels": []
     },
     {
@@ -484,7 +540,7 @@
       "type": "logs",
       "title": "Recent Errors / Warnings",
       "datasource": { "type": "loki", "uid": "loki" },
-      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 45 },
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 49 },
       "timeFrom": "1h",
       "options": {
         "showTime": true,

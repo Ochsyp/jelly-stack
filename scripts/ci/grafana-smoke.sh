@@ -3,22 +3,39 @@
 # -------------------------------------------------------
 # Grafana provisioning smoke test
 #
-# Starts the Grafana version the Pi runs with grafana/provisioning mounted, then
-# fails if provisioning logged an error, loaded a different number of alert rules
-# than rules.yaml defines, or lost the contact point or the mute timing. CI only:
-# needs Docker, port 3000 free, and a python3 that can import yaml.
+# Starts the Grafana version the Pi runs with grafana/provisioning mounted, beside a
+# throwaway Loki for its alert state history, then fails if provisioning logged an error,
+# loaded a different number of alert rules than rules.yaml defines, or lost a contact point
+# or the mute timing. It also checks what the home dashboard's alert-path panels read: a
+# send that fails raises the counter the failed-sends panel names, and the state history
+# holds the line the daily-check panel looks for. CI only: needs Docker, ports 3000 and 3100
+# free, and a python3 that can import yaml.
 # -------------------------------------------------------
 
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-IMAGE="${GRAFANA_IMAGE:-grafana/grafana:13.2.4}"
+IMAGE="${GRAFANA_IMAGE:-grafana/grafana:13.4.0}"
+# The Loki that ci/test's other checks run.
+LOKI_IMAGE="${LOKI_IMAGE:-grafana/loki:3.7.9}"
 NAME="grafana-smoke"
+LOKI="grafana-smoke-loki"
+NET="grafana-smoke"
 URL="http://127.0.0.1:3000"
+LOKI_URL="http://127.0.0.1:3100"
 # A throwaway admin login for a container that lives for this one CI step.
 AUTH="admin:ci-smoke-only"
+WEBHOOK="https://discord.invalid/api/webhooks/0/ci"
+DASHBOARD="$ROOT/grafana/provisioning/dashboards/jelly-stack/jelly-stack-home.json"
+HEARTBEAT_UID="jelly-stack-alerts-heartbeat"
+# The rule this test adds through the API to force a send; never in rules.yaml.
+FORCED_UID="ci-forced-send"
 
-trap 'docker rm -f "$NAME" >/dev/null 2>&1 || true' EXIT
+cleanup() {
+  docker rm -f "$NAME" "$LOKI" >/dev/null 2>&1 || true
+  docker network rm "$NET" >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
 
 # GET a provisioning API path as admin and print the JSON body; fails on HTTP errors.
 api() {
@@ -38,10 +55,40 @@ require_running() {
     || die "Grafana exited during startup"
 }
 
-# The contact point reads the webhook from this variable at provisioning time.
-docker run -d --name "$NAME" -p 127.0.0.1:3000:3000 \
+# Print the first query of the home dashboard panel titled $1.
+panel_expr() {
+  python3 -c 'import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+found = [p["targets"][0]["expr"] for p in d["panels"] if p.get("title") == sys.argv[2]]
+if len(found) != 1:
+    sys.exit(f"{len(found)} panels titled {sys.argv[2]!r}")
+print(found[0])' "$DASHBOARD" "$1"
+}
+
+FAILED_EXPR="$(panel_expr 'Alert sends failed, 24 h')" || die "no failed-sends panel"
+DAILY_EXPR="$(panel_expr 'Last daily check sent')" || die "no daily-check panel"
+# The one counter the failed-sends panel reads; 3b's dead-man reads the same name.
+FAILED_COUNTER="$(grep -oE 'grafana_alerting_[a-z_]+' <<< "$FAILED_EXPR" | sort -u)"
+[[ -n "$FAILED_COUNTER" && "$FAILED_COUNTER" != *$'\n'* ]] \
+  || die "the failed-sends panel must name exactly one grafana_alerting_ counter, not '$FAILED_COUNTER'"
+
+docker network create "$NET" >/dev/null
+docker run -d --name "$LOKI" --network "$NET" --network-alias loki \
+  -p 127.0.0.1:3100:3100 "$LOKI_IMAGE" >/dev/null
+for _ in $(seq 60); do
+  curl -fsS "$LOKI_URL/ready" >/dev/null 2>&1 && break
+  sleep 2
+done
+curl -fsS "$LOKI_URL/ready" >/dev/null 2>&1 || die "Loki did not become ready within 120s"
+
+# The contact points read the webhook from this variable at provisioning time. The state
+# history settings are docker-compose.yml's.
+docker run -d --name "$NAME" --network "$NET" -p 127.0.0.1:3000:3000 \
   -e GF_SECURITY_ADMIN_PASSWORD="${AUTH#admin:}" \
-  -e DISCORD_WEBHOOK_URL=https://discord.invalid/api/webhooks/0/ci \
+  -e DISCORD_WEBHOOK_URL="$WEBHOOK" \
+  -e GF_UNIFIED_ALERTING_STATE_HISTORY_ENABLED=true \
+  -e GF_UNIFIED_ALERTING_STATE_HISTORY_BACKEND=loki \
+  -e GF_UNIFIED_ALERTING_STATE_HISTORY_LOKI_REMOTE_URL=http://loki:3100 \
   -v "$ROOT/grafana/provisioning:/etc/grafana/provisioning:ro" \
   "$IMAGE" >/dev/null
 
@@ -79,15 +126,155 @@ for _ in $(seq 30); do
 done
 dashboards_done || die "dashboard provisioning did not finish within 60s"
 
-# Bodies captured first for the same SIGPIPE reason.
-CONTACT_POINTS="$(api /api/v1/provisioning/contact-points)" || die "contact-points request failed"
-[[ "$CONTACT_POINTS" == *'"name":"discord"'* ]] || die "contact point 'discord' missing"
 MUTE_TIMINGS="$(api /api/v1/provisioning/mute-timings)" || die "mute-timings request failed"
 [[ "$MUTE_TIMINGS" == *'"name":"nightly-maintenance"'* ]] || die "mute timing 'nightly-maintenance' missing"
 
-# Only the provisioning loggers: rule evaluation fails here by design, since no Loki
-# or Prometheus answers behind the provisioned datasources in CI.
+# The export with decrypt=true shows the webhook as provisioned, which the plain list redacts.
+# Both contact points must hold the variable's value. Only the daily check's sends no resolve
+# message. Only critical alerts mention @here, and only while one fires, in the plain at sign
+# U+0040 (bytes 40 68 65 72 65): the full-width U+FF20 looks alike and notifies nobody.
+CONTACT_POINTS="$(api '/api/v1/provisioning/contact-points/export?decrypt=true&format=json')" \
+  || die "contact-points export failed"
+PROBLEMS="$(python3 -c 'import json, sys
+webhook = sys.argv[1]
+points = {p["name"]: p["receivers"] for p in json.loads(sys.stdin.read())["contactPoints"]}
+problems = []
+for name, resolve in (("discord", False), ("discord-heartbeat", True)):
+    if len(points.get(name, [])) != 1:
+        problems.append(f"contact point {name!r}: {len(points.get(name, []))} receivers, expected 1")
+        continue
+    receiver = points[name][0]
+    if receiver["settings"].get("url") != webhook:
+        problems.append(f"contact point {name!r} does not read DISCORD_WEBHOOK_URL")
+    if bool(receiver.get("disableResolveMessage")) != resolve:
+        problems.append(f"contact point {name!r}: disableResolveMessage is not {resolve}")
+if not problems:
+    message = points["discord"][0]["settings"].get("message", "").encode("utf-8")
+    critical = (b"{{ if and (eq .CommonLabels.severity \"critical\") (gt (len .Alerts.Firing) 0) }}"
+                b"\x40\x68\x65\x72\x65 {{ end }}")
+    if not message.startswith(critical) or message.count(b"\x40\x68\x65\x72\x65") != 1:
+        problems.append("the discord message does not start with @here (U+0040) for firing critical alerts only")
+    if "\uff20".encode("utf-8") in message:
+        problems.append("the discord message holds the full-width at sign U+FF20")
+    if b"\x40" in points["discord-heartbeat"][0]["settings"].get("message", "").encode("utf-8"):
+        problems.append("the daily check message mentions someone")
+print("\n".join(problems))' "$WEBHOOK" <<< "$CONTACT_POINTS")" || die "contact-points export unreadable"
+[[ -z "$PROBLEMS" ]] || die "$PROBLEMS"
+
+# A test send from the contact point page calls the notifier directly and never counts in
+# Grafana's metrics, so a rule that fires at once sends through the real path instead. Its
+# send to discord.invalid fails, which must raise the counter the panel names.
+FOLDER_UID="$(api /api/folders | python3 -c 'import json, sys
+print(next(f["uid"] for f in json.load(sys.stdin) if f["title"] == "Jelly Stack"))')" \
+  || die "folder 'Jelly Stack' not found"
+python3 -c 'import json, sys
+print(json.dumps({
+    "uid": sys.argv[2], "title": "CI forced send", "orgID": 1,
+    "folderUID": sys.argv[1], "ruleGroup": sys.argv[2], "condition": "A",
+    "data": [{"refId": "A", "relativeTimeRange": {"from": 0, "to": 0}, "datasourceUid": "__expr__",
+              "model": {"refId": "A", "type": "math", "expression": "1"}}],
+    "noDataState": "OK", "execErrState": "KeepLast", "for": "0s",
+    "labels": {"severity": "warning"}, "annotations": {"summary": "CI forced send"},
+    "notification_settings": {"receiver": "discord"}}))' "$FOLDER_UID" "$FORCED_UID" |
+  curl -fsS -u "$AUTH" -H 'Content-Type: application/json' -X POST --data @- \
+    "$URL/api/v1/provisioning/alert-rules" >/dev/null \
+  || die "the forced-send rule was refused"
+
+# Print the counter's lines that hold 1 or more.
+failed_lines() {
+  local metrics
+  metrics="$(curl -fsS "$URL/metrics")" || return 0
+  awk -v name="$FAILED_COUNTER" 'index($0, name "{") == 1 && $NF + 0 >= 1' <<< "$metrics"
+}
+
+COUNTED=""
+for _ in $(seq 60); do
+  require_running
+  COUNTED="$(failed_lines)"
+  [[ -n "$COUNTED" ]] && break
+  sleep 4
+done
+if [[ -z "$COUNTED" ]]; then
+  echo "grafana_alerting_ lines with 'fail' in /metrics:"
+  curl -fsS "$URL/metrics" | grep -E '^grafana_alerting_[a-z_]*fail' || true
+  die "no failed send counted under $FAILED_COUNTER within 240s"
+fi
+echo "Failed send counted:"
+echo "$COUNTED"
+
+# The daily-check panel's query, aimed at the forced rule: its move to Alerting must be in
+# Grafana's state history in Loki. $__auto is Grafana's step; Loki itself needs a duration.
+QUERY="${DAILY_EXPR//$HEARTBEAT_UID/$FORCED_UID}"
+QUERY="${QUERY//\$__auto/5m}"
+[[ "$QUERY" != "$DAILY_EXPR" ]] || die "the daily-check panel does not name $HEARTBEAT_UID"
+HISTORY=0
+for _ in $(seq 30); do
+  HISTORY="$(curl -fsS --get --data-urlencode "query=$QUERY" --data-urlencode since=15m \
+    "$LOKI_URL/loki/api/v1/query_range" | python3 -c 'import json, sys
+print(len(json.load(sys.stdin)["data"]["result"]))')" || HISTORY=0
+  (( HISTORY > 0 )) && break
+  sleep 2
+done
+(( HISTORY > 0 )) || die "the daily-check panel's query found no Alerting line in the state history: $QUERY"
+
+# A failing query must send nothing from the daily check, also when it already fired. A rule with
+# the daily check's own state settings and threshold fires on a Loki query; then Loki stops,
+# the query fails, and the rule must leave firing: with execErrState OK Grafana reports it
+# inactive, its health "ok", so Grafana's log proves the evaluation failed. KeepLast would keep it
+# firing. Grafana clears a rule's state when the rule changes, so the failure comes from the
+# data source, not from an edit. Loki stops last.
+ERR_TITLE="CI error state"
+python3 -c 'import json, sys, yaml
+rules = yaml.safe_load(open(sys.argv[1], encoding="utf-8"))
+beat = next(r for g in rules["groups"] for r in g["rules"] if r["uid"] == sys.argv[2])
+print(json.dumps({
+    "uid": "ci-error-state", "title": sys.argv[4], "orgID": 1,
+    "folderUID": sys.argv[3], "ruleGroup": "ci-error-state", "condition": beat["condition"],
+    "data": [{"refId": "A", "relativeTimeRange": {"from": 3600, "to": 0}, "datasourceUid": "loki",
+              "model": {"refId": "A", "queryType": "instant",
+                        "expr": "sum(count_over_time({from=\"state-history\"} [1h]))"}}]
+            + [q for q in beat["data"] if q["refId"] != "A"],
+    "noDataState": beat["noDataState"], "execErrState": beat["execErrState"], "for": "0s",
+    "labels": {"severity": "info"}, "annotations": {"summary": sys.argv[4]},
+    "notification_settings": {"receiver": beat["notification_settings"]["receiver"]}}))' \
+  "$ROOT/grafana/provisioning/alerting/rules.yaml" "$HEARTBEAT_UID" "$FOLDER_UID" "$ERR_TITLE" |
+  curl -fsS -u "$AUTH" -H 'Content-Type: application/json' -X POST --data @- \
+    "$URL/api/v1/provisioning/alert-rules" >/dev/null \
+  || die "the error-state rule was refused"
+
+# Print "state health" of the rule titled $ERR_TITLE, as Grafana's rules API reports it.
+err_rule_state() {
+  api /api/prometheus/grafana/api/v1/rules | python3 -c 'import json, sys
+for g in json.load(sys.stdin)["data"]["groups"]:
+    for r in g["rules"]:
+        if r.get("name") == sys.argv[1]:
+            print(r.get("state"), r.get("health"))' "$ERR_TITLE"
+}
+
+STATE=""
+for _ in $(seq 50); do
+  STATE="$(err_rule_state)" || STATE=""
+  [[ "$STATE" == firing* ]] && break
+  sleep 3
+done
+[[ "$STATE" == firing* ]] || die "the error-state rule never fired on Loki's answer (state: $STATE)"
+docker stop "$LOKI" >/dev/null
+for _ in $(seq 50); do
+  STATE="$(err_rule_state)" || STATE=""
+  [[ "$STATE" == inactive* ]] && break
+  sleep 3
+done
+[[ "$STATE" == inactive* ]] \
+  || die "with the daily check's settings a failing query keeps the rule at '$STATE', not inactive"
+# The log is captured first, for the SIGPIPE reason above.
+GRAFANA_LOG="$(docker logs "$NAME" 2>&1)"
+ERR_RULE_LOG="$(grep -F 'rule_uid=ci-error-state' <<< "$GRAFANA_LOG" || true)"
+[[ "$ERR_RULE_LOG" == *'msg="Failed to evaluate rule"'* ]] \
+  || die "the error-state rule left firing, but Grafana logged no failed evaluation of it"
+
+# Only the provisioning loggers: rule evaluation fails here by design, since no Prometheus
+# answers behind the provisioned data source in CI.
 ERRORS="$(docker logs "$NAME" 2>&1 | grep -E 'logger=provisioning' | grep -E 'level=(error|crit)' || true)"
 [[ -z "$ERRORS" ]] || die "provisioning logged errors:"$'\n'"$ERRORS"
 
-echo "Grafana smoke test: $ACTUAL alert rules, dashboards, contact point and mute timing provisioned, no provisioning errors."
+echo "Grafana smoke test: $ACTUAL alert rules, dashboards, both contact points and the mute timing provisioned, no provisioning errors; a failed send counted under $FAILED_COUNTER; the state history holds the daily-check panel's line; with the daily check's settings a failed evaluation leaves firing."

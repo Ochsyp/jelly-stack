@@ -389,14 +389,22 @@ rule_states() {
        END { out() }' "$1"
 }
 
+# The daily check says OK when its query fails: with KeepLast a failure inside its hour would keep
+# it firing, and its 23 h repeat would send "Alerts reach Discord" while the path is broken.
+HEARTBEAT=jelly-stack-alerts-heartbeat
+
 # Print a problem for each rule in the rules file $1 whose error state does not fit its mute. A
 # rule no mute timing covers keeps its last state when its query fails, so a restart of Loki or
 # Prometheus, which the nightly jobs make inside the mute windows, pages nobody. A muted rule
 # alerts on a failing query, so a data source that stays down outside the windows still pages.
+# The daily check, never muted, must say OK instead (see HEARTBEAT).
 state_problems() {
   local uid muted state
   while read -r uid muted state; do
-    if [[ "$muted" == yes && "$state" != Alerting ]]; then
+    if [[ "$uid" == "$HEARTBEAT" ]]; then
+      [[ "$muted" == no && "$state" == OK ]] \
+        || echo "$uid must have no mute timing and execErrState OK, not $state"
+    elif [[ "$muted" == yes && "$state" != Alerting ]]; then
       echo "$uid has a mute timing, so its execErrState must be Alerting, not $state"
     elif [[ "$muted" == no && "$state" != KeepLast ]]; then
       echo "$uid has no mute timing, so its execErrState must be KeepLast, not $state"
@@ -439,8 +447,20 @@ cat > "$SCRATCH/state-rules.yaml" <<'EOF'
       - uid: flow-muted-keeplast
         execErrState: KeepLast
         notification_settings: {receiver: discord, mute_time_intervals: [nightly-maintenance]}
+      - uid: unmuted-ok
+        execErrState: OK
+        notification_settings:
+          receiver: discord
+      - uid: jelly-stack-alerts-heartbeat
+        execErrState: OK
+        notification_settings:
+          receiver: discord-heartbeat
+      - uid: jelly-stack-alerts-heartbeat
+        execErrState: KeepLast
+        notification_settings:
+          receiver: discord-heartbeat
 EOF
-selftest "error states that do not fit the mute" 5 \
+selftest "error states that do not fit the mute" 7 \
   "$(state_problems "$SCRATCH/state-rules.yaml" | wc -l | tr -d ' ')"
 
 RULE_COUNT="$(rule_states "$RULES" | wc -l | tr -d ' ')"
@@ -449,6 +469,76 @@ CHECKS=$(( CHECKS + RULE_COUNT ))
 while read -r problem; do
   [[ -z "$problem" ]] || fail "$RULES: $problem"
 done < <(state_problems "$RULES")
+
+# Print "uid receiver muted" for each alert rule in the rules file $1, in whatever layout.
+rule_receivers() {
+  awk 'function out() { if (item) print (uid == "" ? "(no-uid)" : uid), (recv == "" ? "(none)" : recv), (muted ? "yes" : "no") }
+       /^      - / { out(); item = 1; uid = ""; recv = ""; muted = 0 }
+       /^      (- |  )uid: / { uid = $NF }
+       /^[^#]*[{ ]receiver: *[A-Za-z0-9_-]+/ {
+         match($0, /receiver: *[A-Za-z0-9_-]+/)
+         recv = substr($0, RSTART, RLENGTH); sub(/receiver: */, "", recv)
+       }
+       /^[^#]*mute_time_intervals/ { muted = 1 }
+       END { out() }' "$1"
+}
+
+# Print a problem for each rule in the rules file $1 that names no receiver, or one that the
+# contact points file $2 does not define: the policy tree would catch it, not the rule's own.
+receiver_problems() {
+  local uid recv muted names
+  names="$(awk '/^    name: / { print $2 }' "$2")"
+  while read -r uid recv muted; do
+    grep -qxF -- "$recv" <<< "$names" || echo "$uid sends to $recv, which $2 does not define"
+  done < <(rule_receivers "$1")
+}
+
+cat > "$SCRATCH/receiver-rules.yaml" <<'EOF'
+      - uid: known
+        notification_settings:
+          receiver: discord
+      - uid: flow-known
+        notification_settings: {receiver: discord, mute_time_intervals: [nightly-maintenance]}
+      - uid: unknown
+        notification_settings:
+          receiver: nobody
+      - uid: none
+        labels:
+          severity: warning
+EOF
+printf '%s\n' 'contactPoints:' '  - orgId: 1' '    name: discord' > "$SCRATCH/contactpoints.yaml"
+selftest "rules whose receiver no contact point defines" 2 \
+  "$(receiver_problems "$SCRATCH/receiver-rules.yaml" "$SCRATCH/contactpoints.yaml" | wc -l | tr -d ' ')"
+selftest "a receiver in flow style" "flow-known discord yes" \
+  "$(rule_receivers "$SCRATCH/receiver-rules.yaml" | sed -n 2p)"
+
+CONTACTS=grafana/provisioning/alerting/contactpoints.yaml
+CHECKS=$(( CHECKS + RULE_COUNT ))
+while read -r problem; do
+  [[ -z "$problem" ]] || fail "$RULES: $problem"
+done < <(receiver_problems "$RULES" "$CONTACTS")
+
+# The daily check is the one message that must come every morning, so no mute may hold it, and
+# its own contact point keeps it out of the resolve messages and the critical mention.
+expect_equal "$RULES jelly-stack-alerts-heartbeat: receiver and mute" \
+  "$(rule_receivers "$RULES" | awk '$1 == "jelly-stack-alerts-heartbeat" { print $2, $3 }')" "discord-heartbeat no"
+
+# The failed-sends panel's query is the one promtool's unit tests prove; the dashboard JSON holds
+# it unescaped, since it carries no quote or backslash.
+HOME_DASHBOARD=grafana/provisioning/dashboards/jelly-stack/jelly-stack-home.json
+FAILED_EXPR="$(sed -n 's/^        expr: \(round(.*\)$/\1/p' scripts/ci/heartbeat-test.yml | sort -u)"
+expect_equal "scripts/ci/heartbeat-test.yml: one failed-sends query" "$(wc -l <<< "$FAILED_EXPR" | tr -d ' ')" 1
+expect_equal "$HOME_DASHBOARD: the failed-sends query of heartbeat-test.yml" \
+  "$(grep -cF "\"expr\": \"$FAILED_EXPR\"" "$HOME_DASHBOARD")" 1
+
+# Prometheus scrapes Grafana by its Compose service name and the port Grafana listens on inside
+# its container.
+GRAFANA_PORT="$(awk -v svc_re="$SERVICE_KEY" '
+  $0 ~ svc_re { svc = $1 }
+  svc == "grafana:" && /^      - [0-9]+:[0-9]+$/ { sub(/.*:/, ""); print; exit }' docker-compose.yml)"
+expect_equal "prometheus/prometheus.yml grafana job target" \
+  "$(awk '/^  - job_name: / { job = $3 } job == "grafana" && /^          - / { print $2 }' prometheus/prometheus.yml)" \
+  "grafana:$GRAFANA_PORT"
 
 # A tracked file that a .gitignore rule also matches is repository content and host state at
 # once: on the host's checkout, a release could overwrite or delete what the host keeps there.

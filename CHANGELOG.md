@@ -8,6 +8,12 @@ names it under `### Migration`.
 
 ## [Unreleased]
 
+### Added
+
+- A daily check posts one line to Discord at 07:00 UTC; a missing line means the alert path is
+  broken. Critical alerts start with `@here` while they fire. The home dashboard shows failed sends
+  and the last daily check ([README, Alerts](README.md#alerts)).
+
 ### Changed
 
 - CI runs the install, mount watchdog and bootstrap helper harnesses inside Debian 12 too,
