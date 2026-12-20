@@ -31,9 +31,15 @@ LOGFILE="/var/log/alert-path-watchdog.log"
 # update-firewall.sh: it holds tokens and passwords this script has no use for.
 ENV_FILE="/srv/jelly-stack/.env"
 
-# State that must outlive a reboot: since when each part is down, the open alarm, the failed-send
-# count last seen and the day of the last .env error. On /run a reboot would lose the all-clear.
+# State that must outlive a reboot: the parts of the open alarm, the failed-send count last seen
+# and the day of the last .env error. On /run a reboot would lose the all-clear.
 STATEDIR="/var/lib/jelly-stack/alert-path-watchdog"
+
+# State that must not: since when each part is down and when the alarm was last posted, in
+# seconds of uptime. A boot starts both again, so a part still starting is not counted as down
+# since before the boot, and a wall clock that jumps when NTP first syncs counts for nothing.
+RUNDIR="/run/alert-path-watchdog"
+UPTIME="/proc/uptime"
 
 # Its own lock, not the update lock: the updates hold that for up to 30 minutes, and this script
 # changes nothing they could trip over.
@@ -60,6 +66,8 @@ DOWN_AFTER=1200
 REPEAT_AFTER=21600
 PROBE_TIMEOUT=10
 POST_TIMEOUT=20
+# A Docker that hangs must count as down, not hold this run and its lock for good.
+DOCKER_TIMEOUT=20
 
 # Color codes for log levels
 RED="\e[31m"; GREEN="\e[32m"; YELLOW="\e[33m"; BLUE="\e[34m"; END="\e[0m"
@@ -116,31 +124,40 @@ webhook() {
 
 # Post one line to Discord, straight from the host. The webhook goes to curl on stdin, as a
 # config line, so it is never on a command line, and curl's own messages, which may name it, are
-# dropped: a failure logs only curl's exit status. TEXT holds no quotes or backslashes.
+# dropped: a failure logs only curl's exit status. TEXT holds no quotes or backslashes. The log
+# quotes it without its @here: jelly-stack-cron-error passes an [ERROR] line on to Discord as a
+# warning, and a warning must not ring.
 post() {
-  local text="$1" url rc=0
+  local text="$1" url rc=0 shown="${1#@here }"
   url="$(webhook)"
   if [[ ! "$url" =~ ^https://[^[:space:]\"\\]+$ ]]; then
-    error "Cannot post to Discord: DISCORD_WEBHOOK_URL in .env is empty or no https address. Not sent: $text"
+    error "Cannot post to Discord: DISCORD_WEBHOOK_URL in .env is empty or no https address. Not sent: $shown"
     return 1
   fi
   printf 'url = "%s"\n' "$url" | curl -fsS -m "$POST_TIMEOUT" --noproxy '*' -K - \
     -H 'Content-Type: application/json' --data-binary "{\"content\":\"$text\"}" \
     >/dev/null 2>&1 || rc=$?
   if (( rc )); then
-    error "Could not post to Discord (curl exit $rc). Not sent: $text"
+    error "Could not post to Discord (curl exit $rc). Not sent: $shown"
     return 1
   fi
-  success "Posted to Discord: $text"
+  success "Posted to Discord: $shown"
 }
 
 # True when Docker answers.
-docker_up() { docker info >/dev/null 2>&1; }
+docker_up() { timeout "$DOCKER_TIMEOUT" docker info >/dev/null 2>&1; }
 
 # Echo a container's address on the monitoring network, or nothing.
 address_of() {
-  docker inspect -f "{{with index .NetworkSettings.Networks \"$NETWORK\"}}{{.IPAddress}}{{end}}" \
+  timeout "$DOCKER_TIMEOUT" docker inspect -f "{{with index .NetworkSettings.Networks \"$NETWORK\"}}{{.IPAddress}}{{end}}" \
     "$1" 2>/dev/null || true
+}
+
+# Whole seconds since boot.
+uptime_seconds() {
+  local up
+  IFS=' ' read -r up _ < "$UPTIME"
+  echo "${up%%.*}"
 }
 
 # The sum of Grafana's failed-send series in a /metrics page on stdin; 0 with none.
@@ -161,9 +178,9 @@ flock -n 9 || exit 0
 
 STEP='STATE'
 # Times and counts only, nothing secret.
-mkdir -p "$STATEDIR"
-now="$(date +%s)"
-today="$(date -u -d "@$now" +%F)"
+mkdir -p "$STATEDIR" "$RUNDIR"
+now="$(uptime_seconds)"
+today="$(date -u +%F)"
 status=0
 
 # .env: root:root, 600 or 400. One [ERROR] a day while it is not; it is never changed here.
@@ -193,58 +210,59 @@ for part in "${PARTS[@]}"; do
   (( docker_ok )) && ip="$(address_of "$container")"
   [[ "$name" != Grafana ]] || grafana_ip="$ip"
   if [[ -n "$ip" ]] && curl -fsS -m "$PROBE_TIMEOUT" -o /dev/null "http://${ip}:${port}${path}" 2>/dev/null; then
-    if [[ -f "$STATEDIR/down-$name" ]]; then
-      rm -f "$STATEDIR/down-$name"
+    if [[ -f "$RUNDIR/down-$name" ]]; then
+      rm -f "$RUNDIR/down-$name"
       info "$name answers again."
     fi
     [[ "$name" != Grafana ]] || grafana_up=1
     continue
   fi
   down+=("$name")
-  if [[ ! -f "$STATEDIR/down-$name" ]]; then
-    echo "$now" > "$STATEDIR/down-$name"
+  if [[ ! -f "$RUNDIR/down-$name" ]]; then
+    echo "$now" > "$RUNDIR/down-$name"
     if (( docker_ok )); then
       warn "$name does not answer from the host; posting to Discord if it still does not in $(( DOWN_AFTER / 60 )) minutes."
     else
       warn "Docker does not answer, so $name cannot be reached; posting to Discord if that lasts $(( DOWN_AFTER / 60 )) minutes."
     fi
   fi
-  since="$(read_number "$STATEDIR/down-$name")"
+  since="$(read_number "$RUNDIR/down-$name")"
   (( now - since < DOWN_AFTER )) || long+=("$name")
 done
 
 # Post on a new or grown alarm and every REPEAT_AFTER while it lasts; the all-clear once all
-# three answer. The alarm stays open until a post goes through, so a failed one is tried again.
+# three answer. An alarm is open while alarm-parts exists, also across a boot; after one, its
+# reminder comes when a part has again been down DOWN_AFTER. A failed post is tried again.
 STEP='ALARM'
 if (( ${#long[@]} )); then
   what="$(join_names "${long[@]}")"
   if (( docker_ok )); then reason="$what not answering"; else reason="Docker not answering, so $what cannot be reached"; fi
   # One name a line: this script's IFS has no space.
   posted="$(tr '\n' ' ' < "$STATEDIR/alarm-parts" 2>/dev/null || true)"
-  last="$(read_number "$STATEDIR/alarm-at")"
+  last="$(read_number "$RUNDIR/alarm-at")"
   grown=0
   for name in "${long[@]}"; do [[ " $posted " == *" $name "* ]] || grown=1; done
-  if [[ ! -f "$STATEDIR/alarm-at" ]] || (( grown )); then
+  if [[ ! -f "$STATEDIR/alarm-parts" ]] || (( grown )); then
     text="@here Alert path down: $reason for $(( DOWN_AFTER / 60 )) minutes or more, checked from the host. Alerts may not reach you until it answers again."
-  elif (( now - last >= REPEAT_AFTER )); then
+  elif [[ ! -f "$RUNDIR/alarm-at" ]] || (( now - last >= REPEAT_AFTER )); then
     text="@here Alert path still down: $reason, checked from the host. Alerts may not reach you until it answers again."
   else
     text=""
   fi
   if [[ -n "$text" ]]; then
     if post "$text"; then
-      echo "$now" > "$STATEDIR/alarm-at"
+      echo "$now" > "$RUNDIR/alarm-at"
       printf '%s\n' "${long[@]}" > "$STATEDIR/alarm-parts"
     else
       status=1
     fi
   fi
-elif (( ${#down[@]} == 0 )) && [[ -f "$STATEDIR/alarm-at" ]]; then
+elif (( ${#down[@]} == 0 )) && [[ -f "$STATEDIR/alarm-parts" ]]; then
   was=()
   mapfile -t was < "$STATEDIR/alarm-parts" 2>/dev/null || true
   if (( ${#was[@]} == 1 )); then back="${was[0]} answers"; else back="Grafana, Prometheus and Loki answer"; fi
   if post "Alert path back: $back again, checked from the host."; then
-    rm -f "$STATEDIR/alarm-at" "$STATEDIR/alarm-parts"
+    rm -f "$RUNDIR/alarm-at" "$STATEDIR/alarm-parts"
   else
     status=1
   fi
