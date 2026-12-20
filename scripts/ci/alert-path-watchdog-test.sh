@@ -189,7 +189,8 @@ end
 
 begin 'the post goes straight out: no proxy, the webhook only on stdin'
 [[ "$(grep -c -- '--data-binary' "$S/curl.log")" == 1 ]] || fail 'no post call in the curl log'
-grep -- '--data-binary' "$S/curl.log" | grep -q -- "--noproxy \*" || fail 'the post does not pass --noproxy *'
+post_call="$(grep -- '--data-binary' "$S/curl.log")"
+[[ "$post_call" == *'--noproxy *'* ]] || fail 'the post does not pass --noproxy *'
 grep -q -- '-K -' "$S/curl.log" || fail 'the post does not read its config from stdin'
 grep -qF "$WEBHOOK" "$S/curl.log" && fail 'the webhook is on curl'\''s command line'
 grep -qF "url = \"$WEBHOOK\"" "$S/curl.stdin" 2>/dev/null || fail 'curl did not get the webhook on stdin'
