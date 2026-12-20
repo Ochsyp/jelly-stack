@@ -150,8 +150,8 @@ sh .github/standard/bin/standard-check --local &&
 `scripts/check-local.sh` runs every check that needs no CI runner:
 
 - shell syntax, ShellCheck, yamllint, JSON and cross-file consistency;
-- the firewall, updater, preflight, install, guards, mount watchdog, bootstrap helper and
-  check-local skip harnesses;
+- the firewall, updater, preflight, install, guards, mount watchdog, alert path watchdog,
+  bootstrap helper and check-local skip harnesses;
 - Compose, promtool, Loki and actionlint, where they are on PATH;
 - with podman or Docker, the host scripts' harnesses once more in `ci/test`'s pinned Debian 12
   image, with mawk, the Pi's awk. The first run pulls that image.

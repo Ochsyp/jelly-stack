@@ -4,11 +4,11 @@
 # Local config checks
 #
 # Runs every config check that needs no CI runner: shell syntax, JSON, cross-file
-# consistency, the firewall, updater, preflight, install, guards, mount watchdog, bootstrap
-# helper and check-local skip harnesses, plus ShellCheck, yamllint, Compose, promtool, Loki and
-# actionlint when they are on PATH. With podman or Docker, the host scripts' harnesses also run in
-# ci/test's pinned Debian 12 image with mawk, the Pi's awk; under GitHub Actions ci/test runs
-# them instead. CI's ci/lint runs it twice, in the runner's locale and under
+# consistency, the firewall, updater, preflight, install, guards, mount watchdog, alert path
+# watchdog, bootstrap helper and check-local skip harnesses, plus ShellCheck, yamllint, Compose,
+# promtool, Loki and actionlint when they are on PATH. With podman or Docker, the host scripts'
+# harnesses also run in ci/test's pinned Debian 12 image with mawk, the Pi's awk; under GitHub
+# Actions ci/test runs them instead. CI's ci/lint runs it twice, in the runner's locale and under
 # en_US.UTF-8; ci/test and ci/system run the checks this machine cannot run (nginx, Squid,
 # Promtail, blackbox, LogQL, systemd, Grafana, and the preflight and the mount watchdog on real
 # Docker, those two also under en_US.UTF-8).
@@ -73,6 +73,8 @@ check "guards harness" bash scripts/ci/guards-test.sh
 # The mount watchdog against a stub Docker and made-up mount tables, and the unit that makes
 # Docker wait for the data mounts.
 check "mount watchdog harness" bash scripts/ci/mount-watchdog-test.sh
+# The dead-man against stub Docker, curl and clock: when it posts to Discord, and never the webhook.
+check "alert path watchdog harness" bash scripts/ci/alert-path-watchdog-test.sh
 # The bootstrap runbook's helpers on made-up files and against stubs.
 check "bootstrap helpers harness" bash scripts/ci/bootstrap-helpers-test.sh
 # How this script records the tools it could not find.

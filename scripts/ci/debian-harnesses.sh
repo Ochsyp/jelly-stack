@@ -32,9 +32,10 @@ if [[ "$version" != mawk* ]]; then
 fi
 
 status=0
-# The updater's checks, its preflight and its install, then the two other host scripts that use
-# awk: the mount watchdog and the bootstrap helpers.
-harnesses=(update-release-test preflight-test apply-test mount-watchdog-test bootstrap-helpers-test)
+# The updater's checks, its preflight and its install, then the other host scripts that use
+# awk: the mount watchdog, the alert path watchdog and the bootstrap helpers.
+harnesses=(update-release-test preflight-test apply-test mount-watchdog-test alert-path-watchdog-test
+  bootstrap-helpers-test)
 for harness in "${harnesses[@]}"; do
   echo "== $harness under $version"
   bash "scripts/ci/$harness.sh" || { echo "FAILED: $harness" >&2; status=1; }

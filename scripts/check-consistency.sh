@@ -531,6 +531,11 @@ expect_equal "scripts/ci/heartbeat-test.yml: one failed-sends query" "$(wc -l <<
 expect_equal "$HOME_DASHBOARD: the failed-sends query of heartbeat-test.yml" \
   "$(grep -cF "\"expr\": \"$FAILED_EXPR\"" "$HOME_DASHBOARD")" 1
 
+# The dead-man posts when the same counter rises: the name the smoke test pins through the panel.
+WATCHDOG_COUNTER="$(sed -n 's/^FAILED_COUNTER="\([a-z_]*\)"$/\1/p' host/alert-path-watchdog.sh)"
+expect_equal "host/alert-path-watchdog.sh: FAILED_COUNTER is the panel's counter" \
+  "$(grep -oE 'grafana_alerting_[a-z_]+' <<< "$FAILED_EXPR" | sort -u)" "$WATCHDOG_COUNTER"
+
 # Prometheus scrapes Grafana by its Compose service name and the port Grafana listens on inside
 # its container.
 GRAFANA_PORT="$(awk -v svc_re="$SERVICE_KEY" '
