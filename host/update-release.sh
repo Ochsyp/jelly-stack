@@ -1574,11 +1574,12 @@ gate() {
   fi
   # awk reads the whole log, so nothing in the pipe dies of SIGPIPE. docker logs' status goes to a
   # file, not into the pipe: under pipefail a failed or timed-out call would hide an error line it
-  # printed. A failed call without one only warns; a rollback over a slow Docker costs more.
+  # printed. A failed call without one only warns; a rollback over a slow Docker costs more. The
+  # write's || true keeps a full disk from turning a found error into that warning.
   if [[ "$(spaced "${AP_RECREATE[@]}" "${AP_RESTART[@]}")" == *' grafana '* ]]; then
     rm -f "$AP_DIR/grafana-logs-rc"
     if { pf_docker "$PF_QUERY_TIMEOUT" logs --since "$AP_T0" grafana 2>&1
-         echo "$?" > "$AP_DIR/grafana-logs-rc"; } |
+         echo "$?" > "$AP_DIR/grafana-logs-rc" || true; } |
          awk '/logger=provisioning/ && /level=(error|crit)/ { found = 1 } END { exit !found }'; then
       warn "$COMPONENT: health gate: Grafana's provisioning logged an error"
       bad=1
