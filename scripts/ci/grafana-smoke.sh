@@ -131,8 +131,8 @@ MUTE_TIMINGS="$(api /api/v1/provisioning/mute-timings)" || die "mute-timings req
 
 # The export with decrypt=true shows the webhook as provisioned, which the plain list redacts.
 # Both contact points must hold the variable's value. Only the daily check's sends no resolve
-# message. Only critical alerts mention @here, in the plain at sign U+0040 (bytes 40 68 65 72
-# 65): the full-width U+FF20 looks alike in Discord and notifies nobody.
+# message. Only critical alerts mention @here, and only while one fires, in the plain at sign
+# U+0040 (bytes 40 68 65 72 65): the full-width U+FF20 looks alike and notifies nobody.
 CONTACT_POINTS="$(api '/api/v1/provisioning/contact-points/export?decrypt=true&format=json')" \
   || die "contact-points export failed"
 PROBLEMS="$(python3 -c 'import json, sys
@@ -150,9 +150,10 @@ for name, resolve in (("discord", False), ("discord-heartbeat", True)):
         problems.append(f"contact point {name!r}: disableResolveMessage is not {resolve}")
 if not problems:
     message = points["discord"][0]["settings"].get("message", "").encode("utf-8")
-    critical = b"{{ if eq .CommonLabels.severity \"critical\" }}\x40\x68\x65\x72\x65 {{ end }}"
+    critical = (b"{{ if and (eq .CommonLabels.severity \"critical\") (gt (len .Alerts.Firing) 0) }}"
+                b"\x40\x68\x65\x72\x65 {{ end }}")
     if not message.startswith(critical) or message.count(b"\x40\x68\x65\x72\x65") != 1:
-        problems.append("the discord message does not start with @here (U+0040) for critical alerts only")
+        problems.append("the discord message does not start with @here (U+0040) for firing critical alerts only")
     if "\uff20".encode("utf-8") in message:
         problems.append("the discord message holds the full-width at sign U+FF20")
     if b"\x40" in points["discord-heartbeat"][0]["settings"].get("message", "").encode("utf-8"):
@@ -216,9 +217,57 @@ print(len(json.load(sys.stdin)["data"]["result"]))')" || HISTORY=0
 done
 (( HISTORY > 0 )) || die "the daily-check panel's query found no Alerting line in the state history: $QUERY"
 
+# A failing query must send nothing from the daily check, also when it already fired. A rule with
+# the daily check's own state settings and threshold fires on a Loki query; then Loki stops,
+# the query fails, and the rule must leave firing. Grafana clears a rule's state when the rule
+# changes, so the failure comes from the data source, not from an edit. Loki stops last.
+ERR_TITLE="CI error state"
+python3 -c 'import json, sys, yaml
+rules = yaml.safe_load(open(sys.argv[1], encoding="utf-8"))
+beat = next(r for g in rules["groups"] for r in g["rules"] if r["uid"] == sys.argv[2])
+print(json.dumps({
+    "uid": "ci-error-state", "title": sys.argv[4], "orgID": 1,
+    "folderUID": sys.argv[3], "ruleGroup": "ci-error-state", "condition": beat["condition"],
+    "data": [{"refId": "A", "relativeTimeRange": {"from": 3600, "to": 0}, "datasourceUid": "loki",
+              "model": {"refId": "A", "queryType": "instant",
+                        "expr": "sum(count_over_time({from=\"state-history\"} [1h]))"}}]
+            + [q for q in beat["data"] if q["refId"] != "A"],
+    "noDataState": beat["noDataState"], "execErrState": beat["execErrState"], "for": "0s",
+    "labels": {"severity": "info"}, "annotations": {"summary": sys.argv[4]},
+    "notification_settings": {"receiver": beat["notification_settings"]["receiver"]}}))' \
+  "$ROOT/grafana/provisioning/alerting/rules.yaml" "$HEARTBEAT_UID" "$FOLDER_UID" "$ERR_TITLE" |
+  curl -fsS -u "$AUTH" -H 'Content-Type: application/json' -X POST --data @- \
+    "$URL/api/v1/provisioning/alert-rules" >/dev/null \
+  || die "the error-state rule was refused"
+
+# Print "state health" of the rule titled $ERR_TITLE, as Grafana's rules API reports it.
+err_rule_state() {
+  api /api/prometheus/grafana/api/v1/rules | python3 -c 'import json, sys
+for g in json.load(sys.stdin)["data"]["groups"]:
+    for r in g["rules"]:
+        if r.get("name") == sys.argv[1]:
+            print(r.get("state"), r.get("health"))' "$ERR_TITLE"
+}
+
+STATE=""
+for _ in $(seq 50); do
+  STATE="$(err_rule_state)" || STATE=""
+  [[ "$STATE" == firing* ]] && break
+  sleep 3
+done
+[[ "$STATE" == firing* ]] || die "the error-state rule never fired on Loki's answer (state: $STATE)"
+docker stop "$LOKI" >/dev/null
+for _ in $(seq 50); do
+  STATE="$(err_rule_state)" || STATE=""
+  [[ "$STATE" == "inactive error" ]] && break
+  sleep 3
+done
+[[ "$STATE" == "inactive error" ]] \
+  || die "with the daily check's settings a failing query keeps the rule at '$STATE', not 'inactive error'"
+
 # Only the provisioning loggers: rule evaluation fails here by design, since no Prometheus
 # answers behind the provisioned data source in CI.
 ERRORS="$(docker logs "$NAME" 2>&1 | grep -E 'logger=provisioning' | grep -E 'level=(error|crit)' || true)"
 [[ -z "$ERRORS" ]] || die "provisioning logged errors:"$'\n'"$ERRORS"
 
-echo "Grafana smoke test: $ACTUAL alert rules, dashboards, both contact points and the mute timing provisioned, no provisioning errors; a failed send counted under $FAILED_COUNTER; the state history holds the daily-check panel's line."
+echo "Grafana smoke test: $ACTUAL alert rules, dashboards, both contact points and the mute timing provisioned, no provisioning errors; a failed send counted under $FAILED_COUNTER; the state history holds the daily-check panel's line; a failing query stops the daily check's settings from firing."

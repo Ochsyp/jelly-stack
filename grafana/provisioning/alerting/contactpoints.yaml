@@ -12,11 +12,12 @@ contactPoints:
           url: $__env{DISCORD_WEBHOOK_URL}
           use_discord_username: false
           title: '{{ .CommonLabels.alertname }} ({{ len .Alerts.Firing }} firing, {{ len .Alerts.Resolved }} resolved)'
-          # A critical alert mentions @here, so the phone rings also when the
-          # channel notifies only for mentions. The at sign must stay U+0040:
-          # the full-width one looks alike and notifies nobody.
+          # A critical alert mentions @here while it fires, so the phone rings
+          # also when the channel notifies only for mentions; a message that
+          # holds only resolved alerts stays quiet. The at sign must stay
+          # U+0040: the full-width one looks alike and notifies nobody.
           message: |-
-            {{ if eq .CommonLabels.severity "critical" }}@here {{ end }}{{ range .Alerts }}{{ if eq .Status "firing" }}🔴 FIRING{{ else }}✅ RESOLVED{{ end }} -- {{ .Annotations.summary }}
+            {{ if and (eq .CommonLabels.severity "critical") (gt (len .Alerts.Firing) 0) }}@here {{ end }}{{ range .Alerts }}{{ if eq .Status "firing" }}🔴 FIRING{{ else }}✅ RESOLVED{{ end }} -- {{ .Annotations.summary }}
             {{ end }}
         disableResolveMessage: false
 

@@ -157,8 +157,8 @@ too, but runs as `nobody`, which the folder's mode keeps out.
 
 Grafana sends every alert to one Discord channel, through the webhook in `.env`.
 
-- A critical alert starts with `@here`, so the phone rings even when the channel notifies only
-  for mentions. Warnings and the daily check carry no mention.
+- A critical alert starts with `@here` while it fires, so the phone rings even when the channel
+  notifies only for mentions. Its resolve message, warnings and the daily check carry no mention.
 - The daily check, "Alerts work: daily check", posts one line every day at 07:00 UTC (08:00 CET,
   09:00 CEST). It shows that Prometheus, the rule evaluation and the send to Discord all work. No
   mute holds it, and it sends no resolve message.

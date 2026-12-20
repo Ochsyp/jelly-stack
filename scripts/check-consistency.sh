@@ -389,14 +389,22 @@ rule_states() {
        END { out() }' "$1"
 }
 
+# The daily check says OK when its query fails: with KeepLast a failure inside its hour would keep
+# it firing, and its 23 h repeat would send "Alerts reach Discord" while the path is broken.
+HEARTBEAT=jelly-stack-alerts-heartbeat
+
 # Print a problem for each rule in the rules file $1 whose error state does not fit its mute. A
 # rule no mute timing covers keeps its last state when its query fails, so a restart of Loki or
 # Prometheus, which the nightly jobs make inside the mute windows, pages nobody. A muted rule
 # alerts on a failing query, so a data source that stays down outside the windows still pages.
+# The daily check, never muted, must say OK instead (see HEARTBEAT).
 state_problems() {
   local uid muted state
   while read -r uid muted state; do
-    if [[ "$muted" == yes && "$state" != Alerting ]]; then
+    if [[ "$uid" == "$HEARTBEAT" ]]; then
+      [[ "$muted" == no && "$state" == OK ]] \
+        || echo "$uid must have no mute timing and execErrState OK, not $state"
+    elif [[ "$muted" == yes && "$state" != Alerting ]]; then
       echo "$uid has a mute timing, so its execErrState must be Alerting, not $state"
     elif [[ "$muted" == no && "$state" != KeepLast ]]; then
       echo "$uid has no mute timing, so its execErrState must be KeepLast, not $state"
@@ -439,8 +447,20 @@ cat > "$SCRATCH/state-rules.yaml" <<'EOF'
       - uid: flow-muted-keeplast
         execErrState: KeepLast
         notification_settings: {receiver: discord, mute_time_intervals: [nightly-maintenance]}
+      - uid: unmuted-ok
+        execErrState: OK
+        notification_settings:
+          receiver: discord
+      - uid: jelly-stack-alerts-heartbeat
+        execErrState: OK
+        notification_settings:
+          receiver: discord-heartbeat
+      - uid: jelly-stack-alerts-heartbeat
+        execErrState: KeepLast
+        notification_settings:
+          receiver: discord-heartbeat
 EOF
-selftest "error states that do not fit the mute" 5 \
+selftest "error states that do not fit the mute" 7 \
   "$(state_problems "$SCRATCH/state-rules.yaml" | wc -l | tr -d ' ')"
 
 RULE_COUNT="$(rule_states "$RULES" | wc -l | tr -d ' ')"
