@@ -407,6 +407,27 @@ touch "$F/logs-fails"
 run_ur
 expect_rolled_back GATE
 expect_warn "Grafana's provisioning logged an error"
+# The error decides; the unread rest of the log is not worth a second line.
+expect_no_log "Grafana's log could not be read"
+end
+
+# A slow Docker must not cost a rollback, but the gate says that it could not look.
+pf_begin "installed with a warning: docker logs fails before it prints a line"
+change_service grafana
+pf_release
+touch "$F/logs-fails"
+run_ur
+expect_installed
+expect_warn "health gate: Grafana's log could not be read, so its provisioning was not checked"
+end
+
+pf_begin "installed: Grafana's log is clean, and the gate warns of nothing"
+change_service grafana
+pf_release
+printf 'logger=provisioning level=info msg="loaded"\n' > "$F/grafana-log"
+run_ur
+expect_installed
+expect_no_log "Grafana's log could not be read"
 end
 
 pf_begin 'rollback: the firewall script fails'

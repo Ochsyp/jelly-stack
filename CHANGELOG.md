@@ -14,6 +14,11 @@ names it under `### Migration`.
   with mawk, the awk the Pi runs. The updater and preflight harnesses ran there already. The
   step fails if that awk is not mawk. Nothing changes on the host.
 
+### Fixed
+
+- The health gate warns when Docker cannot return Grafana's log. It used to pass in silence,
+  without checking Grafana's provisioning. It still passes, without a rollback.
+
 ## [2.0.2] - 2026-12-19
 
 A patch release: the host installs it at night by itself, with nothing to do by hand. On the host
