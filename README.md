@@ -165,7 +165,8 @@ Grafana sends every alert to one Discord channel, through the webhook in `.env`.
 - The home dashboard shows "Alert sends failed, 24 h" and "Last daily check sent".
 
 To test the path by hand: in Grafana, open Alerting, Contact points, `discord`, and press Test.
-The phone must ring. A test send that fails shows its error there; the failed-sends panel does not
+Choose a custom alert with the label `severity` = `critical`: only that one carries `@here`. The
+phone must ring. A test send that fails shows its error there; the failed-sends panel does not
 count it.
 
 If no daily check came by 10:00:
