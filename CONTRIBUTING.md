@@ -150,8 +150,10 @@ sh .github/standard/bin/standard-check --local &&
 `scripts/check-local.sh` runs every check that needs no container: shell syntax, ShellCheck,
 yamllint, JSON, cross-file consistency, and the firewall, updater, preflight, install, guards,
 mount watchdog, bootstrap helper and check-local skip harnesses. It also runs Compose, promtool,
-Loki and actionlint where they are on PATH. A tool that is missing here is skipped and named in
-its Skipped line; CI sets `REQUIRE_TOOLS`, so there a missing ShellCheck or yamllint fails.
+Loki and actionlint where they are on PATH. With podman or Docker it runs the host scripts'
+harnesses once more in `ci/test`'s pinned Debian 12 image, with mawk, the Pi's awk; the first run
+pulls that image. A tool or image that is missing here is skipped and named in its Skipped line;
+CI sets `REQUIRE_TOOLS`, so there a missing ShellCheck or yamllint fails.
 
 CI runs three stages of this repository's own, beside the standard's checks:
 

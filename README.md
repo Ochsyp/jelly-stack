@@ -10,7 +10,7 @@ track `:latest` and are re-pulled nightly.
 > and installs only releases the owner sealed (see [docs/releases.md](docs/releases.md)). The
 > repository follows the [shared repository standard](https://github.com/Ochsyp/repo-standard). Every pull request and every push to `main`
 > runs its `ci` workflow, with this repository's three stages in `ci/`. Locally,
-> `bash scripts/check-local.sh` runs the checks that need no container. Architecture
+> `bash scripts/check-local.sh` runs the checks that need no CI runner. Architecture
 > documentation and diagrams follow.
 
 ## Services

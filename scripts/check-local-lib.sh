@@ -71,3 +71,41 @@ promql_rules() {
     '"$1" scripts/ci/extract-queries.py grafana/provisioning/alerting/rules.yaml prometheus > "$2" && promtool check rules "$2"' \
     _ "$py" "$TMPDIR_LOCAL/promql-rules.yml"
 }
+
+# The host scripts' harnesses inside ci/test's pinned debian:12 image, as root, with mawk, the awk
+# the Pi runs; on this machine they ran with its own awk. podman is taken before Docker, and the
+# image is pulled once. A missing tool or image is named, never passed. Under GitHub Actions
+# nothing runs: ci/test runs the same step there.
+mawk_harnesses() {
+  local runtime line image="" label="host script harnesses on Debian 12, with mawk"
+  local -a opts=()
+  [[ "${GITHUB_ACTIONS:-}" == true ]] && return
+  if command -v podman >/dev/null 2>&1; then
+    # SELinux would refuse the bind mount; disabling the label for this one container leaves
+    # the tree's own labels alone, where :z would rewrite them.
+    runtime=podman opts=(--security-opt label=disable)
+  elif command -v docker >/dev/null 2>&1; then
+    runtime=docker
+  else
+    note_skip "podman or Docker"
+    return
+  fi
+  while IFS= read -r line; do
+    if [[ "$line" =~ debian:12@sha256:[0-9a-f]{64} ]]; then
+      image="docker.io/library/${BASH_REMATCH[0]}"
+      break
+    fi
+  done < ci/test
+  if [[ -z "$image" ]]; then
+    echo "FAIL  $label: ci/test pins no debian:12 image"
+    FAILURES=$(( FAILURES + 1 ))
+    return
+  fi
+  if ! "$runtime" image inspect "$image" >/dev/null 2>&1 &&
+     ! "$runtime" pull -q "$image" >/dev/null 2>&1; then
+    note_skip "the debian:12 image"
+    return
+  fi
+  check "$label" "$runtime" run --rm "${opts[@]}" -v "$PWD:/repo:ro" -w /repo "$image" \
+    bash scripts/ci/debian-harnesses.sh
+}

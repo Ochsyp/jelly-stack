@@ -10,6 +10,10 @@ names it under `### Migration`.
 
 ### Changed
 
+- The local checks run the host scripts' harnesses in Debian 12 with mawk too, as CI does, when
+  podman or Docker is installed; otherwise their Skipped line names it. Nothing changes on the
+  host.
+
 - CI runs the install, mount watchdog and bootstrap helper harnesses inside Debian 12 too,
   with mawk, the awk the Pi runs. The updater and preflight harnesses ran there already. The
   step fails if that awk is not mawk. Nothing changes on the host.
