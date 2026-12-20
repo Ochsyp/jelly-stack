@@ -219,8 +219,10 @@ done
 
 # A failing query must send nothing from the daily check, also when it already fired. A rule with
 # the daily check's own state settings and threshold fires on a Loki query; then Loki stops,
-# the query fails, and the rule must leave firing. Grafana clears a rule's state when the rule
-# changes, so the failure comes from the data source, not from an edit. Loki stops last.
+# the query fails, and the rule must leave firing: with execErrState OK Grafana reports it
+# inactive, its health "ok", so Grafana's log proves the evaluation failed. KeepLast would keep it
+# firing. Grafana clears a rule's state when the rule changes, so the failure comes from the
+# data source, not from an edit. Loki stops last.
 ERR_TITLE="CI error state"
 python3 -c 'import json, sys, yaml
 rules = yaml.safe_load(open(sys.argv[1], encoding="utf-8"))
@@ -259,15 +261,19 @@ done
 docker stop "$LOKI" >/dev/null
 for _ in $(seq 50); do
   STATE="$(err_rule_state)" || STATE=""
-  [[ "$STATE" == "inactive error" ]] && break
+  [[ "$STATE" == inactive* ]] && break
   sleep 3
 done
-[[ "$STATE" == "inactive error" ]] \
-  || die "with the daily check's settings a failing query keeps the rule at '$STATE', not 'inactive error'"
+[[ "$STATE" == inactive* ]] \
+  || die "with the daily check's settings a failing query keeps the rule at '$STATE', not inactive"
+# The log is captured first, for the SIGPIPE reason above.
+GRAFANA_LOG="$(docker logs "$NAME" 2>&1)"
+grep -E 'rule_uid=ci-error-state' <<< "$GRAFANA_LOG" | grep -qF 'msg="Failed to evaluate rule"' \
+  || die "the error-state rule left firing, but Grafana logged no failed evaluation of it"
 
 # Only the provisioning loggers: rule evaluation fails here by design, since no Prometheus
 # answers behind the provisioned data source in CI.
 ERRORS="$(docker logs "$NAME" 2>&1 | grep -E 'logger=provisioning' | grep -E 'level=(error|crit)' || true)"
 [[ -z "$ERRORS" ]] || die "provisioning logged errors:"$'\n'"$ERRORS"
 
-echo "Grafana smoke test: $ACTUAL alert rules, dashboards, both contact points and the mute timing provisioned, no provisioning errors; a failed send counted under $FAILED_COUNTER; the state history holds the daily-check panel's line; a failing query stops the daily check's settings from firing."
+echo "Grafana smoke test: $ACTUAL alert rules, dashboards, both contact points and the mute timing provisioned, no provisioning errors; a failed send counted under $FAILED_COUNTER; the state history holds the daily-check panel's line; with the daily check's settings a failed evaluation leaves firing."
