@@ -263,7 +263,8 @@ does this for the release it chose. In order:
    - `nginx -t` passes;
    - Grafana's provisioning logged no error, when Grafana was touched.
 
-   A container that was unhealthy before does not count against the release.
+   A container that was unhealthy before does not count against the release. When Docker cannot
+   return Grafana's log, the gate passes with a `[WARN]` that it could not check the provisioning.
 10. The release's updater is installed, the state and `history` are written, the transaction is
     removed, and the log says `vX.Y.Z installed (was vW)`.
 

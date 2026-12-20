@@ -1572,14 +1572,19 @@ gate() {
     warn "$COMPONENT: health gate: nginx -t fails"
     bad=1
   fi
-  # awk reads the whole log, so nothing in the pipe dies of SIGPIPE, and the || true keeps a
-  # failed or timed-out docker logs from hiding an error line it printed: under pipefail, the
-  # pipe's status is then awk's alone.
-  if [[ "$(spaced "${AP_RECREATE[@]}" "${AP_RESTART[@]}")" == *' grafana '* ]] &&
-     { pf_docker "$PF_QUERY_TIMEOUT" logs --since "$AP_T0" grafana 2>&1 || true; } |
-       awk '/logger=provisioning/ && /level=(error|crit)/ { found = 1 } END { exit !found }'; then
-    warn "$COMPONENT: health gate: Grafana's provisioning logged an error"
-    bad=1
+  # awk reads the whole log, so nothing in the pipe dies of SIGPIPE. docker logs' status goes to a
+  # file, not into the pipe: under pipefail a failed or timed-out call would hide an error line it
+  # printed. A failed call without one only warns; a rollback over a slow Docker costs more.
+  if [[ "$(spaced "${AP_RECREATE[@]}" "${AP_RESTART[@]}")" == *' grafana '* ]]; then
+    rm -f "$AP_DIR/grafana-logs-rc"
+    if { pf_docker "$PF_QUERY_TIMEOUT" logs --since "$AP_T0" grafana 2>&1
+         echo "$?" > "$AP_DIR/grafana-logs-rc"; } |
+         awk '/logger=provisioning/ && /level=(error|crit)/ { found = 1 } END { exit !found }'; then
+      warn "$COMPONENT: health gate: Grafana's provisioning logged an error"
+      bad=1
+    elif [[ "$(cat "$AP_DIR/grafana-logs-rc" 2>/dev/null)" != 0 ]]; then
+      warn "$COMPONENT: health gate: Grafana's log could not be read, so its provisioning was not checked"
+    fi
   fi
   return "$bad"
 }
