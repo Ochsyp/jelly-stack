@@ -74,10 +74,11 @@ promql_rules() {
 
 # The host scripts' harnesses inside ci/test's pinned debian:12 image, as root, with mawk, the awk
 # the Pi runs; on this machine they ran with its own awk. podman is taken before Docker, and the
-# image is pulled once. A missing tool or image is named, never passed. Under GitHub Actions
-# nothing runs: ci/test runs the same step there.
+# image is pulled once. A missing tool or image, or apt failing inside the container (75, as
+# offline), is named, never passed. Under GitHub Actions nothing runs: ci/test runs the same step
+# there.
 mawk_harnesses() {
-  local runtime line image="" label="host script harnesses on Debian 12, with mawk"
+  local runtime line image="" out rc=0 label="host script harnesses on Debian 12, with mawk"
   local -a opts=()
   [[ "${GITHUB_ACTIONS:-}" == true ]] && return
   if command -v podman >/dev/null 2>&1; then
@@ -106,6 +107,15 @@ mawk_harnesses() {
     note_skip "the debian:12 image"
     return
   fi
-  check "$label" "$runtime" run --rm "${opts[@]}" -v "$PWD:/repo:ro" -w /repo "$image" \
-    bash scripts/ci/debian-harnesses.sh
+  out="$("$runtime" run --rm "${opts[@]}" -v "$PWD:/repo:ro" -w /repo "$image" \
+    bash scripts/ci/debian-harnesses.sh 2>&1)" || rc=$?
+  if (( rc == 0 )); then
+    echo "PASS  $label"
+  elif (( rc == 75 )); then
+    note_skip "network for apt in the debian:12 image"
+  else
+    echo "FAIL  $label"
+    printf '%s\n' "$out" | sed 's/^/      /'
+    FAILURES=$(( FAILURES + 1 ))
+  fi
 }

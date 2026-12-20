@@ -141,6 +141,8 @@ expect "the image missing and the pull failing: named, not passed, nothing runs"
   "the debian:12 image|0|podman image inspect $PIN;podman pull -q $PIN;"
 expect "a failing harness fails the run" \
   "$(mawk_case "$PODMAN" 'STUB_RUN=1 mawk_harnesses' | cut -d';' -f1)" "|1|FAIL  $LABEL"
+expect "apt cannot install in the container (exit 75, no network): named, not failed" \
+  "$(mawk_case "$PODMAN" 'STUB_RUN=75 mawk_harnesses')" "network for apt in the debian:12 image|0|"
 
 # check-local.sh itself records through the helpers, so its line cannot name a tool twice again.
 expect "check-local.sh never adds to SKIPPED by hand" \

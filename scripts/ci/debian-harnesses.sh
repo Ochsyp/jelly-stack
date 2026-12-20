@@ -14,8 +14,11 @@
 
 set -uo pipefail
 
+# 75 (EX_TEMPFAIL) when the tools cannot be installed, mostly for want of a network: the local
+# checks name that as skipped, while ci/test fails on any status but 0.
 apt-get update -qq &&
-  apt-get install -y -qq --no-install-recommends git openssh-client python3 > /dev/null || exit 1
+  apt-get install -y -qq --no-install-recommends git openssh-client python3 > /dev/null ||
+  { echo 'FAIL: apt could not install the tools the harnesses need' >&2; exit 75; }
 git --version
 
 # The harnesses would pass on gawk too, so a changed image must not hide that awk is not mawk.
