@@ -219,7 +219,7 @@
       "id": 6,
       "type": "stat",
       "title": "Updater warnings (7 d)",
-      "description": "The release updater's [WARN] lines in the last 7 days, whatever time range the dashboard shows. Each one says what the updater did not do and why; the panel beside it lists them.",
+      "description": "The release updater's [WARN] lines in the last 7 days. A warning means a run did not do something and says why: a release waits for the install window or a seal, the health gate failed, or an install was undone. A run by hand outside the install window warns too, and keeps this red for 7 days. Read the line in the panel beside it.",
       "datasource": {
         "type": "loki",
         "uid": "loki"
@@ -261,7 +261,7 @@
       "id": 7,
       "type": "logs",
       "title": "Updater warnings",
-      "description": "The release updater's [WARN] lines, over the same 7 days as the count.",
+      "description": "The release updater's [WARN] lines of the last 7 days, newest first; each says what the run did not do and why.",
       "datasource": {
         "type": "loki",
         "uid": "loki"
