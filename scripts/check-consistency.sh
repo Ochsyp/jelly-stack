@@ -378,6 +378,44 @@ while read -r problem; do
   [[ -z "$problem" ]] || fail "$RULES: $problem"
 done < <(script_rule_problems "$TARGETS" "$RULES")
 
+# Print "job script" for each fixed {job="...", script="..."} selector in the dashboard JSON $1.
+dashboard_selectors() {
+  grep -oE '\{job=\\"[^\\"]+\\", script=\\"[^\\"]+\\"\}' "$1" | sed 's/{job=\\"\([^\\"]*\)\\", script=\\"\([^\\"]*\)\\"}/\1 \2/' | sort -u
+}
+
+# Print a problem for each selector in the dashboard $2 whose job and script no Promtail target
+# among $1 ships: the panel would stay empty.
+dashboard_selector_problems() {
+  local job script
+  while read -r job script; do
+    grep -q "^$job $script " <<< "$1" \
+      || echo "{job=\"$job\", script=\"$script\"}: no Promtail target ships it"
+  done < <(dashboard_selectors "$2")
+}
+
+cat > "$SCRATCH/dashboard.json" <<'EOF'
+      "expr": "sum(count_over_time({job=\"jelly-stack-cron\", script=\"a\"} | level=\"warn\" [7d]))",
+      "expr": "{job=\"jelly-stack-cron\", script=\"b\"} | level=\"warn\"",
+      "expr": "{job=\"app-logs\", script=\"a\"}",
+      "expr": "{job=\"jelly-stack-cron\", script=~\"$script\"}",
+EOF
+selftest "dashboard selectors nobody ships" 2 \
+  "$(dashboard_selector_problems "jelly-stack-cron a /host-logs/a.log" "$SCRATCH/dashboard.json" | wc -l | tr -d ' ')"
+
+# The Logs dashboard's updater warnings select the updater's own stream and Promtail's level
+# "warn", which its jelly-stack-cron job sets as structured metadata from the [WARN] tag.
+LOGS_DASHBOARD=grafana/provisioning/dashboards/jelly-stack/jelly-stack-logs.json
+expect_equal "$LOGS_DASHBOARD: the updater's selector" \
+  "$(dashboard_selectors "$LOGS_DASHBOARD" | grep ' update-release$' || true)" "jelly-stack-cron update-release"
+while read -r problem; do
+  [[ -z "$problem" ]] || fail "$LOGS_DASHBOARD: $problem"
+done < <(dashboard_selector_problems "$TARGETS" "$LOGS_DASHBOARD")
+CRON_PIPELINE="$(awk '/^  - job_name:/ { injob = ($3 == "jelly-stack-cron") } injob' promtail/promtail-config.yml)"
+expect_equal "promtail jelly-stack-cron: [WARN] becomes level warn as structured metadata" \
+  "$(grep -cE '^          source: level$|"WARN" \}\}warn\{\{|^      - structured_metadata:$|^          level:$' <<< "$CRON_PIPELINE")" 4
+expect_equal "$LOGS_DASHBOARD: two updater warning panels filter on level warn" \
+  "$(grep -cF 'script=\"update-release\"} | level=\"warn\"' "$LOGS_DASHBOARD")" 2
+
 # Print "uid muted execErrState" for each alert rule in the rules file $1; muted is yes when
 # its notification settings name a mute timing, in whatever layout.
 rule_states() {

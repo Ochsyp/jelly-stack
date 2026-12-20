@@ -426,7 +426,8 @@ code that checks it.
 ## Logs and alerts
 
 The log goes to Loki as `job="jelly-stack-cron", script="update-release"`. Every `[ERROR]` pages
-through `jelly-stack-cron-error`.
+through `jelly-stack-cron-error`. A `[WARN]` pages nobody; the Logs dashboard counts those of
+the last 7 days in "Updater warnings (7 d)" and lists them in "Updater warnings".
 
 A night without network is a `[WARN]`, but a changed host key, a refused deploy key or a stale
 ref lock in the checkout is an `[ERROR]` at once. When git fails with a message the updater does
