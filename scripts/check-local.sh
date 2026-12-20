@@ -3,10 +3,12 @@
 # -------------------------------------------------------
 # Local config checks
 #
-# Runs every config check that needs no container: shell syntax, JSON, cross-file
+# Runs every config check that needs no CI runner: shell syntax, JSON, cross-file
 # consistency, the firewall, updater, preflight, install, guards, mount watchdog, bootstrap
 # helper and check-local skip harnesses, plus ShellCheck, yamllint, Compose, promtool, Loki and
-# actionlint when they are on PATH. CI's ci/lint runs it twice, in the runner's locale and under
+# actionlint when they are on PATH. With podman or Docker, the host scripts' harnesses also run in
+# ci/test's pinned Debian 12 image with mawk, the Pi's awk; under GitHub Actions ci/test runs
+# them instead. CI's ci/lint runs it twice, in the runner's locale and under
 # en_US.UTF-8; ci/test and ci/system run the checks this machine cannot run (nginx, Squid,
 # Promtail, blackbox, LogQL, systemd, Grafana, and the preflight and the mount watchdog on real
 # Docker, those two also under en_US.UTF-8).
@@ -75,6 +77,8 @@ check "mount watchdog harness" bash scripts/ci/mount-watchdog-test.sh
 check "bootstrap helpers harness" bash scripts/ci/bootstrap-helpers-test.sh
 # How this script records the tools it could not find.
 check "check-local skip harness" bash scripts/ci/check-local-skip-test.sh
+# The harnesses above once more in Debian 12, with mawk, the Pi's awk, in podman or Docker.
+mawk_harnesses
 # Again under a locale that sorts unlike C (C.UTF-8 sorts as C does), so a check that needs C
 # order fails here and not only on a machine with another locale.
 # The list is read first: under pipefail, grep -q could end locale -a early and skip the check.
