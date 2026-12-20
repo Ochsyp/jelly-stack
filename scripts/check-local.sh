@@ -3,7 +3,7 @@
 # -------------------------------------------------------
 # Local config checks
 #
-# Runs every config check that needs no container: shell syntax, JSON, cross-file
+# Runs every config check that needs no CI runner: shell syntax, JSON, cross-file
 # consistency, the firewall, updater, preflight, install, guards, mount watchdog, bootstrap
 # helper and check-local skip harnesses, plus ShellCheck, yamllint, Compose, promtool, Loki and
 # actionlint when they are on PATH. With podman or Docker, the host scripts' harnesses also run in
