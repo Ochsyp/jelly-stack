@@ -10,10 +10,9 @@ names it under `### Migration`.
 
 ### Added
 
-- A daily check: every day at 07:00 UTC Grafana posts one line to Discord through its own
-  contact point, with no mute and no resolve message. A missing line means the alert path is
-  broken. Critical alerts start with `@here`. Prometheus scrapes Grafana, and the home dashboard
-  shows the failed alert sends of the last 24 hours and when the daily check last fired.
+- A daily check posts one line to Discord at 07:00 UTC; a missing line means the alert path is
+  broken. Critical alerts start with `@here`. The home dashboard shows failed sends and the last
+  daily check ([README, Alerts](README.md#alerts)).
 
 ### Changed
 
