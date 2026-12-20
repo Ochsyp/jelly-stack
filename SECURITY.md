@@ -89,8 +89,8 @@ HTTPS"), and at once if the host or its image is lost.
 - `scripts/ci/update-release-test.sh` runs the release updater against a throwaway repository
   with test keys. A good seal passes. Unsigned, foreign, renamed, moved or misplaced tags are
   refused, also when the caller's environment or the checkout's config names another verifier.
-  CI runs it on the runner and inside Debian 12, for the git and ssh-keygen the Pi runs; a stub
-  stands in for the ssh client. The updater itself checks each release's cron file before it
+  CI runs it on the runner and inside Debian 12, for the git, ssh-keygen and mawk the Pi runs; a
+  stub stands in for the ssh client. The updater itself checks each release's cron file before it
   installs it, as `scripts/check-consistency.sh` does here.
 - `scripts/check-consistency.sh` also checks that every updater option and every
   `/etc/jelly-stack` and `/var/lib/jelly-stack` file the docs name exists in the updater.
