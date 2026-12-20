@@ -8,6 +8,12 @@ names it under `### Migration`.
 
 ## [Unreleased]
 
+### Changed
+
+- CI runs the install, mount watchdog and bootstrap helper harnesses inside Debian 12 too,
+  with mawk, the awk the Pi runs. The updater and preflight harnesses ran there already. The
+  step fails if that awk is not mawk. Nothing changes on the host.
+
 ## [2.0.2] - 2026-12-19
 
 A patch release: the host installs it at night by itself, with nothing to do by hand. On the host

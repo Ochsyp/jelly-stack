@@ -1,0 +1,39 @@
+#!/bin/bash
+
+# -------------------------------------------------------
+# Harnesses inside Debian 12
+#
+# ci/test runs this inside the pinned debian:12 image, as root, so the host scripts run with the
+# Pi's own tools: bookworm's git 2.39.5, the ssh-keygen of OpenSSH 9.2p1 that checks seals, and
+# mawk 1.3.4, the awk the Pi runs. ci/lint runs the same harnesses with the runner's gawk, where a
+# construct only gawk knows would pass. Every harness runs, also after one failed.
+# Exits 1 on a failure.
+#
+#   bash scripts/ci/debian-harnesses.sh
+# -------------------------------------------------------
+
+set -uo pipefail
+
+apt-get update -qq &&
+  apt-get install -y -qq --no-install-recommends git openssh-client python3 > /dev/null || exit 1
+git --version
+
+# The harnesses would pass on gawk too, so a changed image must not hide that awk is not mawk.
+# The output is read whole: head could end awk early, which pipefail would count as a failure.
+version="$(awk -W version 2>&1)" || true
+version="${version%%$'\n'*}"
+echo "awk: $version"
+if [[ "$version" != mawk* ]]; then
+  echo 'FAIL: awk here is not mawk, the awk the Pi runs' >&2
+  exit 1
+fi
+
+status=0
+# The updater's checks, its preflight and its install, then the two other host scripts that use
+# awk: the mount watchdog and the bootstrap helpers.
+harnesses=(update-release-test preflight-test apply-test mount-watchdog-test bootstrap-helpers-test)
+for harness in "${harnesses[@]}"; do
+  echo "== $harness under $version"
+  bash "scripts/ci/$harness.sh" || { echo "FAILED: $harness" >&2; status=1; }
+done
+exit "$status"
