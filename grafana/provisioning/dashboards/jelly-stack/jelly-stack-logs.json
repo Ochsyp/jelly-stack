@@ -216,6 +216,78 @@
       }
     },
     {
+      "id": 6,
+      "type": "stat",
+      "title": "Updater warnings (7 d)",
+      "description": "The release updater's [WARN] lines in the last 7 days, whatever time range the dashboard shows. Each one says what the updater did not do and why; the panel beside it lists them.",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 0,
+        "y": 4
+      },
+      "targets": [
+        {
+          "expr": "sum(count_over_time({job=\"jelly-stack-cron\", script=\"update-release\"} | level=\"warn\" [7d]))",
+          "queryType": "instant",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "0",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 7,
+      "type": "logs",
+      "title": "Updater warnings",
+      "description": "The release updater's [WARN] lines, over the same 7 days as the count.",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 18,
+        "x": 6,
+        "y": 4
+      },
+      "timeFrom": "7d",
+      "options": {
+        "showTime": true,
+        "showLabels": true,
+        "wrapLogMessage": true,
+        "sortOrder": "Descending",
+        "enableLogDetails": true
+      },
+      "targets": [
+        {
+          "expr": "{job=\"jelly-stack-cron\", script=\"update-release\"} | level=\"warn\"",
+          "refId": "A"
+        }
+      ]
+    },
+    {
       "id": 3,
       "type": "logs",
       "title": "Cron / Update Script Logs",
@@ -227,7 +299,7 @@
         "h": 10,
         "w": 24,
         "x": 0,
-        "y": 4
+        "y": 12
       },
       "options": {
         "showTime": true,
@@ -255,7 +327,7 @@
         "h": 10,
         "w": 24,
         "x": 0,
-        "y": 14
+        "y": 22
       },
       "options": {
         "showTime": true,
@@ -283,7 +355,7 @@
         "h": 10,
         "w": 24,
         "x": 0,
-        "y": 24
+        "y": 32
       },
       "options": {
         "showTime": true,

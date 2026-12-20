@@ -8,8 +8,9 @@
 # loaded a different number of alert rules than rules.yaml defines, or lost a contact point
 # or the mute timing. It also checks what the home dashboard's alert-path panels read: a
 # send that fails raises the counter the failed-sends panel names, and the state history
-# holds the line the daily-check panel looks for. CI only: needs Docker, ports 3000 and 3100
-# free, and a python3 that can import yaml.
+# holds the line the daily-check panel looks for. The Logs dashboard holds the updater's two
+# warning panels. CI only: needs Docker, ports 3000 and 3100 free, and a python3 that can
+# import yaml.
 # -------------------------------------------------------
 
 set -euo pipefail
@@ -125,6 +126,15 @@ for _ in $(seq 30); do
   sleep 2
 done
 dashboards_done || die "dashboard provisioning did not finish within 60s"
+
+# The Logs dashboard as Grafana loaded it holds the updater's two warning panels, once each.
+LOGS_PANELS="$(api /api/dashboards/uid/jelly-stack-logs | python3 -c 'import json, sys
+panels = json.load(sys.stdin)["dashboard"]["panels"]
+for title, kind in (("Updater warnings (7 d)", "stat"), ("Updater warnings", "logs")):
+    found = [p["type"] for p in panels if p.get("title") == title]
+    if found != [kind]:
+        print(f"{title!r}: {found}, expected one {kind} panel")')" || die "Logs dashboard request failed"
+[[ -z "$LOGS_PANELS" ]] || die "Logs dashboard:"$'\n'"$LOGS_PANELS"
 
 MUTE_TIMINGS="$(api /api/v1/provisioning/mute-timings)" || die "mute-timings request failed"
 [[ "$MUTE_TIMINGS" == *'"name":"nightly-maintenance"'* ]] || die "mute timing 'nightly-maintenance' missing"
@@ -277,4 +287,4 @@ ERR_RULE_LOG="$(grep -F 'rule_uid=ci-error-state' <<< "$GRAFANA_LOG" || true)"
 ERRORS="$(docker logs "$NAME" 2>&1 | grep -E 'logger=provisioning' | grep -E 'level=(error|crit)' || true)"
 [[ -z "$ERRORS" ]] || die "provisioning logged errors:"$'\n'"$ERRORS"
 
-echo "Grafana smoke test: $ACTUAL alert rules, dashboards, both contact points and the mute timing provisioned, no provisioning errors; a failed send counted under $FAILED_COUNTER; the state history holds the daily-check panel's line; with the daily check's settings a failed evaluation leaves firing."
+echo "Grafana smoke test: $ACTUAL alert rules, dashboards, both contact points and the mute timing provisioned, no provisioning errors; a failed send counted under $FAILED_COUNTER; the state history holds the daily-check panel's line; the Logs dashboard holds both updater-warning panels; with the daily check's settings a failed evaluation leaves firing."

@@ -16,6 +16,9 @@ names it under `### Migration`.
 - The host checks the alert path every 5 minutes and posts to Discord itself, with `@here`,
   when Grafana, Prometheus or Loki stop answering for 20 minutes or Grafana's sends fail. It
   also flags a `.env` readable by more than root ([README, Alerts](README.md#alerts)).
+- The Logs dashboard counts and lists the release updater's `[WARN]` lines of the last 7 days,
+  which page nobody ([releases, Logs and alerts](docs/releases.md#logs-and-alerts)). The install
+  restarts Grafana for the new panels; nothing to do by hand.
 
 ### Changed
 

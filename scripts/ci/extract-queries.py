@@ -6,8 +6,10 @@
 # fine and then fails every evaluation on the Pi. Needs PyYAML (yamllint brings it).
 #   extract-queries.py rules.yaml prometheus   Prometheus rule file, for promtool
 #   extract-queries.py rules.yaml loki         one LogQL query per line
+#   extract-queries.py dashboard.json loki     the dashboard's LogQL without variables
 # -------------------------------------------------------
 
+import json
 import sys
 
 import yaml
@@ -25,11 +27,30 @@ def queries(path, datasource):
                     yield rule["uid"], query["model"]["expr"]
 
 
+# Yield (title, expr) for each Loki query of the dashboard that holds no Grafana
+# variable: only Grafana can fill in a $variable, so Loki cannot parse such a query.
+def dashboard_queries(path, datasource):
+    with open(path, encoding="utf-8") as f:
+        doc = json.load(f)
+    for panel in doc.get("panels", []):
+        default = panel.get("datasource", {}).get("type")
+        for target in panel.get("targets", []):
+            kind = target.get("datasource", {}).get("type", default)
+            expr = target.get("expr", "")
+            if kind == datasource and expr and "$" not in expr:
+                yield panel.get("title", ""), expr
+
+
 # Print the queries; exits non-zero when none match, which means the file's shape
 # changed rather than that every query is valid.
 def main():
     path, datasource = sys.argv[1], sys.argv[2]
-    found = list(queries(path, datasource))
+    if path.endswith(".json"):
+        if datasource != "loki":
+            sys.exit(f"a dashboard gives loki queries only, not {datasource}")
+        found = list(dashboard_queries(path, datasource))
+    else:
+        found = list(queries(path, datasource))
     if not found:
         sys.exit(f"no {datasource} queries found in {path}")
     if datasource == "prometheus":
