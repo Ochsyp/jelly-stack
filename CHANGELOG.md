@@ -10,16 +10,17 @@ names it under `### Migration`.
 
 ## [2.1.0] - 2026-12-21
 
-A minor release: the host installs it at night by itself, with nothing to do by hand. The install
-recreates Grafana and Prometheus, whose data stays, and restarts nginx, Promtail and Squid. It
-rebuilds the firewall, which restarts Seerr, and adds the new check's cron line.
+A minor release: the host installs it at night by itself, with nothing to do by hand as long as
+`.env` is `root:root` with mode 600 or 400 (see Added). The install recreates Grafana and
+Prometheus, whose data stays, and restarts nginx, Promtail and Squid. It rebuilds the firewall,
+which restarts Seerr, and adds the new check's cron line.
 
 ### Added
 
 - A daily check posts one line to Discord at 07:00 UTC; a missing line means the alert path is
   broken. Critical alerts start with `@here` while they fire. The home dashboard shows failed sends
-  and the last daily check. Prometheus reads Grafana's own metrics for that, and the firewall
-  allows it ([README, Alerts](README.md#alerts)).
+  and the last daily check. For the failed sends Prometheus now reads Grafana's own metrics, and
+  the firewall allows it ([README, Alerts](README.md#alerts)).
 - The host checks the alert path every 5 minutes and posts to Discord itself, with `@here`,
   when Grafana, Prometheus or Loki stop answering for 20 minutes or Grafana's sends fail. It
   also logs an `[ERROR]` once a day while `.env` is not `root:root` with mode 600 or 400
