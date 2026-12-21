@@ -596,8 +596,17 @@ define_rules() {
   add_rule -m set --match-set cloudflare4 src -d "$JELLYFIN_INT" -j ACCEPT
 
   # qBittorrent's proxy_lan address reaches peers directly rather than via Squid: trackers and
-  # peers are arbitrary hosts on arbitrary ports, which no proxy ACL can enumerate. The one
-  # unrestricted path in the chain -- any destination, both protocols.
+  # peers are arbitrary hosts on arbitrary ports, which no proxy ACL can enumerate. So any
+  # public address is open to it, on every port. The DROPs before that keep it away from the
+  # other devices at home: the three private ranges, link-local, and the shared range (RFC 6598)
+  # that VPNs use. Pi-hole answers its lookups on a private address, so that rule comes first.
+  # Not covered: services on the host itself, whose traffic passes INPUT instead of this chain.
+  for PROTO in udp tcp; do
+    add_rule -s "$QBITTORRENT_PROXY" -d "$PIHOLE_PROXY" -p "$PROTO" --dport 53 -j ACCEPT
+  done
+  for NET in 10/8 172.16/12 192.168/16 169.254/16 100.64/10; do
+    add_rule -s "$QBITTORRENT_PROXY" -d "$NET" -j DROP
+  done
   for PROTO in udp tcp; do
     add_rule -s "$QBITTORRENT_PROXY" -p "$PROTO" -j ACCEPT
   done

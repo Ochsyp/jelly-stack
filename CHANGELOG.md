@@ -17,6 +17,9 @@ names it under `### Migration`.
 - On plain HTTP nginx gives no answer to an unknown name, to the host's bare address, or to
   Jellyfin's and Seerr's names, which work over HTTPS only. All of these showed Bazarr. The other
   `<service>.<LAN domain>` names work as before.
+- The firewall blocks qBittorrent from other devices on the home network, torrent peers there
+  included. Public peers and trackers stay open; services on the host itself are not covered. Port
+  mapping (UPnP, NAT-PMP) loses nothing: its requests never left Docker's bridge for the router.
 
 ### Removed
 
