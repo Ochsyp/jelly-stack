@@ -33,6 +33,10 @@ names it under `### Migration`.
   with mawk, the awk the Pi runs. The updater and preflight harnesses ran there already. The
   step fails if that awk is not mawk. Nothing changes on the host.
 
+- The guards and mount watchdog tests run no real curl or flock where `/usr/sbin` is `/usr/bin`,
+  and never the `update-firewall.sh` of a stack in `/srv/jelly-stack`. Nothing changes on the
+  host.
+
 ### Fixed
 
 - The local checks' Debian 12 step also works from a git worktree; it mounts the repository's
