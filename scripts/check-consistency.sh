@@ -647,16 +647,67 @@ while read -r service; do
   fail "docker-compose.yml $service publishes a port, but sits only on internal networks, where none answers"
 done < <(dead_ports docker-compose.yml)
 
-# Grafana publishes no port: nginx, blackbox-exporter, Prometheus and the host's checks reach it
-# on the monitoring network. nginx answers 404 for its /metrics page and the plugins' pages below
-# it, also behind a path with .. in it, which would otherwise reach anyone on the home network who
-# knows Grafana's name.
-expect_equal "docker-compose.yml grafana publishes no port" \
-  "$(awk -v svc_re="$SERVICE_KEY" '
-    $0 ~ svc_re { svc = $1 }
-    svc == "grafana:" { seen = 1; if (/^    ports:/) n++ }
-    END { if (seen) print (n ? "publishes a port" : "publishes no port") }' docker-compose.yml)" \
-  "publishes no port"
+# Print "<service> <entry>" for each entry under a service's `ports` in the Compose file $1. An
+# entry in a form this cannot read is printed as it stands, so it matches no expected port.
+published_ports() {
+  awk -v svc_re="$SERVICE_KEY" '
+    function show(entry) { gsub(/["\047 ]/, "", entry); if (entry != "") print svc, entry }
+    { sub(/(^| )#.*/, "") }
+    /^[^ ]/ { top = $1; on = 0 }
+    top != "services:" { next }
+    $0 ~ svc_re { svc = $1; sub(/:$/, "", svc); on = 0; next }
+    /^    ports:/ {
+      on = 1; sub(/^    ports:/, ""); gsub(/[][]/, "")
+      n = split($0, list, ","); for (i = 1; i <= n; i++) show(list[i])
+      next
+    }
+    /^    [^ -]/ { on = 0 }
+    on { sub(/^ *- /, ""); show($0) }
+  ' "$1" | LC_ALL=C sort
+}
+
+cat > "$SCRATCH/published.yml" <<'EOF'
+x-ports:
+  ports:
+    - 1:1
+services:
+  block:
+    ports:
+      # a comment
+      - 2:2
+
+      - "3:3/udp" # a comment
+    expose:
+      - 4
+  flow:
+    ports: ['5:5', 6:6]
+  same-indent:
+    ports:
+    - 7:7
+    restart: always
+  long-form:
+    ports:
+      - target: 8
+        published: 8
+  none:
+    # ports:
+    #   - 9:9
+    volumes:
+      - /a:/a
+networks:
+  lan:
+EOF
+selftest "published ports" \
+  "block 2:2,block 3:3/udp,flow 5:5,flow 6:6,long-form published:8,long-form target:8,same-indent 7:7" \
+  "$(published_ports "$SCRATCH/published.yml" | paste -sd,)"
+
+# A published port answers the whole home network beside nginx, and some of the apps have no login.
+# So only nginx and Pi-hole's DNS publish any.
+expect_equal "docker-compose.yml published ports" "$(published_ports docker-compose.yml | paste -sd,)" \
+  "nginx 443:443,nginx 80:80,pihole 53:53/tcp,pihole 53:53/udp"
+
+# nginx answers 404 for Grafana's /metrics page and the plugins' pages below it, also behind a path
+# with .. in it, which would otherwise reach anyone on the home network who knows Grafana's name.
 for rule in 'location = /metrics' 'location ^~ /metrics/' \
             'if ($request_uri ~* "^[^?]*(/|%2f)([.]|%2e){2}(/|%2f|[?#]|$)")'; do
   expect_equal "nginx/conf.d/grafana.conf: $rule answers 404" \
