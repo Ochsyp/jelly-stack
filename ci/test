@@ -137,9 +137,12 @@ step 'nginx -t' nginx_t
 # reads /metrics from the host. The stub also takes the other apps' names, where nothing listens,
 # so each known name on port 80 answers at once, most with 502. An unknown name, the bare address
 # and Jellyfin's name, which only port 443 has, get no answer at all, for which curl exits 52.
+# The stub's /headers says what arrived: a WebSocket request from the app's own page, or from a
+# client that sends no Origin, keeps its Connection header; any other request arrives without one.
 nginx_vhosts() {
     local mon=jelly-stack_monitoring lan=nginx-vhosts-ci rc=0 path code body name exit
-    local -a names aliases
+    local want connection upgrade origin
+    local -a names aliases sent
     certs || return 1
     mapfile -t names < <(awk '$1 == "listen" { http = ($2 == "80;") }
         $1 == "server_name" && http { sub(/\.\*;$/, "", $2); print $2 }' nginx/conf.d/*.conf)
@@ -149,6 +152,7 @@ nginx_vhosts() {
 server {
     listen 3000;
     location = /metrics { return 200 "grafana_alerting_rule_group_rules{state=\"active\"} 28\n"; }
+    location = /headers { return 200 "connection=$http_connection upgrade=$http_upgrade origin=$http_origin"; }
     location / { return 200 "grafana $request_uri"; }
 }
 EOF_STUB
@@ -188,13 +192,38 @@ EOF_STUB
             exit=$?
             [[ $exit == 52 ]] || { echo "$name answered $code (curl exit $exit), expected no answer"; rc=1; }
         done
+        # The Connection header that must arrive, then the Connection, Upgrade and Origin sent.
+        while IFS='|' read -r want connection upgrade origin; do
+            sent=(-H 'Host: grafana.ci')
+            [[ -z $connection ]] || sent+=(-H "Connection: $connection")
+            [[ -z $upgrade ]] || sent+=(-H "Upgrade: $upgrade")
+            [[ -z $origin ]] || sent+=(-H "Origin: $origin")
+            body=$(curl -sS -m 10 "${sent[@]}" http://127.0.0.1:18080/headers)
+            [[ $body == "connection=$want upgrade=$upgrade origin=$origin" ]] ||
+                { echo "sent '$connection|$upgrade|$origin', expected Connection '$want', the app got: $body"; rc=1; }
+        done <<'EOF_CASES'
+|||
+|keep-alive||http://grafana.ci
+|close||
+upgrade|Upgrade|websocket|http://grafana.ci
+upgrade|Upgrade|websocket|https://grafana.ci
+upgrade|keep-alive, Upgrade|WebSocket|
+|Upgrade|websocket|http://other.example
+|Upgrade|websocket|http://grafana.ci.example
+|Upgrade|websocket|http://othergrafana.ci
+|Upgrade|websocket|http://other.example/grafana.ci
+|Upgrade|websocket|http://grafana.ci:8080
+|Upgrade|websocket|file://
+|Upgrade|websocket|null
+|Upgrade|h2c|
+EOF_CASES
         (( rc == 0 )) || docker logs nginx-vhost-ci 2>&1 | tail -n 20
     fi
     docker rm -f nginx-vhost-ci grafana > /dev/null 2>&1
     docker network rm "$mon" "$lan" > /dev/null 2>&1
     return "$rc"
 }
-step "nginx: Grafana's /metrics is 404, and only known names get an answer" nginx_vhosts
+step "nginx: Grafana's /metrics is 404, only known names get an answer, WebSockets pass" nginx_vhosts
 
 # The bootstrap helpers against a real Prometheus without a published port, on an internal network
 # under the host's name for it: prom_ready waits for it, prom_query and snap_targets read a

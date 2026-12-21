@@ -494,7 +494,7 @@ echo '== 2'; awk '$1 == "D" { print $2 }' "$WORK/status.txt" |
 echo '== 3'; awk '$1 == "??" { print $2 }' "$WORK/status.txt" |
   grep -vxE 'crontab|fstab|update-containers\.sh|update-host\.sh|update-firewall\.sh|update-firewall\.service|squid-watchdog\.sh|pihole-exporter-watchdog\.sh|docker-compose\.yml\.before'
 echo '== 4'; awk '$1 == "M" { print $2 }' "$WORK/status.txt" |
-  grep -vxE 'docker-compose\.yml|squid/squid\.conf|prometheus/prometheus\.yml|nginx/nginx\.conf|nginx/conf\.d/(bazarr|grafana|jackett|jellyfin|pihole|prowlarr|qbittorrent|radarr|seerr|sonarr|tdarr|youtube-manager)\.conf|grafana/provisioning/alerting/(contactpoints|mutetimes|rules)\.yaml|grafana/provisioning/dashboards/dashboards\.yml|grafana/provisioning/dashboards/jelly-stack/jelly-stack-(home|logs)\.json|loki/loki-config\.yml|promtail/promtail-config\.yml'
+  grep -vxE 'docker-compose\.yml|squid/squid\.conf|prometheus/prometheus\.yml|nginx/nginx\.conf|nginx/conf\.d/(bazarr|grafana|jackett|jellyfin|pihole|prowlarr|proxy-params|qbittorrent|radarr|seerr|sonarr|tdarr|youtube-manager)\.conf|grafana/provisioning/alerting/(contactpoints|mutetimes|rules)\.yaml|grafana/provisioning/dashboards/dashboards\.yml|grafana/provisioning/dashboards/jelly-stack/jelly-stack-(home|logs)\.json|loki/loki-config\.yml|promtail/promtail-config\.yml'
 echo '== 5'; G ls-files --others --ignored --exclude-standard -- grafana/provisioning nginx/conf.d
 echo '== 6'; G ls-files | while IFS= read -r p; do d=$(dirname "$p")
   while [ "$d" != . ]; do [ -L "$d" ] && echo "SYMLINK PARENT: $d"; d=$(dirname "$d"); done; done | sort -u
@@ -579,9 +579,11 @@ substance nginx | grep -v 'server_name' | mask
 
 Check: the loop prints nothing. The last command prints only:
 - nine `-` lines: the `stream` block in `nginx.conf` that passed port 8266 on to Tdarr;
-- thirteen `+` lines: four in `nginx.conf` for the server that leaves unknown names on port 80
-  unanswered, and nine in `grafana.conf` for the three rules that answer 404 for Grafana's metrics
-  pages.
+- nineteen `+` lines:
+  - nine in `nginx.conf`: five for the map that lets WebSockets through, and four for the server
+    that leaves unknown names on port 80 unanswered;
+  - nine in `grafana.conf` for the three rules that answer 404 for Grafana's metrics pages;
+  - one in `proxy-params.conf`, the `Connection` header.
 
 The release matches each vhost by its prefix (`grafana.*`, `dns.*`, `ytdl.*` and so on), so every
 name the host uses must start with that prefix. A `NO MATCH` name would stop reaching its vhost:
