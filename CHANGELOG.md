@@ -8,50 +8,53 @@ names it under `### Migration`.
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-21
+
+A minor release: the host installs it at night by itself, with nothing to do by hand. The install
+recreates Grafana and Prometheus, whose data stays, and restarts nginx, Promtail and Squid. It
+rebuilds the firewall, which restarts Seerr, and adds the new check's cron line.
+
 ### Added
 
 - A daily check posts one line to Discord at 07:00 UTC; a missing line means the alert path is
   broken. Critical alerts start with `@here` while they fire. The home dashboard shows failed sends
-  and the last daily check ([README, Alerts](README.md#alerts)).
+  and the last daily check. Prometheus reads Grafana's own metrics for that, and the firewall
+  allows it ([README, Alerts](README.md#alerts)).
 - The host checks the alert path every 5 minutes and posts to Discord itself, with `@here`,
   when Grafana, Prometheus or Loki stop answering for 20 minutes or Grafana's sends fail. It
-  also flags a `.env` readable by more than root ([README, Alerts](README.md#alerts)).
-- The Logs dashboard counts and lists the release updater's `[WARN]` lines of the last 7 days,
-  which page nobody ([releases, Logs and alerts](docs/releases.md#logs-and-alerts)). The install
-  restarts Grafana for the new panels; nothing to do by hand.
+  also logs an `[ERROR]` once a day while `.env` is not `root:root` with mode 600 or 400
+  ([README, Alerts](README.md#alerts)).
 - `sudo /srv/jelly-stack/host/alert-path-watchdog.sh --test-post` sends one TEST line to Discord
   from the host, without a mention, so a check by hand can prove that path without an outage
   ([README, Alerts](README.md#alerts)).
+- The Logs dashboard counts and lists the release updater's `[WARN]` lines of the last 7 days.
+  Those lines page nobody ([releases, Logs and alerts](docs/releases.md#logs-and-alerts)).
 
 ### Changed
 
-- The local checks run the host scripts' harnesses in Debian 12 with mawk too, as CI does, when
-  podman or Docker is installed; otherwise their Skipped line names it. Nothing changes on the
-  host.
-
-- CI runs the install, mount watchdog and bootstrap helper harnesses inside Debian 12 too,
-  with mawk, the awk the Pi runs. The updater and preflight harnesses ran there already. The
+- CI runs the harnesses of the bootstrap helpers and of every host script that uses awk inside
+  Debian 12, with mawk, the awk the Pi runs; before, only the updater's and the preflight's. The
   step fails if that awk is not mawk. Nothing changes on the host.
-
+- The local checks run that Debian 12 step too, also from a git worktree, when podman or Docker is
+  installed; otherwise their Skipped line names it. Nothing changes on the host.
 - The guards and mount watchdog tests run no real curl or flock where `/usr/sbin` is `/usr/bin`,
   and never the `update-firewall.sh` of a stack in `/srv/jelly-stack`. Nothing changes on the
   host.
 
 ### Fixed
 
-- The local checks' Debian 12 step also works from a git worktree; it mounts the repository's
-  git folder read-only too. Nothing changes on the host.
 - The health gate warns when Docker cannot return Grafana's log. It used to pass in silence,
-  without checking Grafana's provisioning. It still passes, without a rollback.
+  without checking Grafana's provisioning. It still passes, without a rollback. This works from
+  the install after this one, since the installed updater runs the gate.
 - Grafana's `/metrics` pages no longer answer on the home network: nginx returns 404, and Compose
-  no longer publishes port 3000. `grafana_rules` reads them on the monitoring network. The install
-  restarts nginx and recreates Grafana; nothing to do by hand.
-- The bootstrap runbook reads Prometheus at its container address; its port 9090 never answered on
-  the host, and Compose no longer publishes it. Two new helpers, `mon_url` and `prom_ready`. The
-  install recreates Prometheus, its data stays; nothing to do by hand.
-- The bootstrap runbook expects what this release prints, no longer 2.0.0's output. It asks for
-  `.env` as `root:root 600`, and its rollback deletes the daily check's rule. The consistency check
-  holds its rule count and that delete list to `rules.yaml`. Nothing changes on the host.
+  no longer publishes port 3000. The bootstrap runbook's helper `grafana_rules` reads them on the
+  monitoring network.
+- The bootstrap runbook reads Prometheus at its container address, with two new helpers, `mon_url`
+  and `prom_ready`. Port 9090 never answered on the host, and Compose no longer publishes it.
+- The bootstrap runbook expects what this release prints; it still named 2.0.0's output. It asks
+  for `.env` as `root:root` with mode 600 or 400, and its rollback deletes the daily check's rule.
+  The consistency check holds its rule count and that delete list to `rules.yaml`. Nothing changes
+  on the host.
 
 ## [2.0.2] - 2026-12-19
 
@@ -527,7 +530,8 @@ Compared with the files the host runs now:
   whole and no new finding comes from it. Its sample addresses move from private ranges to the
   documentation ranges.
 
-[Unreleased]: https://github.com/Ochsyp/jelly-stack/compare/v2.0.2...HEAD
+[Unreleased]: https://github.com/Ochsyp/jelly-stack/compare/v2.1.0...HEAD
+[2.1.0]: https://github.com/Ochsyp/jelly-stack/compare/v2.0.2...v2.1.0
 [2.0.2]: https://github.com/Ochsyp/jelly-stack/compare/v2.0.1...v2.0.2
 [2.0.1]: https://github.com/Ochsyp/jelly-stack/compare/v2.0.0...v2.0.1
 [2.0.0]: https://github.com/Ochsyp/jelly-stack/compare/v1.0.0...v2.0.0
