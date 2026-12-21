@@ -37,10 +37,9 @@ names it under `### Migration`.
 
 - The health gate warns when Docker cannot return Grafana's log. It used to pass in silence,
   without checking Grafana's provisioning. It still passes, without a rollback.
-- Grafana's `/metrics` page no longer answers on the home network: nginx returns 404 for it, and
-  Compose no longer publishes Grafana's port 3000. Prometheus and the host's checks still read it
-  on the monitoring network, and the bootstrap helper `grafana_rules` now reads it there too. The
-  install restarts nginx and recreates Grafana; nothing to do by hand.
+- Grafana's `/metrics` pages no longer answer on the home network: nginx returns 404, and Compose
+  no longer publishes port 3000. `grafana_rules` reads them on the monitoring network. The install
+  restarts nginx and recreates Grafana; nothing to do by hand.
 
 ## [2.0.2] - 2026-12-19
 

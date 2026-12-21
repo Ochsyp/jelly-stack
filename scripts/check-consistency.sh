@@ -575,17 +575,20 @@ expect_equal "host/alert-path-watchdog.sh: FAILED_COUNTER is the panel's counter
   "$(grep -oE 'grafana_alerting_[a-z_]+' <<< "$FAILED_EXPR" | sort -u)" "$WATCHDOG_COUNTER"
 
 # Grafana publishes no port: nginx, blackbox-exporter, Prometheus and the host's checks reach it
-# on the monitoring network. nginx answers 404 for its /metrics page, which would otherwise
-# reach anyone on the home network who knows Grafana's name.
+# on the monitoring network. nginx answers 404 for its /metrics page and the plugins' pages below
+# it, which would otherwise reach anyone on the home network who knows Grafana's name.
 expect_equal "docker-compose.yml grafana publishes no port" \
   "$(awk -v svc_re="$SERVICE_KEY" '
     $0 ~ svc_re { svc = $1 }
     svc == "grafana:" { seen = 1; if (/^    ports:/) n++ }
     END { if (seen) print (n ? "publishes a port" : "publishes no port") }' docker-compose.yml)" \
   "publishes no port"
-expect_equal "nginx/conf.d/grafana.conf: /metrics answers 404" \
-  "$(awk '/^    location = \/metrics \{$/ { f = 1; next } f && /^    \}$/ { exit } f { sub(/^ +/, ""); print }' \
-    nginx/conf.d/grafana.conf)" "return 404;"
+for location in '= /metrics' '^~ /metrics/'; do
+  expect_equal "nginx/conf.d/grafana.conf: location $location answers 404" \
+    "$(awk -v open="    location $location {" '
+      $0 == open { f = 1; next } f && /^    \}$/ { exit } f { sub(/^ +/, ""); print }' \
+      nginx/conf.d/grafana.conf)" "return 404;"
+done
 
 # Prometheus scrapes Grafana by its Compose service name, on the container port nginx proxies to.
 GRAFANA_PORT="$(sed -n 's/.*proxy_pass http:\/\/$upstream_host:\([0-9]*\);.*/\1/p' nginx/conf.d/grafana.conf)"
