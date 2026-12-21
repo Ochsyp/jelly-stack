@@ -98,7 +98,7 @@ mon_url() {
   ip=$(sudo docker inspect -f '{{with index .NetworkSettings.Networks "jelly-stack_monitoring"}}{{.IPAddress}}{{end}}' "$1" 2>/dev/null)
   case "$ip" in
     [0-9]*) echo "http://$ip:$2" ;;
-    *) echo "$1 has no address on jelly-stack_monitoring" >&2; return 1 ;;
+    *) echo "$1: no address on jelly-stack_monitoring (not running, or docker inspect failed)" >&2; return 1 ;;
   esac
 }
 

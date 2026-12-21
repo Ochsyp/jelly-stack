@@ -223,7 +223,7 @@ EOF_PROM
         (( rc == 0 )) || docker logs prometheus 2>&1 | tail -n 20
         docker stop prometheus > /dev/null
         expect 'mon_url of a stopped container' "$(helper mon_url prometheus 9090)" \
-            'prometheus has no address on jelly-stack_monitoring'
+            'prometheus: no address on jelly-stack_monitoring (not running, or docker inspect failed)'
     fi
     docker rm -f prometheus > /dev/null 2>&1
     docker network rm "$mon" > /dev/null 2>&1

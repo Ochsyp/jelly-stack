@@ -584,6 +584,7 @@ dead_ports() {
     top == "networks:" && /^    internal: true/ { internal[net] = 1 }
     top != "services:" { next }
     $0 ~ svc_re { svc = $1; sub(/:$/, "", svc); key = ""; next }
+    /^    networks: *\[/ { s = $0; sub(/^[^[]*\[/, "", s); sub(/\].*/, "", s); gsub(/[," ]+/, " ", s); nets[svc] = s }
     /^    [^ #]/ { key = $1; if (key == "ports:") ports[svc] = 1; next }
     key == "networks:" && /^      [^ #]/ { n = ($1 == "-" ? $2 : $1); sub(/:$/, "", n); nets[svc] = nets[svc] " " n }
     END {
@@ -610,6 +611,12 @@ services:
     networks:
       inside:
         ipv4_address: 192.0.2.2
+  flow-inside:
+    networks: [inside, "inside_too"]
+    ports: ["5:5"]
+  flow-both:
+    networks: [inside, lan]
+    ports: ["6:6"]
   both:
     networks:
       - inside
@@ -632,7 +639,7 @@ networks:
     driver: bridge
     internal: true
 EOF
-selftest "services whose published port answers nowhere" "list-inside map-inside" \
+selftest "services whose published port answers nowhere" "flow-inside list-inside map-inside" \
   "$(dead_ports "$SCRATCH/ports.yml" | tr '\n' ' ' | sed 's/ $//')"
 
 CHECKS=$(( CHECKS + 1 ))

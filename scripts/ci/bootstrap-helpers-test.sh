@@ -277,7 +277,7 @@ curl() {
 
 # Neither Grafana nor Prometheus publishes a port, so the helpers read them at their address on
 # the monitoring network, as host/alert-path-watchdog.sh does, and never at 127.0.0.1.
-NO_ADDRESS='has no address on jelly-stack_monitoring'
+NO_ADDRESS=': no address on jelly-stack_monitoring (not running, or docker inspect failed)'
 printf '%s\n' 'grafana jelly-stack_monitoring 192.0.2.30' 'grafana jelly-stack_proxy_lan 192.0.2.99' \
   'prometheus jelly-stack_monitoring 192.0.2.40' > "$SCRATCH/addresses"
 out=$(mon_url prometheus 9090 2>&1); rc=$?
@@ -286,11 +286,11 @@ out=$(mon_url grafana 3000 2>&1); rc=$?
 expect "mon_url: not its address on another network" "$out rc=$rc" "http://192.0.2.30:3000 rc=0"
 out=$(mon_url loki 3100 2>/dev/null); rc=$?
 expect "mon_url: no address prints no URL" "$out rc=$rc" " rc=1"
-expect "mon_url: no address is said on stderr" "$(mon_url loki 3100 2>&1 >/dev/null)" "loki $NO_ADDRESS"
+expect "mon_url: no address is said on stderr" "$(mon_url loki 3100 2>&1 >/dev/null)" "loki$NO_ADDRESS"
 # An empty address, a stopped container's, can also come as these words, from a newer Docker.
 printf '%s\n' 'loki jelly-stack_monitoring invalid IP' > "$SCRATCH/addresses"
 out=$(mon_url loki 3100 2>&1); rc=$?
-expect "mon_url: a stopped container has no address" "$out rc=$rc" "loki $NO_ADDRESS rc=1"
+expect "mon_url: a stopped container has no address" "$out rc=$rc" "loki$NO_ADDRESS rc=1"
 
 printf '%s\n' '# HELP grafana_alerting_rule_group_rules The number of rules.' \
   'grafana_alerting_rule_group_rules{rule_group="1;jelly-stack",state="active"} 20' \
@@ -315,12 +315,12 @@ rm -f -- "$SCRATCH/curl-fail"
 rm -f -- "$SCRATCH/curl-args"
 out=$(grafana_rules 2>&1); rc=$?
 expect "grafana_rules: no address on the monitoring network" "$out rc=$rc" \
-  "grafana $NO_ADDRESS
+  "grafana$NO_ADDRESS
 no /metrics: count the rules in the UI rc=1"
 expect "grafana_rules: no address, no curl" "$([[ -e "$SCRATCH/curl-args" ]] && echo called)" ""
 
-# prom_ready: sleep moves the clock instead of waiting, and counts its calls. From the third call
-# on it runs the case's late_start, which stands for a container that comes up late.
+# prom_ready: sleep moves the clock instead of waiting, and counts its calls. At the third
+# call it runs the case's late_start, which stands for a container that comes up late.
 READY='Prometheus Server is Ready.'
 sleep() {
   SECONDS=$(( SECONDS + $1 ))
@@ -362,13 +362,13 @@ rm -f -- "$SCRATCH/curl-fail"
 : > "$SCRATCH/addresses"
 ready_case
 expect "prom_ready: never has an address" "$out rc=$rc waits=$waits" \
-  "STOP: Prometheus was not ready within 5 minutes (prometheus $NO_ADDRESS) rc=1 waits=60"
+  "STOP: Prometheus was not ready within 5 minutes (prometheus$NO_ADDRESS) rc=1 waits=60"
 expect "prom_ready: no address, no curl" "$([[ -e "$SCRATCH/curl-args" ]] && echo called)" ""
 
 for helper in snap_targets "prom_query up"; do
   # shellcheck disable=SC2086 # the helper and its argument
   out=$($helper 2>&1); rc=$?
-  expect "$helper: no address on the monitoring network" "$out rc=$rc" "prometheus $NO_ADDRESS rc=1"
+  expect "$helper: no address on the monitoring network" "$out rc=$rc" "prometheus$NO_ADDRESS rc=1"
   expect "$helper: no address, no curl" "$([[ -e "$SCRATCH/curl-args" ]] && echo called)" ""
 done
 
