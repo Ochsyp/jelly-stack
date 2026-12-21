@@ -294,8 +294,8 @@ container update does to `:latest` images. A release that migrates data is a maj
 installed by hand.
 
 Grafana also keeps the alert rules, contact points and data sources the failed release added: it
-does not delete one because its file no longer names it. A kept rule still runs and can alert. A
-later release that has the same rule takes it over.
+does not delete one because its file no longer names it. A kept rule still runs and can alert; a
+silence in Grafana quiets it until a later release that has the same rule takes it over.
 
 A replaced unit is enabled again only when the install had enabled it; when that fails, it is a
 `[WARN]`, since the stack is back.

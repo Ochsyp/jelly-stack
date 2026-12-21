@@ -692,8 +692,8 @@ IGNORED="$(tracked_ignored .)"
 # -------------------------------------------------------
 # The docs and the host scripts. The owner runs the docs' commands on the host, so an option the
 # updater lacks, or a host file no script names, sends the owner the wrong way. The table "Files
-# on the host" must list every file the scripts keep. The CHANGELOG is history and may name what
-# is gone.
+# on the host" must list every file the scripts keep under /etc/jelly-stack and
+# /var/lib/jelly-stack. The CHANGELOG is history and may name what is gone.
 # -------------------------------------------------------
 
 UPDATER=host/update-release.sh
@@ -726,10 +726,11 @@ doc_option_problems() {
 }
 
 # The files under /etc/jelly-stack and /var/lib/jelly-stack that the scripts $@ name outside
-# comments, as "$ETC_DIR/x", "$STATE_DIR/x" or a full path, with $COMPONENT as either component.
+# comment lines: as a full path or after $ETC_DIR or $STATE_DIR, also "${ETC_DIR}/x" and
+# "$ETC_DIR"/x, with $COMPONENT as either component.
 host_paths() {
   sed '/^[[:space:]]*#/d' "$@" |
-    sed -e 's|\$ETC_DIR/|/etc/jelly-stack/|g' -e 's|\$STATE_DIR/|/var/lib/jelly-stack/|g' |
+    sed -E -e 's#\$\{?ETC_DIR\}?"?/#/etc/jelly-stack/#g' -e 's#\$\{?STATE_DIR\}?"?/#/var/lib/jelly-stack/#g' |
     { grep -oE '/(etc|var/lib)/jelly-stack/[A-Za-z0-9._$-]*[A-Za-z0-9_-]' || true; } |
     sed -e '/\$COMPONENT/{h;s/\$COMPONENT/jelly-stack/;p;g;s/\$COMPONENT/image-backup/;}' | sort -u
 }
@@ -767,12 +768,13 @@ OWNER_PATHS="/var/lib/jelly-stack/transaction.repaired${NL}/etc/jelly-stack/depl
 HOST_PATHS="$(host_paths "${HOST_SCRIPTS[@]}")"
 
 # Print a problem for each /etc/jelly-stack or /var/lib/jelly-stack file the docs ($2 and on)
-# name that is not among the known paths $1.
+# name that is not among the known paths $1; in the table, a bare name counts too.
 doc_path_problems() {
   local known="$1$NL$OWNER_PATHS" path doc
   shift
   for doc in "$@"; do
-    { grep -oE '/(etc|var/lib)/jelly-stack/[A-Za-z0-9._-]*[A-Za-z0-9_-]' "$doc" || true; } | sort -u |
+    { grep -oE '/(etc|var/lib)/jelly-stack/[A-Za-z0-9._-]*[A-Za-z0-9_-]' "$doc" || true
+      table_paths "$doc" | grep -E '^/(etc|var/lib)/jelly-stack/' || true; } | sort -u |
       while read -r path; do
         grep -qxF -- "$path" <<< "$known" || echo "$doc: $path, which no host script names"
       done
@@ -787,15 +789,18 @@ selftest "options the updater lacks" "$SCRATCH/doc.md: update-release.sh --undo,
   "$(doc_option_problems "$UPDATER" "$SCRATCH/doc.md")"
 selftest "host files no script names" 2 "$(doc_path_problems "$HOST_PATHS" "$SCRATCH/doc.md" | wc -l | tr -d ' ')"
 
-# A table that lists a path, a bare name and a folder; a script that names those, one path in a
-# comment, one temporary file, and two files the table lacks.
+# A table that lists a path, bare names and a folder; a script that names those but one, one path
+# in a comment, one temporary file, and three files the table lacks, in each way to write one.
 printf '%s\n' '| `/etc/jelly-stack/tokens` | Another table |' '## Files on the host' \
-  '| `/etc/jelly-stack/hold`, `skip` | Not `tokens` |' '| `/var/lib/jelly-stack/kept/` | Copies |' \
+  '| `/etc/jelly-stack/hold`, `skip`, `gone` | Not `tokens` |' '| `/var/lib/jelly-stack/kept/` | Copies |' \
   '| `/var/lib/jelly-stack/jelly-stack.state` | State |' '## Logs' > "$SCRATCH/table.md"
-printf '%s\n' '# Not /etc/jelly-stack/comment' 'cat "$ETC_DIR/hold" "$ETC_DIR/skip" "$ETC_DIR/tokens"' \
+printf '%s\n' '# Not /etc/jelly-stack/comment' 'cat "$ETC_DIR/hold" "$ETC_DIR/skip" "$ETC_DIR"/tokens "${STATE_DIR}/seen"' \
   'cp a "$STATE_DIR/kept/a"; mv "$STATE_DIR/.new" "$STATE_DIR/$COMPONENT.state"' > "$SCRATCH/table.sh"
-selftest "host files the table lacks" "/etc/jelly-stack/tokens /var/lib/jelly-stack/image-backup.state " \
+selftest "host files the table lacks" "/etc/jelly-stack/tokens /var/lib/jelly-stack/image-backup.state /var/lib/jelly-stack/seen " \
   "$(table_path_problems "$SCRATCH/table.md" "$SCRATCH/table.sh" | sed 's/.* lacks \([^,]*\),.*/\1/' | tr '\n' ' ')"
+
+selftest "a bare name in the table no script names" "$SCRATCH/table.md: /etc/jelly-stack/gone, which no host script names" \
+  "$(doc_path_problems "$(host_paths "$SCRATCH/table.sh")" "$SCRATCH/table.md")"
 
 # The checks over the documents $2 and on, against the updater $1 and the host scripts' paths.
 doc_problems() {
@@ -817,6 +822,7 @@ selftest "a document with no match before one with problems" 3 "${#SELF_PROBLEMS
 CHECKS=$(( CHECKS + 1 ))
 (( ${#DOCS[@]} )) || fail "no tracked document to check against the updater"
 (( $(updater_options "$UPDATER" | wc -l) >= 9 )) || fail "$UPDATER: fewer than nine options found; the pattern no longer matches main()"
+[[ -n "$(table_paths "$FILES_DOC")" ]] || fail "$FILES_DOC: no table \"Files on the host\" found"
 while read -r problem; do
   [[ -z "$problem" ]] || fail "$problem"
 done < <(doc_problems "$UPDATER" "${DOCS[@]}"; table_path_problems "$FILES_DOC" "${HOST_SCRIPTS[@]}")

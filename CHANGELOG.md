@@ -10,8 +10,8 @@ names it under `### Migration`.
 
 ### Changed
 
-- The consistency check reads the state files of every host script, not only the updater's, and
-  fails when the table "Files on the host" lacks one.
+- The consistency check reads the state files of every host script, not only the updater's. It
+  fails when the table "Files on the host" lacks one or names one that no script has.
 
 ### Fixed
 
