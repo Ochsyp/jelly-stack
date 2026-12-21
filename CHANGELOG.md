@@ -17,10 +17,10 @@ names it under `### Migration`.
 
 ### Removed
 
-- Ports 8085 (youtube-manager) and 8266 (Tdarr's server) are closed on the home network. The pages of
-  both apps stay at `ytdl.<LAN domain>` and `tdarr.<LAN domain>`, and Tdarr's node connects inside
-  Docker. The consistency check fails when a service other than nginx (80, 443) and Pi-hole (53)
-  publishes a port.
+- Ports 8085 (youtube-manager) and 8266 (Tdarr's server) are closed on the home network. The pages
+  of both apps stay at `ytdl.<LAN domain>` and `tdarr.<LAN domain>`, and Tdarr's node connects
+  inside Docker. The consistency check fails when a service other than nginx (80, 443) and Pi-hole
+  (53) publishes a port.
 
 ### Fixed
 
