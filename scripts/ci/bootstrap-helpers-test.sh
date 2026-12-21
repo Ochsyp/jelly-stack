@@ -57,7 +57,7 @@ expect "loading prints nothing" "$(bash -c '. "$1" 2>&1' _ "$HELPERS")" ""
 . "$HELPERS"
 
 # In C order, so the sort pins it: other locales put G among the lower-case names.
-WANT_FUNCS="G acl_values fw_closed grafana_rules held mask prom_query prom_targets snap_targets stale_mounts substance with_host"
+WANT_FUNCS="G acl_values fw_closed grafana_rules held mask mon_url prom_query prom_ready prom_targets snap_targets stale_mounts substance with_host"
 expect "it defines the runbook's helpers and no others" \
   "$(bash -c '. "$1"; compgen -A function | LC_ALL=C sort | tr "\n" " "' _ "$HELPERS")" "$WANT_FUNCS "
 expect "its work folders" "$WORK $BAK" "$HOME/jelly-bootstrap /root/jelly-bootstrap"
@@ -210,7 +210,7 @@ docker() {
     inspect)
       printf '%s\n' "$*" >> "$SCRATCH/docker-args"
       if [[ "$3" == *NetworkSettings.Networks* ]]; then
-        awk -v c="$4" -v f="$3" '$1 == c && index(f, "\"" $2 "\"") { print $3 }' "$SCRATCH/addresses"
+        awk -v c="$4" -v f="$3" '$1 == c && index(f, "\"" $2 "\"") { print $3 ($4 == "" ? "" : " " $4) }' "$SCRATCH/addresses"
       elif [[ "$3" == *State.Pid* ]]; then
         awk -v c="$4" '$1 == c { print $2 }' "$SCRATCH/containers"
       else
@@ -275,14 +275,30 @@ curl() {
   cat "$SCRATCH/curl-out"
 }
 
+# Neither Grafana nor Prometheus publishes a port, so the helpers read them at their address on
+# the monitoring network, as host/alert-path-watchdog.sh does, and never at 127.0.0.1.
+NO_ADDRESS=': no address on jelly-stack_monitoring (not running, or docker inspect failed)'
+printf '%s\n' 'grafana jelly-stack_monitoring 192.0.2.30' 'grafana jelly-stack_proxy_lan 192.0.2.99' \
+  'prometheus jelly-stack_monitoring 192.0.2.40' > "$SCRATCH/addresses"
+out=$(mon_url prometheus 9090 2>&1); rc=$?
+expect "mon_url: the container's address on the monitoring network" "$out rc=$rc" "http://192.0.2.40:9090 rc=0"
+out=$(mon_url grafana 3000 2>&1); rc=$?
+expect "mon_url: not its address on another network" "$out rc=$rc" "http://192.0.2.30:3000 rc=0"
+out=$(mon_url loki 3100 2>/dev/null); rc=$?
+expect "mon_url: no address prints no URL" "$out rc=$rc" " rc=1"
+expect "mon_url: no address is said on stderr" "$(mon_url loki 3100 2>&1 >/dev/null)" "loki$NO_ADDRESS"
+# An empty address, a stopped container's, can also come as these words, from a newer Docker.
+printf '%s\n' 'loki jelly-stack_monitoring invalid IP' > "$SCRATCH/addresses"
+out=$(mon_url loki 3100 2>&1); rc=$?
+expect "mon_url: a stopped container has no address" "$out rc=$rc" "loki$NO_ADDRESS rc=1"
+
 printf '%s\n' '# HELP grafana_alerting_rule_group_rules The number of rules.' \
   'grafana_alerting_rule_group_rules{rule_group="1;jelly-stack",state="active"} 20' \
   'grafana_alerting_rule_group_rules{rule_group="1;jelly-stack",state="paused"} 8' \
   'grafana_alerting_rule_group_rules_other 99' > "$SCRATCH/curl-out"
-# Grafana publishes no port, so the helper reads /metrics at its address on the monitoring
-# network, as host/alert-path-watchdog.sh does, and never at 127.0.0.1.
 printf '%s\n' 'grafana jelly-stack_monitoring 192.0.2.30' 'grafana jelly-stack_proxy_lan 192.0.2.99' \
   > "$SCRATCH/addresses"
+: > "$SCRATCH/docker-args"
 out=$(grafana_rules); rc=$?
 expect "grafana_rules: the sum over the rule groups" "$out rc=$rc" "28 rc=0"
 expect "grafana_rules: /metrics at Grafana's address on the monitoring network" \
@@ -297,11 +313,66 @@ rm -f -- "$SCRATCH/curl-fail"
 
 : > "$SCRATCH/addresses"
 rm -f -- "$SCRATCH/curl-args"
-out=$(grafana_rules); rc=$?
+out=$(grafana_rules 2>&1); rc=$?
 expect "grafana_rules: no address on the monitoring network" "$out rc=$rc" \
-  "no /metrics: Grafana has no address on jelly-stack_monitoring; count the rules in the UI rc=1"
+  "grafana$NO_ADDRESS
+no /metrics: count the rules in the UI rc=1"
 expect "grafana_rules: no address, no curl" "$([[ -e "$SCRATCH/curl-args" ]] && echo called)" ""
 
+# prom_ready: sleep moves the clock instead of waiting, and counts its calls. At the third
+# call it runs the case's late_start, which stands for a container that comes up late.
+READY='Prometheus Server is Ready.'
+sleep() {
+  SECONDS=$(( SECONDS + $1 ))
+  echo "$1" >> "$SCRATCH/sleeps"
+  if (( $(wc -l < "$SCRATCH/sleeps") == 3 )); then late_start; fi
+}
+late_start() { :; }
+ready_case() {
+  : > "$SCRATCH/sleeps"
+  rm -f -- "$SCRATCH/curl-args"
+  out=$(prom_ready 2>&1); rc=$?
+  waits=$(wc -l < "$SCRATCH/sleeps" | tr -d ' ')
+}
+printf '%s\n' "$READY" > "$SCRATCH/curl-out"
+
+printf '%s\n' 'prometheus jelly-stack_monitoring 192.0.2.40' > "$SCRATCH/addresses"
+ready_case
+expect "prom_ready: answers at once" "$out rc=$rc waits=$waits" "$READY rc=0 waits=0"
+expect "prom_ready: asks /-/ready at Prometheus' address" "$(cat "$SCRATCH/curl-args")" \
+  "-fs -m 5 http://192.0.2.40:9090/-/ready"
+
+: > "$SCRATCH/curl-fail"
+late_start() {
+  rm -f -- "$SCRATCH/curl-fail"
+  printf '%s\n' 'prometheus jelly-stack_monitoring 192.0.2.41' > "$SCRATCH/addresses"
+}
+ready_case
+expect "prom_ready: answers late" "$out rc=$rc waits=$waits" "$READY rc=0 waits=3"
+expect "prom_ready: looks the address up on every try" "$(cat "$SCRATCH/curl-args")" \
+  "-fs -m 5 http://192.0.2.41:9090/-/ready"
+
+late_start() { :; }
+: > "$SCRATCH/curl-fail"
+ready_case
+expect "prom_ready: never answers" "$out rc=$rc waits=$waits" \
+  "STOP: Prometheus was not ready within 5 minutes (http://192.0.2.41:9090) rc=1 waits=60"
+rm -f -- "$SCRATCH/curl-fail"
+
+: > "$SCRATCH/addresses"
+ready_case
+expect "prom_ready: never has an address" "$out rc=$rc waits=$waits" \
+  "STOP: Prometheus was not ready within 5 minutes (prometheus$NO_ADDRESS) rc=1 waits=60"
+expect "prom_ready: no address, no curl" "$([[ -e "$SCRATCH/curl-args" ]] && echo called)" ""
+
+for helper in snap_targets "prom_query up"; do
+  # shellcheck disable=SC2086 # the helper and its argument
+  out=$($helper 2>&1); rc=$?
+  expect "$helper: no address on the monitoring network" "$out rc=$rc" "prometheus$NO_ADDRESS rc=1"
+  expect "$helper: no address, no curl" "$([[ -e "$SCRATCH/curl-args" ]] && echo called)" ""
+done
+
+printf '%s\n' 'prometheus jelly-stack_monitoring 192.0.2.40' > "$SCRATCH/addresses"
 if command -v python3 >/dev/null 2>&1; then
   cat > "$SCRATCH/curl-out" <<'EOF'
 {"status":"success","data":{"activeTargets":[
@@ -311,6 +382,8 @@ if command -v python3 >/dev/null 2>&1; then
 EOF
   want=$(printf '%s\n' "blackbox-http http_2xx https://b.example up" "blackbox-icmp - a.example down")
   expect "snap_targets: the blackbox targets, sorted" "$(snap_targets | tr -d '\r')" "$want"
+  expect "snap_targets: asks at Prometheus' address" "$(cat "$SCRATCH/curl-args")" \
+    "-fsS http://192.0.2.40:9090/api/v1/targets?state=active"
 
   cat > "$SCRATCH/curl-out" <<'EOF'
 {"status":"success","data":{"resultType":"vector","result":[
@@ -320,7 +393,7 @@ EOF
   want=$(printf '%s\n' "instance=n:9100 job=node 1" " 28")
   expect "prom_query: labels, then the value" "$(prom_query 'up{job="node"}' | tr -d '\r')" "$want"
   expect "prom_query: the query is sent URL-encoded" "$(cat "$SCRATCH/curl-args")" \
-    "-fsS --get --data-urlencode query=up{job=\"node\"} http://127.0.0.1:9090/api/v1/query"
+    "-fsS --get --data-urlencode query=up{job=\"node\"} http://192.0.2.40:9090/api/v1/query"
 else
   echo "SKIP  snap_targets and prom_query: no python3"
 fi

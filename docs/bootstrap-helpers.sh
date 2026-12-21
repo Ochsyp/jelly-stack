@@ -90,9 +90,36 @@ prom_targets() {
 # with_host: appends the URL's host to job<TAB>module<TAB>url lines as a fourth field.
 with_host() { awk -F'\t' -v OFS='\t' '{ h = $3; sub(/^[a-z]+:\/\//, "", h); sub(/[\/:?#].*$/, "", h); print $0, h }'; }
 
+# mon_url CONTAINER PORT: http://<address>:PORT, the container's address on the monitoring network,
+# as host/alert-path-watchdog.sh finds it. That network is internal, so a published port would
+# never answer on the host. Without an address it says so on stderr and fails.
+mon_url() {
+  local ip
+  ip=$(sudo docker inspect -f '{{with index .NetworkSettings.Networks "jelly-stack_monitoring"}}{{.IPAddress}}{{end}}' "$1" 2>/dev/null)
+  case "$ip" in
+    [0-9]*) echo "http://$ip:$2" ;;
+    *) echo "$1: no address on jelly-stack_monitoring (not running, or docker inspect failed)" >&2; return 1 ;;
+  esac
+}
+
+# prom_ready: waits up to 5 minutes until Prometheus is ready and prints its answer; says STOP
+# otherwise. It looks the address up on every try, since a recreated container can get another.
+prom_ready() {
+  local end=$((SECONDS + 300)) url answer
+  while :; do
+    if url=$(mon_url prometheus 9090 2>&1) && answer=$(curl -fs -m 5 "$url/-/ready"); then
+      printf '%s\n' "$answer"; return 0
+    fi
+    [ "$SECONDS" -lt "$end" ] || break
+    sleep 5
+  done
+  echo "STOP: Prometheus was not ready within 5 minutes ($url)"; return 1
+}
+
 # snap_targets: the live blackbox targets, as job module instance health.
 snap_targets() {
-  curl -fsS 'http://127.0.0.1:9090/api/v1/targets?state=active' | python3 -I -c '
+  local url; url=$(mon_url prometheus 9090) || return 1
+  curl -fsS "$url/api/v1/targets?state=active" | python3 -I -c '
 import json, sys, urllib.parse as up
 for t in json.load(sys.stdin)["data"]["activeTargets"]:
     job = t["labels"].get("job", "")
@@ -103,20 +130,18 @@ for t in json.load(sys.stdin)["data"]["activeTargets"]:
 
 # prom_query PROMQL: one line per result, labels then value.
 prom_query() {
-  curl -fsS --get --data-urlencode "query=$1" 'http://127.0.0.1:9090/api/v1/query' | python3 -I -c '
+  local url; url=$(mon_url prometheus 9090) || return 1
+  curl -fsS --get --data-urlencode "query=$1" "$url/api/v1/query" | python3 -I -c '
 import json, sys
 for r in json.load(sys.stdin)["data"]["result"]:
     print(" ".join(k + "=" + v for k, v in sorted(r["metric"].items())), r["value"][1])'
 }
 
-# grafana_rules: the number of alert rules Grafana has scheduled, from its own /metrics. Grafana
-# publishes no port and nginx hides that page, so it is read at Grafana's address on the
-# monitoring network, as host/alert-path-watchdog.sh does.
+# grafana_rules: the number of alert rules Grafana has scheduled, from its own /metrics, which
+# nginx hides.
 grafana_rules() {
-  local ip m
-  ip=$(sudo docker inspect -f '{{with index .NetworkSettings.Networks "jelly-stack_monitoring"}}{{.IPAddress}}{{end}}' grafana 2>/dev/null)
-  [ -n "$ip" ] || { echo 'no /metrics: Grafana has no address on jelly-stack_monitoring; count the rules in the UI'; return 1; }
-  m=$(curl -fsS -m 10 "http://$ip:3000/metrics") || { echo 'no /metrics: count the rules in the UI'; return 1; }
+  local url m
+  url=$(mon_url grafana 3000) && m=$(curl -fsS -m 10 "$url/metrics") || { echo 'no /metrics: count the rules in the UI'; return 1; }
   printf '%s\n' "$m" | awk '/^grafana_alerting_rule_group_rules[{ ]/ { s += $NF } END { print s + 0 }'
 }
 

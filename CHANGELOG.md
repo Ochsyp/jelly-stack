@@ -46,6 +46,9 @@ names it under `### Migration`.
 - Grafana's `/metrics` pages no longer answer on the home network: nginx returns 404, and Compose
   no longer publishes port 3000. `grafana_rules` reads them on the monitoring network. The install
   restarts nginx and recreates Grafana; nothing to do by hand.
+- The bootstrap runbook reads Prometheus at its container address; its port 9090 never answered on
+  the host, and Compose no longer publishes it. Two new helpers, `mon_url` and `prom_ready`. The
+  install recreates Prometheus, its data stays; nothing to do by hand.
 
 ## [2.0.2] - 2026-12-19
 
