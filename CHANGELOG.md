@@ -19,6 +19,9 @@ names it under `### Migration`.
 - The Logs dashboard counts and lists the release updater's `[WARN]` lines of the last 7 days,
   which page nobody ([releases, Logs and alerts](docs/releases.md#logs-and-alerts)). The install
   restarts Grafana for the new panels; nothing to do by hand.
+- `sudo /srv/jelly-stack/host/alert-path-watchdog.sh --test-post` sends one TEST line to Discord
+  from the host, without a mention, so a check by hand can prove that path without an outage
+  ([README, Alerts](README.md#alerts)).
 
 ### Changed
 

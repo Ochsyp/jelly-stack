@@ -15,6 +15,12 @@
 # It only reads: it changes nothing in Docker, and runs on during an unfinished install of a
 # release, which must still be heard while Grafana is down. Silent while all answer.
 # scripts/ci/alert-path-watchdog-test.sh tests it.
+#
+#   sudo /srv/jelly-stack/host/alert-path-watchdog.sh              # what cron runs
+#   sudo /srv/jelly-stack/host/alert-path-watchdog.sh --test-post  # one TEST line to Discord
+#
+# --test-post proves by hand that the host reaches Discord: one line without a mention, which
+# says it is a test. It takes no lock, probes nothing and keeps no state.
 # -------------------------------------------------------
 
 # -E (errtrace) so the ERR trap is inherited by functions -- see update-containers.sh.
@@ -122,26 +128,36 @@ webhook() {
   echo "$url"
 }
 
-# Post one line to Discord, straight from the host. The webhook goes to curl on stdin, as a
-# config line, so it is never on a command line, and curl's own messages, which may name it, are
-# dropped: a failure logs only curl's exit status. TEXT holds no quotes or backslashes. The log
-# quotes it without its @here: jelly-stack-cron-error passes an [ERROR] line on to Discord as a
-# warning, and a warning must not ring.
-post() {
-  local text="$1" url rc=0 shown="${1#@here }"
+# Send one line to Discord, straight from the host; on a failure set SEND_RC to curl's exit
+# status, or 0 when there is no webhook to send to, and return 1. Logs nothing. The webhook goes
+# to curl on stdin, as a config line, so it is never on a command line, and curl's own messages,
+# which may name it, are dropped. TEXT holds no quotes or backslashes.
+SEND_RC=0
+send() {
+  local text="$1" url
+  SEND_RC=0
   url="$(webhook)"
-  if [[ ! "$url" =~ ^https://[^[:space:]\"\\]+$ ]]; then
+  [[ "$url" =~ ^https://[^[:space:]\"\\]+$ ]] || return 1
+  printf 'url = "%s"\n' "$url" | curl -fsS -m "$POST_TIMEOUT" --noproxy '*' -K - \
+    -H 'Content-Type: application/json' --data-binary "{\"content\":\"$text\"}" \
+    >/dev/null 2>&1 || SEND_RC=$?
+  (( SEND_RC == 0 ))
+}
+
+# Post one line and log the outcome; a failure logs only curl's exit status. The log quotes it
+# without its @here: jelly-stack-cron-error passes an [ERROR] line on to Discord as a warning,
+# and a warning must not ring.
+post() {
+  local shown="${1#@here }"
+  if send "$1"; then
+    success "Posted to Discord: $shown"
+  elif (( SEND_RC )); then
+    error "Could not post to Discord (curl exit $SEND_RC). Not sent: $shown"
+    return 1
+  else
     error "Cannot post to Discord: DISCORD_WEBHOOK_URL in .env is empty or no https address. Not sent: $shown"
     return 1
   fi
-  printf 'url = "%s"\n' "$url" | curl -fsS -m "$POST_TIMEOUT" --noproxy '*' -K - \
-    -H 'Content-Type: application/json' --data-binary "{\"content\":\"$text\"}" \
-    >/dev/null 2>&1 || rc=$?
-  if (( rc )); then
-    error "Could not post to Discord (curl exit $rc). Not sent: $shown"
-    return 1
-  fi
-  success "Posted to Discord: $shown"
 }
 
 # True when Docker answers.
@@ -166,6 +182,38 @@ failed_sends() {
     index($1, name) == 1 && (length($1) == length(name) || substr($1, length(name) + 1, 1) == "{") { s += $NF }
     END { printf "%.0f\n", s }'
 }
+
+# --test-post: one TEST line, before the lock and the state, so a held lock does not stop it and
+# it changes nothing the cron run keeps. Its lines in the terminal are plain. A failure logs a
+# [WARN], never an [ERROR]: a test by hand must not page through jelly-stack-cron-error. Without
+# root the log cannot be written, which must not hide the line that says why.
+log_only() {
+  { printf '%-7s [%s] %s\n' "[$1]" "$(date +'%Y-%m-%d %H:%M:%S')" "$2" >> "$LOGFILE"; } 2>/dev/null || true
+}
+test_failed() {
+  echo "Test post failed: $1" >&2
+  log_only WARN "Test post failed: $1"
+  exit 1
+}
+STEP='ARGS'
+if (( $# )); then
+  if [[ $# != 1 || "$1" != --test-post ]]; then
+    echo 'Usage: alert-path-watchdog.sh [--test-post]' >&2
+    echo '  With no argument, check the alert path, as cron does. With --test-post, send one TEST line to Discord.' >&2
+    exit 64
+  fi
+  STEP='TEST-POST'
+  [[ -r "$ENV_FILE" ]] || test_failed "cannot read $ENV_FILE; run it with sudo."
+  if send "TEST from the host's alert path check, sent by hand with --test-post. No alarm: nothing is down."; then
+    echo 'Test post sent to Discord.'
+    log_only INFO 'Test post sent to Discord.'
+    exit 0
+  elif (( SEND_RC )); then
+    test_failed "curl exit $SEND_RC (a deleted or rotated webhook answers 404 or 401)."
+  else
+    test_failed 'DISCORD_WEBHOOK_URL in .env is empty or no https address.'
+  fi
+fi
 
 # Checked rather than assumed: `flock -n || exit 0` cannot tell a held lock from a missing binary.
 STEP='LOCK'

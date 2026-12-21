@@ -178,6 +178,12 @@ Choose a custom alert with the label `severity` = `critical`: only that one carr
 phone must ring. A test send that fails shows its error there; the failed-sends panel does not
 count it.
 
+To test the host's own path, run `sudo /srv/jelly-stack/host/alert-path-watchdog.sh --test-post`.
+One line that starts with "TEST" and says "No alarm" comes to the channel, and the terminal says
+`Test post sent to Discord.` That proves the host reaches Discord past Grafana and Squid. The line
+carries no `@here`, so it does not show that a real alarm rings the phone; Grafana's test send
+above shows that. A failed test says why on the terminal and pages nobody.
+
 If no daily check came by 10:00:
 
 1. "Last daily check sent" names a time this morning: the rule fired, so the send failed. A test
