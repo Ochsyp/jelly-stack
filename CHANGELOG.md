@@ -14,13 +14,14 @@ names it under `### Migration`.
   fails when the table "Files on the host" lacks one or names one that no script has.
 - nginx also starts while Tdarr is down. It no longer looks up Tdarr's address when it loads its
   configuration.
+- On plain HTTP nginx gives no answer to a name it does not know or to the host's bare address. It
+  showed Bazarr there. Every `<service>.<LAN domain>` name works as before.
 
 ### Removed
 
 - Ports 8085 (youtube-manager) and 8266 (Tdarr's server) are closed on the home network. The pages
   of both apps stay at `ytdl.<LAN domain>` and `tdarr.<LAN domain>`, and Tdarr's node connects
-  inside Docker. The consistency check fails when a service other than nginx (80, 443) and Pi-hole
-  (53) publishes a port.
+  inside Docker.
 
 ### Fixed
 
