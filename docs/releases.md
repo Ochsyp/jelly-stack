@@ -271,7 +271,8 @@ does this for the release it chose. In order:
 While the transaction exists:
 
 - the container update logs an `[ERROR]` and does nothing;
-- the two watchdogs stay silent;
+- the Squid, Pi-hole exporter and mount watchdogs stay silent; the alert path watchdog runs on, so
+  that a Grafana that stays down is still reported;
 - every run of the updater but the nightly one and `--recover` stops with an `[ERROR]`.
 
 ## Rollback
@@ -291,6 +292,10 @@ stops until you repaired the stack (see below).
 No rollback undoes data a container migrated while the new release ran, or what the 05:07
 container update does to `:latest` images. A release that migrates data is a major and is
 installed by hand.
+
+Grafana also keeps the alert rules, contact points and data sources the failed release added: it
+does not delete one because its file no longer names it. A kept rule still runs and can alert; a
+silence in Grafana quiets it until a later release that has the same rule takes it over.
 
 A replaced unit is enabled again only when the install had enabled it; when that fails, it is a
 `[WARN]`, since the stack is back.
@@ -419,6 +424,7 @@ code that checks it.
 | `/var/lib/jelly-stack/seen-tags` | Every verified tag and the object it names |
 | `/var/lib/jelly-stack/notices` | The night each open warning was first raised |
 | `/var/lib/jelly-stack/failed`, `history` | Failed installs, and every record and install |
+| `/var/lib/jelly-stack/alert-path-watchdog/` | The alert path watchdog's state: the parts of an open alarm, the count of failed sends and the day of the last `.env` error |
 | `/var/lib/jelly-stack/preflight-result` | The last preflight: version, outcome and time; `unfinished` while one runs or after one stopped |
 | `/var/lib/jelly-stack/preflight-detail` | The last preflight's problems and tool output; root only |
 | `/var/log/update-release.log` | The log |
