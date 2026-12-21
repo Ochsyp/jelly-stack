@@ -611,7 +611,7 @@ brings only those changes and loses nothing.
 
 Write the list from your host note into `$WORK/import.txt`: one `<blob id> <path>` line for each
 of:
-- the six config files;
+- each config file the release changed, as steps 4.2 to 4.4 and the end of this step show;
 - the five old root scripts;
 - the old root copies of the firewall unit and the crontab.
 
@@ -1711,7 +1711,14 @@ lock as in step 7.3.
 5. **Recreate and restart with the restored files.** Grafana never deletes a provisioned rule
    just because it left the file. So a temporary file first deletes the rules the
    release added; the restored `rules.yaml` brings back `jelly-stack-load-high` by itself. The
-   contact point `discord-heartbeat` stays in Grafana, where nothing uses it any more:
+   contact point `discord-heartbeat` stays in Grafana, where nothing uses it any more.
+
+   Before you run the block:
+   - `$SVC` is the list from step 7.9. In a new shell, or when that step did not run, set it first:
+     `SVC='prometheus squid grafana nginx youtube-manager'`, plus the six media services if step
+     7.9 named them. The restored compose file then has no masks for them. That is the state the
+     host had, and the folder stays root-only.
+   - Tdarr must run: the restored `nginx.conf` looks up its address when nginx starts.
 
    ```bash
    cd /srv/jelly-stack
@@ -1732,12 +1739,6 @@ lock as in step 7.3.
      sudo systemctl restart update-firewall && echo 'restarted'
    fw_closed
    ```
-
-   `$SVC` is the list from step 7.9. In a new shell, set it again:
-   `SVC='prometheus squid grafana nginx youtube-manager'`, plus the six media services if step 7.9
-   named them. The restored compose file then has no masks for them. That is the state the host
-   had, and the folder stays root-only. Tdarr must run: the restored `nginx.conf` looks up its
-   address when nginx starts.
 
    Check: `delete file: written`, `compose: OK`, `Prometheus Server is Ready.`, `restarted` and
    `DOCKER-USER: closed`. A `STOP` line about Prometheus does not end the block, because Squid and

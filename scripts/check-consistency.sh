@@ -648,14 +648,16 @@ while read -r service; do
 done < <(dead_ports docker-compose.yml)
 
 # Print "<service> <entry>" for each entry under a service's `ports` in the Compose file $1. An
-# entry in a form this cannot read is printed as it stands, so it matches no expected port.
+# entry in a form this cannot read is printed as it stands, so it matches no expected port. So is
+# what opens ports in another way: `ports` in a shared block, or the host's own network.
 published_ports() {
   awk -v svc_re="$SERVICE_KEY" '
     function show(entry) { gsub(/["\047 ]/, "", entry); if (entry != "") print svc, entry }
     { sub(/(^| )#.*/, "") }
     /^[^ ]/ { top = $1; on = 0 }
-    top != "services:" { next }
+    top != "services:" { if (/^ +ports:/) print top, "ports"; next }
     $0 ~ svc_re { svc = $1; sub(/:$/, "", svc); on = 0; next }
+    /^    network_mode:.*host/ { print svc, "host-network" }
     /^    ports:/ {
       on = 1; sub(/^    ports:/, ""); gsub(/[][]/, "")
       n = split($0, list, ","); for (i = 1; i <= n; i++) show(list[i])
@@ -689,6 +691,8 @@ services:
     ports:
       - target: 8
         published: 8
+  host-net:
+    network_mode: "host"
   none:
     # ports:
     #   - 9:9
@@ -698,7 +702,7 @@ networks:
   lan:
 EOF
 selftest "published ports" \
-  "block 2:2,block 3:3/udp,flow 5:5,flow 6:6,long-form published:8,long-form target:8,same-indent 7:7" \
+  "block 2:2,block 3:3/udp,flow 5:5,flow 6:6,host-net host-network,long-form published:8,long-form target:8,same-indent 7:7,x-ports: ports" \
   "$(published_ports "$SCRATCH/published.yml" | paste -sd,)"
 
 # A published port answers the whole home network beside nginx, and some of the apps have no login.
