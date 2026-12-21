@@ -202,12 +202,16 @@ sudo() {
 }
 
 # docker ps lists the containers in $SCRATCH/containers ("name pid"); docker inspect prints a
-# container's pid, or its binds from $SCRATCH/mounts ("name source destination").
+# container's pid, its address on the monitoring network from $SCRATCH/addresses ("name
+# network address"), or its binds from $SCRATCH/mounts ("name source destination").
 docker() {
   case "$1" in
     ps) awk '{ print $1 }' "$SCRATCH/containers" ;;
     inspect)
-      if [[ "$3" == *State.Pid* ]]; then
+      printf '%s\n' "$*" >> "$SCRATCH/docker-args"
+      if [[ "$3" == *NetworkSettings.Networks* ]]; then
+        awk -v c="$4" -v f="$3" '$1 == c && index(f, "\"" $2 "\"") { print $3 }' "$SCRATCH/addresses"
+      elif [[ "$3" == *State.Pid* ]]; then
         awk -v c="$4" '$1 == c { print $2 }' "$SCRATCH/containers"
       else
         awk -v c="$4" '$1 == c { print $2, $3 }' "$SCRATCH/mounts"
@@ -275,13 +279,28 @@ printf '%s\n' '# HELP grafana_alerting_rule_group_rules The number of rules.' \
   'grafana_alerting_rule_group_rules{rule_group="1;jelly-stack",state="active"} 20' \
   'grafana_alerting_rule_group_rules{rule_group="1;jelly-stack",state="paused"} 8' \
   'grafana_alerting_rule_group_rules_other 99' > "$SCRATCH/curl-out"
+# Grafana publishes no port, so the helper reads /metrics at its address on the monitoring
+# network, as host/alert-path-watchdog.sh does, and never at 127.0.0.1.
+printf '%s\n' 'grafana jelly-stack_monitoring 192.0.2.30' 'grafana jelly-stack_proxy_lan 192.0.2.99' \
+  > "$SCRATCH/addresses"
 out=$(grafana_rules); rc=$?
 expect "grafana_rules: the sum over the rule groups" "$out rc=$rc" "28 rc=0"
+expect "grafana_rules: /metrics at Grafana's address on the monitoring network" \
+  "$(cat "$SCRATCH/curl-args")" "-fsS -m 10 http://192.0.2.30:3000/metrics"
+expect "grafana_rules: the address comes from docker inspect of grafana" \
+  "$(grep -c 'jelly-stack_monitoring.* grafana$' "$SCRATCH/docker-args")" "1"
 
 : > "$SCRATCH/curl-fail"
 out=$(grafana_rules); rc=$?
 expect "grafana_rules: no /metrics" "$out rc=$rc" "no /metrics: count the rules in the UI rc=1"
 rm -f -- "$SCRATCH/curl-fail"
+
+: > "$SCRATCH/addresses"
+rm -f -- "$SCRATCH/curl-args"
+out=$(grafana_rules); rc=$?
+expect "grafana_rules: no address on the monitoring network" "$out rc=$rc" \
+  "no /metrics: Grafana has no address on jelly-stack_monitoring; count the rules in the UI rc=1"
+expect "grafana_rules: no address, no curl" "$([[ -e "$SCRATCH/curl-args" ]] && echo called)" ""
 
 if command -v python3 >/dev/null 2>&1; then
   cat > "$SCRATCH/curl-out" <<'EOF'

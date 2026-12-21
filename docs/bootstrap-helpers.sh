@@ -109,9 +109,14 @@ for r in json.load(sys.stdin)["data"]["result"]:
     print(" ".join(k + "=" + v for k, v in sorted(r["metric"].items())), r["value"][1])'
 }
 
-# grafana_rules: the number of alert rules Grafana has scheduled, from its own /metrics.
+# grafana_rules: the number of alert rules Grafana has scheduled, from its own /metrics. Grafana
+# publishes no port and nginx hides that page, so it is read at Grafana's address on the
+# monitoring network, as host/alert-path-watchdog.sh does.
 grafana_rules() {
-  local m; m=$(curl -fsS http://127.0.0.1:3000/metrics) || { echo 'no /metrics: count the rules in the UI'; return 1; }
+  local ip m
+  ip=$(sudo docker inspect -f '{{with index .NetworkSettings.Networks "jelly-stack_monitoring"}}{{.IPAddress}}{{end}}' grafana 2>/dev/null)
+  [ -n "$ip" ] || { echo 'no /metrics: Grafana has no address on jelly-stack_monitoring; count the rules in the UI'; return 1; }
+  m=$(curl -fsS -m 10 "http://$ip:3000/metrics") || { echo 'no /metrics: count the rules in the UI'; return 1; }
   printf '%s\n' "$m" | awk '/^grafana_alerting_rule_group_rules[{ ]/ { s += $NF } END { print s + 0 }'
 }
 

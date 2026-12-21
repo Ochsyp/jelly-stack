@@ -623,10 +623,10 @@ services:
   grafana:
     container_name: grafana
     image: grafana/grafana:latest
+    # No published port: nginx serves Grafana's LAN name, and Prometheus, blackbox-exporter and
+    # the host's checks reach it on the monitoring network.
     networks:
       - monitoring
-    ports:
-      - 3000:3000
     environment:
       - TZ=${TZ}
       - HTTP_PROXY=${HTTP_PROXY}
