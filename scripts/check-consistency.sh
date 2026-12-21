@@ -836,6 +836,21 @@ else
   done < <(runbook_helper_problems "$RUNBOOK" "$HELPERS"; runbook_uid_problems "$RUNBOOK" "$RULES_FILE")
 fi
 
+# Step 7.12 expects every rule of the release, and the rollback's delete file names each one the
+# host did not have before the import: Grafana keeps a rule that only leaves the file. This list
+# holds the imported rules the release still has; a rule added later never joins it.
+IMPORTED_RULES="svc-down exporter-down cron-error container-error indexer-failing
+  container-crashloop container-vanished container-unhealthy disk-space cert-expiry cpu-critical
+  memory-critical pihole-disabled app-log-error backup-stale container-update-stale
+  host-update-stale cron-canary internal-cert-expiry promtail-dropped tunnel-down"
+expect_equal "$RUNBOOK: the rule count of step 7.12" \
+  "$(sed -n 's/^- \*\*The rule count is \([0-9]*\).*/\1/p' "$RUNBOOK")" "$RULE_COUNT"
+expect_equal "$RUNBOOK: the rules in the rollback's delete file" \
+  "$( { grep -oE ' uid: jelly-stack-[a-z0-9-]+' "$RUNBOOK" || true; } | awk '{ print $2 }' | sort -u | xargs)" \
+  "$(rule_states "$RULES" | awk -v old="$IMPORTED_RULES" '
+      BEGIN { n = split(old, o); for (i = 1; i <= n; i++) imported["jelly-stack-" o[i]] = 1 }
+      !($1 in imported) { print $1 }' | sort -u | xargs)"
+
 # -------------------------------------------------------
 # The release version. The updater refuses a seal whose commit's VERSION differs from the tag, and
 # the release notes are the CHANGELOG's newest dated section, so the two must name one version.

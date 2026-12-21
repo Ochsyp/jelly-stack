@@ -49,6 +49,9 @@ names it under `### Migration`.
 - The bootstrap runbook reads Prometheus at its container address; its port 9090 never answered on
   the host, and Compose no longer publishes it. Two new helpers, `mon_url` and `prom_ready`. The
   install recreates Prometheus, its data stays; nothing to do by hand.
+- The bootstrap runbook expects what this release prints, no longer 2.0.0's output. It asks for
+  `.env` as `root:root 600`, and its rollback deletes the daily check's rule. The consistency check
+  holds its rule count and that delete list to `rules.yaml`. Nothing changes on the host.
 
 ## [2.0.2] - 2026-12-19
 
