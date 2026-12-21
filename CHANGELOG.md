@@ -14,8 +14,9 @@ names it under `### Migration`.
   fails when the table "Files on the host" lacks one or names one that no script has.
 - nginx also starts while Tdarr is down. It no longer looks up Tdarr's address when it loads its
   configuration.
-- On plain HTTP nginx gives no answer to a name it does not know or to the host's bare address. It
-  showed Bazarr there. Every `<service>.<LAN domain>` name works as before.
+- On plain HTTP nginx gives no answer to an unknown name, to the host's bare address, or to
+  Jellyfin's and Seerr's names, which work over HTTPS only. All of these showed Bazarr. The other
+  `<service>.<LAN domain>` names work as before.
 
 ### Removed
 

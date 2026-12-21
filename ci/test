@@ -135,8 +135,8 @@ step 'nginx -t' nginx_t
 # 404 for /metrics, in each spelling nginx folds to it, for every path below it and for a path
 # with a .. segment. It passes every other path on, and the bootstrap helper grafana_rules still
 # reads /metrics from the host. The stub also takes the other apps' names, where nothing listens,
-# so each known name on port 80 answers at once, most with 502. An unknown name and the bare
-# address get no answer at all, for which curl exits 52.
+# so each known name on port 80 answers at once, most with 502. An unknown name, the bare address
+# and Jellyfin's name, which only port 443 has, get no answer at all, for which curl exits 52.
 nginx_vhosts() {
     local mon=jelly-stack_monitoring lan=nginx-vhosts-ci rc=0 path code body name exit
     local -a names aliases
@@ -144,7 +144,7 @@ nginx_vhosts() {
     mapfile -t names < <(awk '$1 == "listen" { http = ($2 == "80;") }
         $1 == "server_name" && http { sub(/\.\*;$/, "", $2); print $2 }' nginx/conf.d/*.conf)
     (( ${#names[@]} == 10 )) || { echo "nginx/conf.d has ${#names[@]} names on port 80, expected 10"; return 1; }
-    mapfile -t aliases < <(sed -n 's/^ *set $upstream_host \(.*\);$/--network-alias=\1/p' nginx/conf.d/*.conf)
+    mapfile -t aliases < <(sed -n 's/^ *set [$]upstream_host \(.*\);$/--network-alias=\1/p' nginx/conf.d/*.conf)
     cat > "$tmp/grafana-stub.conf" <<'EOF_STUB' || return 1
 server {
     listen 3000;
@@ -183,7 +183,7 @@ EOF_STUB
             code=$(curl -s -m 10 -o /dev/null -w '%{http_code}' -H "Host: $name.ci" http://127.0.0.1:18080/)
             [[ $code != 000 ]] || { echo "the known name $name got no answer"; rc=1; }
         done
-        for name in unknown.ci 127.0.0.1; do
+        for name in unknown.ci 127.0.0.1 jellyfin.ci; do
             code=$(curl -s -m 10 -o /dev/null -w '%{http_code}' -H "Host: $name" http://127.0.0.1:18080/)
             exit=$?
             [[ $exit == 52 ]] || { echo "$name answered $code (curl exit $exit), expected no answer"; rc=1; }
