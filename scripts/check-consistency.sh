@@ -836,6 +836,16 @@ else
   done < <(runbook_helper_problems "$RUNBOOK" "$HELPERS"; runbook_uid_problems "$RUNBOOK" "$RULES_FILE")
 fi
 
+# Step 7.12 expects every rule of the release, and the rollback's delete file names each one the
+# host did not have before the import: Grafana keeps a rule that only leaves the file. IMPORT_RULES
+# counts the imported rules the release still has; lower it when one of them goes.
+IMPORT_RULES=21
+expect_equal "$RUNBOOK: the rule count of step 7.12" \
+  "$(sed -n 's/^- \*\*The rule count is \([0-9]*\).*/\1/p' "$RUNBOOK")" "$RULE_COUNT"
+expect_equal "$RUNBOOK: rules in the rollback's delete file" \
+  "$( { grep -oE ' uid: jelly-stack-[a-z0-9-]+' "$RUNBOOK" || true; } | sort -u | wc -l | tr -d ' ')" \
+  "$(( RULE_COUNT - IMPORT_RULES ))"
+
 # -------------------------------------------------------
 # The release version. The updater refuses a seal whose commit's VERSION differs from the tag, and
 # the release notes are the CHANGELOG's newest dated section, so the two must name one version.

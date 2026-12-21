@@ -29,8 +29,10 @@ Values only this host knows stay in your own host note, never in this repository
 
 - Every block runs in bash on the host, as your normal login user. `sudo` marks each command
   that needs root.
+- Read this runbook at the tag of the release you install: its expected results are that
+  release's.
 - In the commands, `OWNER` stands for the repository's account. `REL` holds the release, for
-  example `v2.0.0`; step 2.3 writes it, with its commit `C`, into a file every later session
+  example `v2.1.0`; step 2.3 writes it, with its commit `C`, into a file every later session
   reads. Read the `### Migration` notes of the release you use first.
 - Steps 1.4 to 2.4 set the shell variables `SSHCMD`, `REL`, `S` and `C`, which only that shell
   keeps. Run them in one session. If it ends, set them again before you go on, as those steps
@@ -335,16 +337,16 @@ If it differs, delete the file and stop.
 
 ```bash
 SSHCMD='ssh -F /dev/null -o IdentitiesOnly=yes -o IdentityFile=/etc/jelly-stack/deploy_key -o UserKnownHostsFile=/etc/jelly-stack/known_hosts -o GlobalKnownHostsFile=/dev/null -o StrictHostKeyChecking=yes -o BatchMode=yes'
-REL=v2.0.0
+REL=vX.Y.Z   # the release you install
 sudo env GIT_SSH_COMMAND="$SSHCMD" git ls-remote --tags "$(cat /etc/jelly-stack/remote)" | grep -E "/$REL(\^\{\})?\$"
 ```
 
-Check: three lines:
-- `refs/tags/seal/v2.0.0`;
-- `refs/tags/seal/v2.0.0^{}`, whose commit equals the one on the next line;
-- `refs/tags/v2.0.0`.
+Check: three lines, with your release for `$REL`:
+- `refs/tags/seal/$REL`;
+- `refs/tags/seal/$REL^{}`, whose commit equals the one on the next line;
+- `refs/tags/$REL`.
 
-A fourth line, `refs/tags/v2.0.0^{}`, appears when the release tag is itself annotated; then
+A fourth line, `refs/tags/$REL^{}`, appears when the release tag is itself annotated; then
 its commit is the one to compare.
 
 A `Permission denied (publickey)` means GitHub does not have the deploy key yet. A
@@ -376,11 +378,11 @@ sudo git -C "$S" show "$C:VERSION"
 Check, line by line:
 1. `Good "git" signature for maintainer with ED25519 key SHA256:` and the fingerprint from step
    1.1.
-2. `object` and the commit of the next lines, `type commit`, `tag seal/v2.0.0`, then the message
-   `jelly-stack v2.0.0`.
+2. `object` and the commit of the next lines, `type commit`, `tag seal/$REL`, then the message
+   `jelly-stack $REL`.
 3. The two `rev-parse` lines print the same commit.
 4. `on main`.
-5. `2.0.0`.
+5. The release's number, without the `v`.
 
 Anything else: stop, and seal nothing new until you know why.
 
@@ -439,7 +441,7 @@ G for-each-ref --format='%(refname)'
 
 Check: `detached`, `HEAD: detached` and `HEAD: the release`. The refs are:
 - `refs/remotes/origin/HEAD` and `refs/remotes/origin/main`;
-- `refs/tags/seal/v2.0.0` and `refs/tags/v2.0.0`;
+- `refs/tags/seal/$REL` and `refs/tags/$REL`;
 - any other tag the repository has.
 
 ### 3.3 Fill the index
@@ -488,11 +490,11 @@ them without `| mask` while nobody else can see the screen, and paste that outpu
 G status --porcelain --untracked-files=all > "$WORK/status.txt"
 echo '== 1'; grep -vE '^( M| D|\?\?) ' "$WORK/status.txt"
 echo '== 2'; awk '$1 == "D" { print $2 }' "$WORK/status.txt" |
-  grep -vE '^(\.editorconfig|\.gitattributes|\.yamllint|CHANGELOG\.md|CONTRIBUTING\.md|LICENSE|README\.md|SECURITY\.md|VERSION|grafana/provisioning/dashboards/community/README\.md|grafana/provisioning/plugins/\.gitkeep)$|^(\.githooks|\.github|docs|examples|host|scripts)/|\.example$'
+  grep -vE '^(\.editorconfig|\.gitattributes|\.gitleaksignore|\.shellcheckrc|\.yamllint|CHANGELOG\.md|CONTRIBUTING\.md|LICENSE|README\.md|SECURITY\.md|VERSION|grafana/provisioning/dashboards/community/README\.md|grafana/provisioning/plugins/\.gitkeep)$|^(\.githooks|\.github|ci|docs|examples|host|scripts)/|\.example$'
 echo '== 3'; awk '$1 == "??" { print $2 }' "$WORK/status.txt" |
   grep -vxE 'crontab|fstab|update-containers\.sh|update-host\.sh|update-firewall\.sh|update-firewall\.service|squid-watchdog\.sh|pihole-exporter-watchdog\.sh|docker-compose\.yml\.before'
 echo '== 4'; awk '$1 == "M" { print $2 }' "$WORK/status.txt" |
-  grep -vxE 'docker-compose\.yml|squid/squid\.conf|prometheus/prometheus\.yml|nginx/conf\.d/(bazarr|grafana|jackett|jellyfin|pihole|prowlarr|qbittorrent|radarr|seerr|sonarr|tdarr|youtube-manager)\.conf|grafana/provisioning/alerting/(mutetimes|rules)\.yaml|grafana/provisioning/dashboards/dashboards\.yml|grafana/provisioning/dashboards/jelly-stack/jelly-stack-(home|logs)\.json|loki/loki-config\.yml|promtail/promtail-config\.yml'
+  grep -vxE 'docker-compose\.yml|squid/squid\.conf|prometheus/prometheus\.yml|nginx/conf\.d/(bazarr|grafana|jackett|jellyfin|pihole|prowlarr|qbittorrent|radarr|seerr|sonarr|tdarr|youtube-manager)\.conf|grafana/provisioning/alerting/(contactpoints|mutetimes|rules)\.yaml|grafana/provisioning/dashboards/dashboards\.yml|grafana/provisioning/dashboards/jelly-stack/jelly-stack-(home|logs)\.json|loki/loki-config\.yml|promtail/promtail-config\.yml'
 echo '== 5'; G ls-files --others --ignored --exclude-standard -- grafana/provisioning nginx/conf.d
 echo '== 6'; G ls-files | while IFS= read -r p; do d=$(dirname "$p")
   while [ "$d" != . ]; do [ -L "$d" ] && echo "SYMLINK PARENT: $d"; d=$(dirname "$d"); done; done | sort -u
@@ -507,7 +509,7 @@ What each section must show:
 
 1. **Nothing.** Any other status code is a type change or a conflict: stop. `T` means a link or a
    folder where the release has a file.
-2. **Nothing.** The `D` lines are files the release adds: docs, CI, examples, `host/`,
+2. **Nothing.** The `D` lines are files the release adds: docs, `ci/`, examples, `host/`,
    `scripts/`, `VERSION` and the `.example` templates. Any other `D` is a config file the release
    has and the host lacks. Read it with `G show HEAD:<path>` and decide whether you want it.
 3. **Nothing.** The expected `??` lines are:
@@ -551,6 +553,7 @@ Check, the release's side (second command): only these.
 - the lines of six `type: bind` blocks with `create_host_path: false`: two Prometheus target
   files, three Squid lists and cloudflared's `config.yml`;
 - `--storage.tsdb.retention.size=10GB`;
+- the YouTube worker's `stop_grace_period: 60s`;
 - if step 0.4 counted 0 masks, the lines of the six `type: tmpfs` blocks over `.image-backup`.
 
 The full diff shows the same, plus comment changes, which are harmless. The last count is 6.
@@ -572,21 +575,31 @@ done
 substance nginx | grep -v 'server_name' | mask
 ```
 
-Check: both print nothing. The release matches each vhost by its prefix (`grafana.*`, `dns.*`,
-`ytdl.*` and so on), so every name the host uses must start with that prefix. A `NO MATCH` name
-would stop reaching its vhost: rename it in Pi-hole's local DNS, or change the repository first.
+Check: the loop prints nothing. The last command prints only nine `+` lines: the three rules in
+`grafana.conf` that answer 404 for Grafana's metrics pages.
 
-### 4.4 Files the release has not changed since the import
+The release matches each vhost by its prefix (`grafana.*`, `dns.*`, `ytdl.*` and so on), so every
+name the host uses must start with that prefix. A `NO MATCH` name would stop reaching its vhost:
+rename it in Pi-hole's local DNS, or change the repository first.
+
+### 4.4 Files the release has not changed since the import, and the contact points
 
 ```bash
-substance nginx/nginx.conf prometheus/blackbox_exporter.yml grafana/provisioning/alerting/contactpoints.yaml \
+substance nginx/nginx.conf prometheus/blackbox_exporter.yml \
   grafana/provisioning/alerting/policies.yaml grafana/provisioning/datasources | mask
+echo '== contact points'
+substance grafana/provisioning/alerting/contactpoints.yaml | mask
 ```
 
-Check: it prints nothing. A file from this list may sit in the `M` list with nothing here: then
-only its comments or its executable bit differ, which is harmless. If `contactpoints.yaml` shows
-a webhook URL on a `-` line, stop: the release reads the webhook from `DISCORD_WEBHOOK_URL` in
-`.env`.
+Check: the first command prints nothing. A file from its list may sit in the `M` list with
+nothing here: then only its comments or its executable bit differ, which is harmless.
+
+The contact points show only:
+- one `-` and one `+` line for the message, which gains `@here` for a critical alert;
+- the eleven `+` lines of the new contact point `discord-heartbeat`.
+
+If they show a webhook URL on a `-` line, stop: the release reads the webhook from
+`DISCORD_WEBHOOK_URL` in `.env`.
 
 ### 4.5 Changed on the host since the import?
 
@@ -648,7 +661,8 @@ Checks:
     first.
 - **The crontab diff,** with `<` for the host's job lines and `>` for the release's:
   - the four script jobs move to `/srv/jelly-stack/host/`, and their `flock` wrappers may differ;
-  - the 04:57 updater line is new;
+  - the 04:57 updater line is new, and so are the lines of `mount-watchdog.sh` and
+    `alert-path-watchdog.sh`, each every 5 minutes;
   - the image-backup line and the heartbeat line do not appear.
 - **Any other `<` line** is either one of the stack's jobs that the host changed (a finding, step
   4.8), or another job that is not the stack's. Step 7.6 keeps every line that is not the stack's.
@@ -730,7 +744,9 @@ Check:
   `sudo cp -p "$BAK/env.before" .env` and redo this block;
 - `value: OK`;
 - the non-empty lines go up by exactly one;
-- both `stat` lines are equal.
+- both `stat` lines are equal, and show `root:root 600` or `root:root 400`. With anything else, run
+  `sudo chown root:root .env && sudo chmod 600 .env`: from step 7.6 on, the alert path watchdog
+  logs an `[ERROR]` a day until it is so, and that pages.
 
 The old compose file ignores the new key.
 
@@ -801,7 +817,7 @@ diff <(awk -F'\t' -v OFS='\t' '$1 ~ /^blackbox-/ { print $1, $2, $3 }' "$WORK/pr
           prom_targets prometheus/targets/blackbox-external.yml blackbox-external
         } | awk -F'\t' -v OFS='\t' '$1 ~ /^blackbox-/ { print $1, $2, $3 }' | sort ) && echo 'probe targets: same set'
 diff <(grep -E '^[[:space:]]*-[[:space:]]*job_name:' prometheus/prometheus.yml | tr -d '\r') \
-     <(grep -E '^[[:space:]]*-[[:space:]]*job_name:' "$WORK/prom.release.yml") && echo 'jobs: same'
+     <(grep -E '^[[:space:]]*-[[:space:]]*job_name:' "$WORK/prom.release.yml")
 diff <(grep -vE '^[[:space:]]*(#|$)' prometheus/prometheus.yml | grep -vE "^[[:space:]]*-[[:space:]]*[\"']?https?://" | tr -d '\r') \
      <(grep -vE '^[[:space:]]*(#|$)' "$WORK/prom.release.yml" | grep -vE "^[[:space:]]*-[[:space:]]*[\"']?https?://")
 install -d "$WORK/promcheck/targets"
@@ -814,10 +830,12 @@ sudo docker run --rm --network none --mount "type=bind,src=$WORK/promcheck,dst=/
 Checks:
 - **No `STOP` line** in the first block. A `STOP` line means a release's files are already on
   disk: stop, and read step 4.8.
-- **`probe targets: same set`** and **`jobs: same`**.
+- **`probe targets: same set`.** Then the second diff prints one job, which is new:
+  `>   - job_name: grafana`.
 - **The third diff shows only these lines.**
   - The `>` side (the release): `scrape_interval: 60s` and `scrape_timeout: 15s`, twice each;
-    `file_sd_configs:`, `- files:` and the two `- targets/....yml` paths.
+    `file_sd_configs:`, `- files:` and the two `- targets/....yml` paths; and the four lines of the
+    `grafana` job, down to `- grafana:3000`.
   - The `<` side (the host): `static_configs:` and `- targets:` lines that only grouped the moved
     URLs.
 
@@ -941,7 +959,8 @@ Check:
 - `stat` prints `regular file`, then `recorded`.
 
 Nothing in Part 7 recreates cloudflared. The 05:07 run does, once, because its mount changed: the
-tunnel drops for a few seconds inside the mute window. Part 8 checks it.
+tunnel drops for a few seconds inside the mute window. Part 8 checks it. The same run recreates
+the YouTube worker, for its longer stop time.
 
 ### 5.6 Every host-only path is ignored
 
@@ -980,7 +999,7 @@ later release. With nothing recorded yet, it checks only the release and the hos
 sudo /usr/local/lib/jelly-stack/update-release.sh --preflight "$REL"; echo "exit $?"
 ```
 
-Check: it ends with `jelly-stack: v2.0.0 passed the preflight`, then `exit 0`.
+Check: it ends with `jelly-stack: $REL passed the preflight`, then `exit 0`.
 - **An exit 1** lists one line per problem; `/var/lib/jelly-stack/preflight-detail` holds the
   tool output. Fix each problem, then run it again.
 - **An exit 75** means it waits, for example because Docker did not answer: run it again later.
@@ -1158,9 +1177,9 @@ app data keep their owners.
 
 ```bash
 G ls-files -z | sudo sh -c 'cd /srv/jelly-stack && xargs -0 chown root:root --' && echo 'files: root'
-other=$( { G ls-files --others --exclude-standard -- host scripts docs examples .github .githooks
-           G ls-files --others --ignored --exclude-standard -- host scripts docs examples .github .githooks; } )
-if [ -z "$other" ]; then sudo chown -R root:root host scripts docs examples .github .githooks && echo 'folders: root'
+other=$( { G ls-files --others --exclude-standard -- ci host scripts docs examples .github .githooks
+           G ls-files --others --ignored --exclude-standard -- ci host scripts docs examples .github .githooks; } )
+if [ -z "$other" ]; then sudo chown -R root:root ci host scripts docs examples .github .githooks && echo 'folders: root'
 else printf 'STOP: untracked in a tracked folder: %s\n' "$other"; fi
 sudo find /srv/jelly-stack/host /srv/jelly-stack/scripts /srv/jelly-stack/docs ! -user root
 G ls-files -z | sudo sh -c 'cd /srv/jelly-stack && xargs -0 stat -c %U:%G' | sort | uniq -c
@@ -1378,8 +1397,8 @@ Checks:
 - **`services: same`,** then `10GiB`, Prometheus' word for the `10GB` in the compose file.
 - **The two `GF_SERVER_` lines** show the values from step 5.1.
 - **The provisioning `grep`** prints nothing.
-- **The rule count is 28:** 6 more than in step 7.3. Seven rules are new, and
-  `jelly-stack-load-high` is gone.
+- **The rule count is 29** if step 7.3 counted 22; rules you added yourself come on top. The new
+  ones are those the delete file in "Rollback" names, and `jelly-stack-load-high` is gone.
 - **The cloudflared config** is `OK`, and `cloudflared: untouched`.
 - **Six lines, each `<container> tmpfs ro`,** and the `ls` prints nothing.
 
@@ -1447,9 +1466,9 @@ sudo /usr/local/lib/jelly-stack/update-release.sh --status
 ```
 
 Check:
-- `jelly-stack: recorded v2.0.0 as installed (commit ...)` and `exit 0`;
-- the check ends with `Release check complete: jelly-stack v2.0.0 installed.` and `exit 0`;
-- `--status` names v2.0.0 as installed, and image-backup as switched off.
+- `jelly-stack: recorded $REL as installed (commit ...)` and `exit 0`;
+- the check ends with `Release check complete: jelly-stack $REL installed.` and `exit 0`;
+- `--status` names `$REL` as installed, and image-backup as switched off.
 
 The check's completion line reaches Loki and ends `jelly-stack-release-check-stale`, which has
 fired since step 7.9 loaded the new rules.
@@ -1459,6 +1478,9 @@ fired since step 7.9 loaded the new rules.
 When Alerting shows no firing rule other than those you wrote down in step 7.3, expire the
 silence. Check: in the next 15 minutes, no notification arrives for any other rule. If something
 fires, read the alert before you do anything else.
+
+"Alerts work: daily check" is the exception. It fires every day from 07:00 to 08:00 UTC, and its
+one quiet line in Discord is good news.
 
 ## Part 8. The next morning (after 07:00)
 
@@ -1483,7 +1505,7 @@ fw_closed
 Checks:
 - **The backup line** carries today's date, from the 03:00 run.
 - **The last updater line** is today's 04:57
-  `Release check complete: jelly-stack v2.0.0 installed.`, with no `[ERROR]` or `[WARN]` line
+  `Release check complete: jelly-stack $REL installed.`, with no `[ERROR]` or `[WARN]` line
   from today.
 - **The container and host updates:** the last `update-containers` line is
   `Jelly Stack update complete.` from today's 05:07 run, and no `[ERROR]` line is from today. The
@@ -1497,8 +1519,8 @@ Checks:
   (`StartedAt` is in UTC), which recreated it with the release's mount. The tunnel count is 4.
 - **`DOCKER-USER: closed`** and **`OUTPUT chains: as before`:** the 05:07 run rewrote the
   firewall too. Run your host note's checks for the VPN and its kill switch.
-- **In Grafana,** no rule fires other than those you wrote down in step 7.3, and
-  `jelly-stack-release-check-stale` is Normal.
+- **In Grafana,** no rule fires other than those you wrote down in step 7.3 and, from 07:00 to
+  08:00 UTC, the daily check. `jelly-stack-release-check-stale` is Normal.
 
 Then change the API keys of Prowlarr, Radarr and Sonarr (in each: Settings, General, API Key).
 Promtail hides keys in the logs now, but Loki keeps older lines for 30 days. Update every
@@ -1682,8 +1704,9 @@ lock as in step 7.3.
    the mounts unit's line each say it is not found, or `disabled`.
 
 5. **Recreate and restart with the restored files.** Grafana never deletes a provisioned rule
-   just because it left the file. So a temporary file first deletes the seven rules the release
-   added; the restored `rules.yaml` brings back `jelly-stack-load-high` by itself:
+   just because it left the file. So a temporary file first deletes the rules the
+   release added; the restored `rules.yaml` brings back `jelly-stack-load-high` by itself. The
+   contact point `discord-heartbeat` stays in Grafana, where nothing uses it any more:
 
    ```bash
    cd /srv/jelly-stack
@@ -1691,7 +1714,7 @@ lock as in step 7.3.
      '  - orgId: 1' '    uid: jelly-stack-mount-missing' '  - orgId: 1' '    uid: jelly-stack-disk-forecast' \
      '  - orgId: 1' '    uid: jelly-stack-container-critical' '  - orgId: 1' '    uid: jelly-stack-container-logs-absent' \
      '  - orgId: 1' '    uid: jelly-stack-tunnel-config-changed' '  - orgId: 1' '    uid: jelly-stack-disk-busy' \
-     '  - orgId: 1' '    uid: jelly-stack-release-check-stale' |
+     '  - orgId: 1' '    uid: jelly-stack-release-check-stale' '  - orgId: 1' '    uid: jelly-stack-alerts-heartbeat' |
      sudo tee grafana/provisioning/alerting/zz-rollback.yaml >/dev/null && echo 'delete file: written'
    fw=$(sudo cat /var/log/update-firewall.log | wc -l)
    held && sudo docker compose config -q && echo 'compose: OK' &&
@@ -1747,9 +1770,10 @@ Keep `.git` if you want to try again; it changes nothing that runs.
 1. Move `.git` and `.gitignore` aside as "Before step 7.4" says, if they are still there.
 2. Run step 0.4 for the stack's state. Its `ls` now also names what the first attempt left:
    - `/etc/jelly-stack`, with `hold` in it after a rollback from step 7.4 on;
-   - `/usr/local/lib/jelly-stack`.
+   - `/usr/local/lib/jelly-stack`;
+   - `/var/lib/jelly-stack`, which the preflight or the alert path watchdog may have made again.
 
-   Both are expected.
+   All are expected.
 3. Start again at step 1.4. Step 2.4 installs the updater again.
 4. Before step 7.15, remove the hold with `sudo rm /etc/jelly-stack/hold`.
 
@@ -1760,8 +1784,8 @@ apply.
 To undo the bootstrap completely, after the files are restored:
 - move `.git` and `.gitignore` aside, and give the folder back to its owner, as "Before step
   7.4" says;
-- leave the other files the checkout added (`host/`, `scripts/`, `docs/`, `examples/` and the
-  `.example` templates), which do nothing, or remove them later.
+- leave the other files the checkout added (`ci/`, `host/`, `scripts/`, `docs/`, `examples/` and
+  the `.example` templates), which do nothing, or remove them later.
 
 The last resort is a disk image of the system disk. `/mnt/media/.image-backup/pi.img` holds the
 system from before the bootstrap only until the first 03:00 run after step 7.4. From then on, the
