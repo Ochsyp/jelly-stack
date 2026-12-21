@@ -1490,7 +1490,7 @@ sudo grep -E 'Release check complete|^\[(ERROR|WARN)' /var/log/update-release.lo
 grep -E 'Jelly Stack update complete|^\[ERROR\]' /var/log/update-containers.log | tail -n 3
 grep -E 'Host update complete|^\[ERROR\]' /var/log/update-host.log | tail -n 3
 sudo grep -E '^\[(ERROR|WARN)' /var/log/update-firewall.log | tail -n 5
-sudo tail -n 3 /var/log/squid-watchdog.log /var/log/pihole-exporter-watchdog.log
+sudo tail -n 3 /var/log/*-watchdog.log
 stale_mounts
 G status --porcelain
 { prom_query 'up == 0' && prom_query 'probe_success == 0' || echo 'STOP: no answer from Prometheus'; } | sort | diff "$WORK/down.before" - && echo 'failures: as before'
@@ -1511,7 +1511,9 @@ Checks:
   `Jelly Stack update complete.` from today's 05:07 run, and no `[ERROR]` line is from today. The
   same goes for `Host update complete.` from 06:00.
 - **No firewall `[ERROR]` or `[WARN]` line** is from after the bootstrap.
-- **The watchdog logs** have no entry from after the bootstrap; they write only when they act.
+- **The watchdog logs** have no entry from after the bootstrap; they write only when they act. A
+  watchdog without a log yet has never acted. One exception: `alert-path-watchdog.log` may say that
+  a part `does not answer from the host` during the 05:07 or 06:00 run, and then `answers again`.
 - **`stale_mounts`** prints nothing, and the failure line prints `failures: as before`, or only
   `<` lines.
 - **The status** shows only the `??` lines from step 7.4. The rule count matches step 7.12.
@@ -1771,7 +1773,7 @@ Keep `.git` if you want to try again; it changes nothing that runs.
 2. Run step 0.4 for the stack's state. Its `ls` now also names what the first attempt left:
    - `/etc/jelly-stack`, with `hold` in it after a rollback from step 7.4 on;
    - `/usr/local/lib/jelly-stack`;
-   - `/var/lib/jelly-stack`, which the preflight or the alert path watchdog may have made again.
+   - `/var/lib/jelly-stack`, which the preflight or the alert path watchdog made.
 
    All are expected.
 3. Start again at step 1.4. Step 2.4 installs the updater again.
