@@ -47,7 +47,8 @@ trap cleanup EXIT
 # (fail the Nth insert into DOCKER-USER), signal_insert ("N SIG": signal the script right after
 # the Nth insert), fail_delete (fail the Nth delete from DOCKER-USER) and output_change (a rule
 # that another tool adds to OUTPUT right after the first insert, as Docker changes its own
-# chains while a run is under way).
+# chains while a run is under way). When a file trace exists, the IPv4 DOCKER-USER chain is added
+# to it after every change, each copy closed by a line "--".
 cat > "$BIN/iptables" <<'EOF'
 #!/bin/bash
 st="$FW_STATE"
@@ -85,6 +86,7 @@ save() {
   if (( was_closed )) && ! closed; then
     printf 'v%s %s %s %s\n' "$fam" "$op" "$chain" "${spec[*]}" >> "$st/violations"
   fi
+  if (( watched )) && [[ -e "$st/trace" ]]; then printf '%s\n' "${lines[@]}" -- >> "$st/trace"; fi
 }
 
 case "$op" in
@@ -483,6 +485,50 @@ expect_never_opened() {
 expect_untouched() {
   ! grep -qE '^v4 -(A|I|D|F) DOCKER-USER' "$FW_STATE/calls" || fail 'the run changed DOCKER-USER'
 }
+# What the chains in file $1 (one, or several that each end in a line "--") do with the first
+# packet from $2 to $3, protocol $4, port $5: one verdict per chain. RETURN means no rule matched,
+# so Docker's own rules let the packet through. The conntrack rule never matches a first packet,
+# and no source used here is in the Cloudflare set.
+verdicts() {
+  awk -v src="$2" -v dst="$3" -v proto="$4" -v port="$5" '
+    function num(ip,  o) { split(ip, o, "."); return ((o[1] * 256 + o[2]) * 256 + o[3]) * 256 + o[4] }
+    function inside(ip, range,  r, size) {
+      split(range "/32", r, "/")
+      size = 2 ^ (32 - r[2])
+      return int(num(ip) / size) == int(num(r[1]) / size)
+    }
+    $0 == "--" { print (done ? done : "RETURN"); done = ""; open = 0; next }
+    { open = 1 }
+    done { next }
+    {
+      hit = 1
+      for (i = 3; i < NF; i += 2) {
+        if ($i == "-s") hit = hit && inside(src, $(i + 1))
+        else if ($i == "-d") hit = hit && inside(dst, $(i + 1))
+        else if ($i == "-p") hit = hit && $(i + 1) == proto
+        else if ($i == "--dport") hit = hit && $(i + 1) == port
+        else if ($i == "-m") hit = 0
+        else if ($i == "-j") { if (hit) done = $(i + 1) }
+        else if (hit) { done = "UNKNOWN-" $i }
+      }
+    }
+    END { if (open) print (done ? done : "RETURN") }' "$1"
+}
+expect_verdict() {
+  local got
+  got="$(verdicts "$FW_STATE/v4.DOCKER-USER" "$2" "$3" "$4" "$5")"
+  [[ "$got" == "$1" ]] || fail "$2 to $3 $4/$5: $got, expected $1"
+}
+# The address just before the range $1 (such as 10/8), its first, its last and the one after it.
+range_edges() {
+  local base size a=0 b=0 n
+  IFS=./ read -r a b _ <<< "${1%/*}.0.0"
+  base=$(( (a << 24) + (b << 16) ))
+  size=$(( 1 << (32 - ${1#*/}) ))
+  for n in $(( base - 1 )) "$base" $(( base + size - 1 )) $(( base + size )); do
+    printf '%d.%d.%d.%d\n' $(( n >> 24 )) $(( n >> 16 & 255 )) $(( n >> 8 & 255 )) $(( n & 255 ))
+  done
+}
 expect_no_snapshot() {
   ! compgen -G "$FW_STATE/jelly-firewall-*" > /dev/null || fail 'the snapshot file was left behind'
 }
@@ -540,6 +586,67 @@ expect_rc 0
 expect_chain "$EXPECTED_RULES" 'the expected rules'
 expect_never_opened
 end
+
+# qBittorrent's address on proxy_lan, and the ranges it must not reach: the three private ones,
+# link-local, and the shared range that VPNs and providers use.
+QBT=198.51.100.15
+PRIVATE_RANGES=(10/8 172.16/12 192.168/16 169.254/16 100.64/10)
+
+# The previous run's rules as they were before qBittorrent's rules named a destination.
+rules_before_private_drops() {
+  previous_rules | awk -v q="$QBT" '!($3 == "-s" && $4 == q && $5 == "-d" && $6 != "127.0.0.11")'
+}
+
+begin 'an update from the rules without them: qBittorrent loses the private ranges for good'
+rules_before_private_drops > "$FW_STATE/v4.DOCKER-USER"
+cp "$FW_STATE/v4.DOCKER-USER" "$FW_STATE/before"
+: > "$FW_STATE/trace"
+run_fw
+expect_rc 0
+expect_chain "$EXPECTED_RULES" 'the expected rules'
+expect_never_opened
+for range in "${PRIVATE_RANGES[@]}"; do
+  mapfile -t edge < <(range_edges "$range")
+  for proto in udp tcp; do
+    [[ "$(verdicts "$FW_STATE/before" "$QBT" "${edge[1]}" "$proto" 445)" == ACCEPT ]] || fail "the old rules already dropped $range"
+    expect_verdict DROP "$QBT" "${edge[1]}" "$proto" 445
+    expect_verdict DROP "$QBT" "${edge[2]}" "$proto" 51413
+    expect_verdict ACCEPT "$QBT" "${edge[0]}" "$proto" 51413
+    expect_verdict ACCEPT "$QBT" "${edge[3]}" "$proto" 51413
+    # After every single change of the run: once dropped, never let through again.
+    verdicts "$FW_STATE/trace" "$QBT" "${edge[1]}" "$proto" 445 |
+      awk '$0 == "DROP" { d = 1; next } d { bad = 1 } END { exit bad || !d }' || fail "a step of the run left $range open to qBittorrent ($proto)"
+  done
+done
+# Its lookups go to Pi-hole, whose real address is a private one, so that rule has to come first.
+dns_line="$(grep -nxF -- "-A DOCKER-USER -s $QBT -d 198.51.100.27 -p udp --dport 53 -j ACCEPT" "$FW_STATE/v4.DOCKER-USER" | cut -d: -f1)"
+drop_line="$(grep -nxF -- "-A DOCKER-USER -s $QBT -d ${PRIVATE_RANGES[0]} -j DROP" "$FW_STATE/v4.DOCKER-USER" | cut -d: -f1)"
+(( ${dns_line:-0} > 0 && ${dns_line:-0} < ${drop_line:-0} )) || fail "the Pi-hole rule (line ${dns_line:-none}) is not above the first DROP (line ${drop_line:-none})"
+# Squid, and what comes in from nginx, Sonarr and Radarr, is treated as before.
+expect_verdict ACCEPT 192.0.2.15 192.0.2.25 tcp 3128
+for client in "192.0.2.26 192.0.2.15" "198.51.100.26 $QBT" "192.0.2.17 192.0.2.15" "192.0.2.18 192.0.2.15"; do
+  read -r src dst <<< "$client"
+  expect_verdict "$(verdicts "$FW_STATE/before" "$src" "$dst" tcp 8080)" "$src" "$dst" tcp 8080
+done
+end
+
+# The insert that writes a rule: four close the chain first, then the rules follow in order.
+insert_of() { echo $(( $(grep -nxF -- "$1" "$EXPECTED_RULES" | cut -d: -f1) + 3 )); }
+
+for rule in "-d 192.168/16 -j DROP" "-p udp -j ACCEPT" "-p tcp -j ACCEPT"; do
+  begin "a run fails at qBittorrent's rule '$rule': restores the old rules"
+  rules_before_private_drops > "$FW_STATE/v4.DOCKER-USER"
+  cp "$FW_STATE/v4.DOCKER-USER" "$FW_STATE/before"
+  insert_of "-A DOCKER-USER -s $QBT $rule" > "$FW_STATE/fail_insert"
+  run_fw
+  expect_failed
+  last="$(grep '^v4 -I DOCKER-USER' "$FW_STATE/calls" | tail -n 1)"
+  [[ "$last" == *" -s $QBT $rule" ]] || fail "the run failed at another rule: $last"
+  expect_chain "$FW_STATE/before" 'the rules before the run'
+  expect_never_opened
+  expect_log 'Restored the ruleset'
+  end
+done
 
 begin 'Squid never listens: changes nothing'
 cp "$EXPECTED_RULES" "$FW_STATE/v4.DOCKER-USER"

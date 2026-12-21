@@ -34,7 +34,8 @@ folder still plays.
   `proxy_lan` is the only bridge with a route out.
 - **Deny-by-default egress.** Containers reach the internet only through Squid's
   allowlist (`squid/squid.conf`), with three direct exceptions:
-  - qBittorrent to trackers and peers (any host, any port);
+  - qBittorrent to trackers and peers (any public address, any port; other devices on the home
+    network are blocked, services on the host itself are not);
   - cloudflared to the Cloudflare edge on 7844;
   - Pi-hole's upstream DNS on 53.
 - **The firewall backs it up.** `update-firewall.sh` enforces it in the IPv4 `DOCKER-USER`
