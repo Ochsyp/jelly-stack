@@ -8,6 +8,17 @@ names it under `### Migration`.
 
 ## [Unreleased]
 
+### Changed
+
+- The consistency check reads the state files of every host script, not only the updater's, and
+  fails when the table "Files on the host" lacks one.
+
+### Fixed
+
+- [docs/releases.md](docs/releases.md) lists the alert path watchdog's state folder and says what
+  Grafana keeps after a rollback. It also names the watchdogs that stay silent during an install,
+  and the one that runs on.
+
 ## [2.1.0] - 2026-12-21
 
 A minor release: the host installs it at night by itself, with nothing to do by hand as long as
