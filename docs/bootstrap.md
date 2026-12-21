@@ -1375,7 +1375,7 @@ sudo docker exec jellyfin ls -A /media/.image-backup
 Checks:
 - **`stale_mounts`** prints nothing.
 - **The status** shows only the `??` lines from step 7.4.
-- **`services: same`,** then `10GB`.
+- **`services: same`,** then `10GiB`, Prometheus' word for the `10GB` in the compose file.
 - **The two `GF_SERVER_` lines** show the values from step 5.1.
 - **The provisioning `grep`** prints nothing.
 - **The rule count is 28:** 6 more than in step 7.3. Seven rules are new, and

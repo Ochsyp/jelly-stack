@@ -219,7 +219,7 @@ EOF_PROM
         expect snap_targets "$(helper snap_targets)" 'blackbox-ci http_2xx localhost:9090 down'
         got=$(curl -fsS "$(helper mon_url prometheus 9090)/api/v1/status/flags" |
             python3 -I -c 'import json, sys; print(json.load(sys.stdin)["data"]["storage.tsdb.retention.size"])')
-        expect 'the flags line of step 7.12' "$got" 10GB
+        expect 'the flags line of step 7.12' "$got" 10GiB
         (( rc == 0 )) || docker logs prometheus 2>&1 | tail -n 20
         docker stop prometheus > /dev/null
         expect 'mon_url of a stopped container' "$(helper mon_url prometheus 9090)" \
