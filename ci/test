@@ -132,8 +132,9 @@ step 'nginx -t' nginx_t
 
 # A stub named grafana, without a published port, on an internal network under the host's name for
 # it; nginx joins that network and one that can publish a port, as on the host. The vhost answers
-# 404 for /metrics, in each spelling nginx folds to it, and for every path below it, and passes
-# every other path on; the bootstrap helper grafana_rules still reads /metrics from the host.
+# 404 for /metrics, in each spelling nginx folds to it, for every path below it and for a path
+# with a .. segment. It passes every other path on, and the bootstrap helper grafana_rules still
+# reads /metrics from the host.
 grafana_vhost() {
     local mon=jelly-stack_monitoring lan=grafana-vhost-ci rc=0 path code body
     certs || return 1
@@ -161,11 +162,11 @@ EOF_STUB
             sleep 1
         done
         for path in /metrics '/metrics?x=1' //metrics /%6Detrics /./metrics /metrics/ /metrics/x \
-            /metrics/plugins/loki; do
+            /metrics/plugins/loki /metrics/plugins/../../loki /metrics/plugins/%2E%2e/..%2Floki; do
             code=$(curl -s --path-as-is -o /dev/null -w '%{http_code}' -H 'Host: grafana.ci' "http://127.0.0.1:18080$path")
             [[ $code == 404 ]] || { echo "$path answered $code, expected 404"; rc=1; }
         done
-        for path in /login /api/health /metricsx; do
+        for path in /login /api/health /metricsx '/d/a..b?from=../c'; do
             body=$(curl -fsS --path-as-is -H 'Host: grafana.ci' "http://127.0.0.1:18080$path")
             [[ $body == "grafana $path" ]] || { echo "$path did not reach the stub: $body"; rc=1; }
         done

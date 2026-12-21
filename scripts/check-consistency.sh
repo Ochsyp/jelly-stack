@@ -576,16 +576,18 @@ expect_equal "host/alert-path-watchdog.sh: FAILED_COUNTER is the panel's counter
 
 # Grafana publishes no port: nginx, blackbox-exporter, Prometheus and the host's checks reach it
 # on the monitoring network. nginx answers 404 for its /metrics page and the plugins' pages below
-# it, which would otherwise reach anyone on the home network who knows Grafana's name.
+# it, also behind a path with .. in it, which would otherwise reach anyone on the home network who
+# knows Grafana's name.
 expect_equal "docker-compose.yml grafana publishes no port" \
   "$(awk -v svc_re="$SERVICE_KEY" '
     $0 ~ svc_re { svc = $1 }
     svc == "grafana:" { seen = 1; if (/^    ports:/) n++ }
     END { if (seen) print (n ? "publishes a port" : "publishes no port") }' docker-compose.yml)" \
   "publishes no port"
-for location in '= /metrics' '^~ /metrics/'; do
-  expect_equal "nginx/conf.d/grafana.conf: location $location answers 404" \
-    "$(awk -v open="    location $location {" '
+for rule in 'location = /metrics' 'location ^~ /metrics/' \
+            'if ($request_uri ~* "^[^?]*(/|%2f)([.]|%2e){2}(/|%2f|[?#]|$)")'; do
+  expect_equal "nginx/conf.d/grafana.conf: $rule answers 404" \
+    "$(awk -v open="    $rule {" '
       $0 == open { f = 1; next } f && /^    \}$/ { exit } f { sub(/^ +/, ""); print }' \
       nginx/conf.d/grafana.conf)" "return 404;"
 done
