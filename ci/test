@@ -134,10 +134,17 @@ step 'nginx -t' nginx_t
 # it; nginx joins that network and one that can publish a port, as on the host. The vhost answers
 # 404 for /metrics, in each spelling nginx folds to it, for every path below it and for a path
 # with a .. segment. It passes every other path on, and the bootstrap helper grafana_rules still
-# reads /metrics from the host.
-grafana_vhost() {
-    local mon=jelly-stack_monitoring lan=grafana-vhost-ci rc=0 path code body
+# reads /metrics from the host. The stub also takes the other apps' names, where nothing listens,
+# so each known name on port 80 answers at once, most with 502. An unknown name, the bare address
+# and Jellyfin's name, which only port 443 has, get no answer at all, for which curl exits 52.
+nginx_vhosts() {
+    local mon=jelly-stack_monitoring lan=nginx-vhosts-ci rc=0 path code body name exit
+    local -a names aliases
     certs || return 1
+    mapfile -t names < <(awk '$1 == "listen" { http = ($2 == "80;") }
+        $1 == "server_name" && http { sub(/\.\*;$/, "", $2); print $2 }' nginx/conf.d/*.conf)
+    (( ${#names[@]} == 10 )) || { echo "nginx/conf.d has ${#names[@]} names on port 80, expected 10"; return 1; }
+    mapfile -t aliases < <(sed -n 's/^ *set [$]upstream_host \(.*\);$/--network-alias=\1/p' nginx/conf.d/*.conf)
     cat > "$tmp/grafana-stub.conf" <<'EOF_STUB' || return 1
 server {
     listen 3000;
@@ -147,7 +154,7 @@ server {
 EOF_STUB
     docker network create --internal "$mon" > /dev/null &&
         docker network create "$lan" > /dev/null &&
-        docker run -d --name grafana --network "$mon" \
+        docker run -d --name grafana --network "$mon" "${aliases[@]}" \
             -v "$tmp/grafana-stub.conf:/etc/nginx/conf.d/default.conf:ro" nginx:1.31.8-alpine > /dev/null &&
         docker run -d --name nginx-vhost-ci --network "$lan" \
             -p 127.0.0.1:18080:80 \
@@ -172,13 +179,22 @@ EOF_STUB
         done
         body=$(bash -c '. docs/bootstrap-helpers.sh; grafana_rules' 2>&1)
         [[ $body == 28 ]] || { echo "grafana_rules printed '$body', expected 28"; rc=1; }
+        for name in "${names[@]}"; do
+            code=$(curl -s -m 10 -o /dev/null -w '%{http_code}' -H "Host: $name.ci" http://127.0.0.1:18080/)
+            [[ $code != 000 ]] || { echo "the known name $name got no answer"; rc=1; }
+        done
+        for name in unknown.ci 127.0.0.1 jellyfin.ci; do
+            code=$(curl -s -m 10 -o /dev/null -w '%{http_code}' -H "Host: $name" http://127.0.0.1:18080/)
+            exit=$?
+            [[ $exit == 52 ]] || { echo "$name answered $code (curl exit $exit), expected no answer"; rc=1; }
+        done
         (( rc == 0 )) || docker logs nginx-vhost-ci 2>&1 | tail -n 20
     fi
     docker rm -f nginx-vhost-ci grafana > /dev/null 2>&1
     docker network rm "$mon" "$lan" > /dev/null 2>&1
     return "$rc"
 }
-step "Grafana's /metrics: 404 through nginx, read on the monitoring network" grafana_vhost
+step "nginx: Grafana's /metrics is 404, and only known names get an answer" nginx_vhosts
 
 # The bootstrap helpers against a real Prometheus without a published port, on an internal network
 # under the host's name for it: prom_ready waits for it, prom_query and snap_targets read a

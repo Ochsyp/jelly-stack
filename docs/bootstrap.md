@@ -579,7 +579,9 @@ substance nginx | grep -v 'server_name' | mask
 
 Check: the loop prints nothing. The last command prints only:
 - nine `-` lines: the `stream` block in `nginx.conf` that passed port 8266 on to Tdarr;
-- nine `+` lines: the three rules in `grafana.conf` that answer 404 for Grafana's metrics pages.
+- thirteen `+` lines: four in `nginx.conf` for the server that leaves unknown names on port 80
+  unanswered, and nine in `grafana.conf` for the three rules that answer 404 for Grafana's metrics
+  pages.
 
 The release matches each vhost by its prefix (`grafana.*`, `dns.*`, `ytdl.*` and so on), so every
 name the host uses must start with that prefix. A `NO MATCH` name would stop reaching its vhost:
