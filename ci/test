@@ -138,7 +138,7 @@ step 'nginx -t' nginx_t
 # so each known name on port 80 answers at once, most with 502. An unknown name, the bare address
 # and Jellyfin's name, which only port 443 has, get no answer at all, for which curl exits 52.
 # The stub's /headers says what arrived: a WebSocket request from the app's own page, or from a
-# client that is no browser, keeps its Connection header; any other request arrives without one.
+# client that sends no Origin, keeps its Connection header; any other request arrives without one.
 nginx_vhosts() {
     local mon=jelly-stack_monitoring lan=nginx-vhosts-ci rc=0 path code body name exit
     local want connection upgrade origin
@@ -206,6 +206,7 @@ EOF_STUB
 |keep-alive||http://grafana.ci
 |close||
 upgrade|Upgrade|websocket|http://grafana.ci
+upgrade|Upgrade|websocket|https://grafana.ci
 upgrade|keep-alive, Upgrade|WebSocket|
 |Upgrade|websocket|http://other.example
 |Upgrade|websocket|http://grafana.ci.example

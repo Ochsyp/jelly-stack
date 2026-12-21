@@ -33,8 +33,8 @@ names it under `### Migration`.
   Grafana keeps after a rollback. It also names the watchdogs that stay silent during an install,
   and the one that runs on.
 - Live updates work through nginx: it passes WebSockets on to the apps, where they failed before.
-  It does so only for an app's own page and for clients that are no browser, not for a page of
-  another site.
+  It does so only for an app's own page and for clients that send no `Origin` header, not for a
+  page of another site.
 
 ## [2.1.0] - 2026-12-21
 
