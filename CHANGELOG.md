@@ -8,18 +8,26 @@ names it under `### Migration`.
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-21
+
+A minor release: the host installs it at night by itself, with nothing to do by hand. The install
+recreates nginx and youtube-manager, so all `<service>.<LAN domain>` pages are away for some
+seconds, and restarts Squid. It rebuilds the firewall, which restarts Seerr.
+
 ### Changed
 
-- The consistency check reads the state files of every host script, not only the updater's. It
-  fails when the table "Files on the host" lacks one or names one that no script has.
-- nginx also starts while Tdarr is down. It no longer looks up Tdarr's address when it loads its
-  configuration.
 - On plain HTTP nginx gives no answer to an unknown name, to the host's bare address, or to
   Jellyfin's and Seerr's names, which work over HTTPS only. All of these showed Bazarr. The other
   `<service>.<LAN domain>` names work as before.
 - The firewall blocks qBittorrent from other devices on the home network, torrent peers there
   included. Public peers and trackers stay open; services on the host itself are not covered. Port
   mapping (UPnP, NAT-PMP) loses nothing: its requests never left Docker's bridge for the router.
+- nginx also starts while Tdarr is down. Squid still needs Tdarr, so an install and `--rollback`
+  wait until it runs ([releases, Rollback](docs/releases.md#rollback)).
+- The release guide says what Grafana keeps after a rollback, which watchdogs stay silent during
+  an install, and where the alert path watchdog keeps its state.
+- The consistency check fails when the release guide's table "Files on the host" and the state
+  files of the host scripts differ. Nothing changes on the host.
 
 ### Removed
 
@@ -29,9 +37,6 @@ names it under `### Migration`.
 
 ### Fixed
 
-- [docs/releases.md](docs/releases.md) lists the alert path watchdog's state folder and says what
-  Grafana keeps after a rollback. It also names the watchdogs that stay silent during an install,
-  and the one that runs on.
 - Live updates work through nginx: it passes WebSockets on to the apps, where they failed before.
   It does so only for an app's own page and for clients that send no `Origin` header, not for a
   page of another site.
@@ -559,7 +564,8 @@ Compared with the files the host runs now:
   whole and no new finding comes from it. Its sample addresses move from private ranges to the
   documentation ranges.
 
-[Unreleased]: https://github.com/Ochsyp/jelly-stack/compare/v2.1.0...HEAD
+[Unreleased]: https://github.com/Ochsyp/jelly-stack/compare/v2.2.0...HEAD
+[2.2.0]: https://github.com/Ochsyp/jelly-stack/compare/v2.1.0...v2.2.0
 [2.1.0]: https://github.com/Ochsyp/jelly-stack/compare/v2.0.2...v2.1.0
 [2.0.2]: https://github.com/Ochsyp/jelly-stack/compare/v2.0.1...v2.0.2
 [2.0.1]: https://github.com/Ochsyp/jelly-stack/compare/v2.0.0...v2.0.1

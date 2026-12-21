@@ -289,6 +289,14 @@ release goes on the failed list, unless Docker did not answer when the install t
 When the rollback's own gate fails, the log says `the stack needs manual repair`, the transaction stays, and every run
 stops until you repaired the stack (see below).
 
+Squid does not start while a container its config names is stopped, such as Tdarr. In releases up
+to 2.1.0 nginx needs Tdarr too. So a rollback needs them running:
+
+- `--rollback` checks this first. It ends with the `[WARN]` `container tdarr is not running` and
+  exit 75, and changes nothing. Run `sudo docker start tdarr`, then try again.
+- When such a container stops while an install runs, the rollback fails too, and "Manual repair"
+  below applies.
+
 No rollback undoes data a container migrated while the new release ran, or what the 05:07
 container update does to `:latest` images. A release that migrates data is a major and is
 installed by hand.
@@ -322,15 +330,22 @@ hand.
 
 When a rollback failed, look at `/var/lib/jelly-stack/apply-detail` and the `[WARN]` lines of the
 night, and bring the stack back to the release `--status` names. The line `dir=` in
-`/var/lib/jelly-stack/transaction` names the folder that holds what a repair needs:
+`/var/lib/jelly-stack/transaction` names the folder that holds what a repair needs. Copy out what
+you need first, since the next install deletes that folder:
 
 - `host-old/`: the cron and unit files the install replaced;
 - `carry/`: the host-only files it carried across;
 - `uncarry/`: the host copies it moved aside.
 
-Copy out what you need first: the
-next install deletes that folder. Then `sudo update-release.sh --health` must pass, and you move
-the transaction aside:
+When Squid or nginx is down because a container it needs is stopped (see "Rollback"):
+
+1. `sudo docker start tdarr`, or the name of that container, prints the name.
+2. `sudo docker restart nginx squid` prints both names.
+3. `sudo /srv/jelly-stack/host/update-firewall.sh` rebuilds the rules for the new addresses. It
+   prints no `[ERROR]`.
+
+At the end `sudo /usr/local/lib/jelly-stack/update-release.sh --health` must pass. Then move the
+transaction aside:
 `sudo mv /var/lib/jelly-stack/transaction /var/lib/jelly-stack/transaction.repaired`. The last
 resort is the image the 03:00 backup took the same night.
 
