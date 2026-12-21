@@ -130,22 +130,31 @@ nginx_t() {
 }
 step 'nginx -t' nginx_t
 
-# The Grafana vhost answers 404 for /metrics in each spelling nginx folds to it, and passes every
-# other path on. A stub named grafana on a Docker network, as on the host, echoes the path it got.
+# A stub named grafana, without a published port, on an internal network under the host's name for
+# it; nginx joins that network and one that can publish a port, as on the host. The vhost answers
+# 404 for /metrics in each spelling nginx folds to it and passes every other path on, and the
+# bootstrap helper grafana_rules still reads /metrics from the host.
 grafana_vhost() {
-    local net=grafana-vhost-ci rc=0 path code body
+    local mon=jelly-stack_monitoring lan=grafana-vhost-ci rc=0 path code body
     certs || return 1
-    printf '%s\n' 'server { listen 3000; location / { return 200 "grafana $request_uri"; } }' \
-        > "$tmp/grafana-stub.conf" || return 1
-    docker network create "$net" > /dev/null || return 1
-    docker run -d --name grafana --network "$net" \
-        -v "$tmp/grafana-stub.conf:/etc/nginx/conf.d/default.conf:ro" nginx:1.31.8-alpine > /dev/null &&
-        docker run -d --name nginx-vhost-ci --network "$net" --add-host tdarr:127.0.0.1 \
+    cat > "$tmp/grafana-stub.conf" <<'EOF_STUB' || return 1
+server {
+    listen 3000;
+    location = /metrics { return 200 "grafana_alerting_rule_group_rules{state=\"active\"} 28\n"; }
+    location / { return 200 "grafana $request_uri"; }
+}
+EOF_STUB
+    docker network create --internal "$mon" > /dev/null &&
+        docker network create "$lan" > /dev/null &&
+        docker run -d --name grafana --network "$mon" \
+            -v "$tmp/grafana-stub.conf:/etc/nginx/conf.d/default.conf:ro" nginx:1.31.8-alpine > /dev/null &&
+        docker run -d --name nginx-vhost-ci --network "$lan" --add-host tdarr:127.0.0.1 \
             -p 127.0.0.1:18080:80 \
             -v "$PWD/nginx/nginx.conf:/etc/nginx/nginx.conf:ro" \
             -v "$PWD/nginx/conf.d:/etc/nginx/conf.d:ro" \
             -v "$tmp/certs:/etc/nginx/certs:ro" \
-            nginx:1.31.8-alpine > /dev/null || rc=1
+            nginx:1.31.8-alpine > /dev/null &&
+        docker network connect "$mon" nginx-vhost-ci || rc=1
     if (( rc == 0 )); then
         for _ in $(seq 30); do
             curl -fsS -H 'Host: grafana.ci' http://127.0.0.1:18080/login > /dev/null 2>&1 && break
@@ -159,13 +168,15 @@ grafana_vhost() {
             body=$(curl -fsS --path-as-is -H 'Host: grafana.ci' "http://127.0.0.1:18080$path")
             [[ $body == "grafana $path" ]] || { echo "$path did not reach the stub: $body"; rc=1; }
         done
+        body=$(bash -c '. docs/bootstrap-helpers.sh; grafana_rules' 2>&1)
+        [[ $body == 28 ]] || { echo "grafana_rules printed '$body', expected 28"; rc=1; }
         (( rc == 0 )) || docker logs nginx-vhost-ci 2>&1 | tail -n 20
     fi
     docker rm -f nginx-vhost-ci grafana > /dev/null 2>&1
-    docker network rm "$net" > /dev/null
+    docker network rm "$mon" "$lan" > /dev/null 2>&1
     return "$rc"
 }
-step "Grafana's vhost: /metrics answers 404, other paths reach Grafana" grafana_vhost
+step "Grafana's /metrics: 404 through nginx, read on the monitoring network" grafana_vhost
 
 # Squid resolves `src <container>` ACLs while parsing, so every such name gets a stub address,
 # and each host-only ACL file is stood in by its .example. The tag carried the digest of
