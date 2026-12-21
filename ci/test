@@ -112,8 +112,8 @@ promtail_dry_run() {
 }
 step 'promtail pipelines compile (-dry-run)' promtail_dry_run
 
-# Throwaway certificates stand in for the host's, which never leave it. The stream upstream
-# resolves `tdarr` when the config loads, so it gets a stub.
+# Throwaway certificates stand in for the host's, which never leave it. No container's name gets a
+# stub address: nginx must load its config, and so start, while any app behind it is down.
 certs() {
     [[ -s $tmp/certs/jellyfin.crt ]] && return 0
     mkdir -p "$tmp/certs" &&
@@ -122,7 +122,7 @@ certs() {
 }
 nginx_t() {
     certs &&
-        docker run --rm --add-host tdarr:127.0.0.1 \
+        docker run --rm \
             -v "$PWD/nginx/nginx.conf:/etc/nginx/nginx.conf:ro" \
             -v "$PWD/nginx/conf.d:/etc/nginx/conf.d:ro" \
             -v "$tmp/certs:/etc/nginx/certs:ro" \
@@ -149,7 +149,7 @@ EOF_STUB
         docker network create "$lan" > /dev/null &&
         docker run -d --name grafana --network "$mon" \
             -v "$tmp/grafana-stub.conf:/etc/nginx/conf.d/default.conf:ro" nginx:1.31.8-alpine > /dev/null &&
-        docker run -d --name nginx-vhost-ci --network "$lan" --add-host tdarr:127.0.0.1 \
+        docker run -d --name nginx-vhost-ci --network "$lan" \
             -p 127.0.0.1:18080:80 \
             -v "$PWD/nginx/nginx.conf:/etc/nginx/nginx.conf:ro" \
             -v "$PWD/nginx/conf.d:/etc/nginx/conf.d:ro" \

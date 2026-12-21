@@ -494,7 +494,7 @@ echo '== 2'; awk '$1 == "D" { print $2 }' "$WORK/status.txt" |
 echo '== 3'; awk '$1 == "??" { print $2 }' "$WORK/status.txt" |
   grep -vxE 'crontab|fstab|update-containers\.sh|update-host\.sh|update-firewall\.sh|update-firewall\.service|squid-watchdog\.sh|pihole-exporter-watchdog\.sh|docker-compose\.yml\.before'
 echo '== 4'; awk '$1 == "M" { print $2 }' "$WORK/status.txt" |
-  grep -vxE 'docker-compose\.yml|squid/squid\.conf|prometheus/prometheus\.yml|nginx/conf\.d/(bazarr|grafana|jackett|jellyfin|pihole|prowlarr|qbittorrent|radarr|seerr|sonarr|tdarr|youtube-manager)\.conf|grafana/provisioning/alerting/(contactpoints|mutetimes|rules)\.yaml|grafana/provisioning/dashboards/dashboards\.yml|grafana/provisioning/dashboards/jelly-stack/jelly-stack-(home|logs)\.json|loki/loki-config\.yml|promtail/promtail-config\.yml'
+  grep -vxE 'docker-compose\.yml|squid/squid\.conf|prometheus/prometheus\.yml|nginx/nginx\.conf|nginx/conf\.d/(bazarr|grafana|jackett|jellyfin|pihole|prowlarr|qbittorrent|radarr|seerr|sonarr|tdarr|youtube-manager)\.conf|grafana/provisioning/alerting/(contactpoints|mutetimes|rules)\.yaml|grafana/provisioning/dashboards/dashboards\.yml|grafana/provisioning/dashboards/jelly-stack/jelly-stack-(home|logs)\.json|loki/loki-config\.yml|promtail/promtail-config\.yml'
 echo '== 5'; G ls-files --others --ignored --exclude-standard -- grafana/provisioning nginx/conf.d
 echo '== 6'; G ls-files | while IFS= read -r p; do d=$(dirname "$p")
   while [ "$d" != . ]; do [ -L "$d" ] && echo "SYMLINK PARENT: $d"; d=$(dirname "$d"); done; done | sort -u
@@ -546,7 +546,9 @@ Check, the host's side (first command): only these.
 - the short mount `${DOCKERCONFDIR}/cloudflared/config.yml:/etc/cloudflared/config.yml:ro`, which
   the release writes in the long form;
 - Prometheus' `9090:9090` and Grafana's `3000:3000`, each with its `ports:` line. Those ports never
-  answered, so the release publishes neither.
+  answered, so the release publishes neither;
+- youtube-manager's `8085:8080` with its `ports:` line, and nginx's `8266:8266`. Both apps are
+  reached through nginx, by name.
 
 Check, the release's side (second command): only these.
 - those two lines with `${GRAFANA_HOST}`;
@@ -575,8 +577,9 @@ done
 substance nginx | grep -v 'server_name' | mask
 ```
 
-Check: the loop prints nothing. The last command prints only nine `+` lines: the three rules in
-`grafana.conf` that answer 404 for Grafana's metrics pages.
+Check: the loop prints nothing. The last command prints only:
+- nine `-` lines: the `stream` block in `nginx.conf` that passed port 8266 on to Tdarr;
+- nine `+` lines: the three rules in `grafana.conf` that answer 404 for Grafana's metrics pages.
 
 The release matches each vhost by its prefix (`grafana.*`, `dns.*`, `ytdl.*` and so on), so every
 name the host uses must start with that prefix. A `NO MATCH` name would stop reaching its vhost:
@@ -585,7 +588,7 @@ rename it in Pi-hole's local DNS, or change the repository first.
 ### 4.4 Files the release has not changed since the import, and the contact points
 
 ```bash
-substance nginx/nginx.conf prometheus/blackbox_exporter.yml \
+substance prometheus/blackbox_exporter.yml \
   grafana/provisioning/alerting/policies.yaml grafana/provisioning/datasources | mask
 echo '== contact points'
 substance grafana/provisioning/alerting/contactpoints.yaml | mask
@@ -608,7 +611,7 @@ brings only those changes and loses nothing.
 
 Write the list from your host note into `$WORK/import.txt`: one `<blob id> <path>` line for each
 of:
-- the six config files;
+- each config file the release changed, as steps 4.2 to 4.4 and the end of this step show;
 - the five old root scripts;
 - the old root copies of the firewall unit and the crontab.
 
@@ -1297,19 +1300,19 @@ If the script stops with an error before any `Installed` line (a `curl:` error, 
 
 ### 7.9 Recreate what the release changed
 
-Prometheus, Squid and Grafana take new definitions. If step 0.4 counted 0 masks, the six
-services that mount the media disk take their masks too. Then the services that read changed
-files restart.
+Prometheus, Squid, Grafana, nginx and youtube-manager take new definitions. If step 0.4 counted 0
+masks, the six services that mount the media disk take their masks too. Then the services that
+read changed files restart. `--no-build` keeps youtube-manager's image as it is.
 
 ```bash
-SVC='prometheus squid grafana'
+SVC='prometheus squid grafana nginx youtube-manager'
 [ "$(grep -cE 'target: /(data/)?media/\.image-backup$' "$WORK/compose.release.yml")" = 6 ] &&
   [ "$(sudo tar -xzOf "$BAK/pre-checkout.tgz" docker-compose.yml | grep -cE 'target: /(data/)?media/\.image-backup$')" = 0 ] &&
   SVC="$SVC jellyfin tdarr tdarr-node radarr sonarr bazarr"
 echo "$SVC"
 held && sudo docker compose config -q && echo 'compose: OK'
-held && sudo docker compose --dry-run up -d --no-deps $SVC   # optional preview
-held && sudo docker compose up -d --no-deps $SVC && echo 'recreated' &&
+held && sudo docker compose --dry-run up -d --no-deps --no-build --pull never $SVC   # optional preview
+held && sudo docker compose up -d --no-deps --no-build --pull never $SVC && echo 'recreated' &&
   prom_ready &&
   sudo docker restart loki promtail grafana &&
   sudo docker exec nginx nginx -t && sudo docker exec nginx nginx -s reload && echo 'nginx: reloaded'
@@ -1317,15 +1320,15 @@ stale_mounts
 ```
 
 Checks:
-- **The service list** names the three, or the nine when the masks were missing.
+- **The service list** names the five, or the eleven when the masks were missing.
 - **`compose: OK`.** The dry run lists what Compose would do; skip that line if step 0.3 found no
   `--dry-run`.
 - **`recreated`,** then `Prometheus Server is Ready.`. nginx reports that the syntax is ok and
   the test is successful, then `nginx: reloaded`.
 - **A `STOP` line, or a chain that ends before `nginx: reloaded`:** stop, read the error, then fix
   it or roll back. If `held` printed `STOP`, hold the lock again first (step 7.3).
-- **`stale_mounts` prints nothing.** If it names a container (nginx or blackbox-exporter, when
-  their config file changed), run `held && sudo docker restart <name>` and `stale_mounts` again.
+- **`stale_mounts` prints nothing.** If it names a container (blackbox-exporter, when its
+  config file changed), run `held && sudo docker restart <name>` and `stale_mounts` again.
 
 ### 7.10 Restart Squid
 
@@ -1708,7 +1711,14 @@ lock as in step 7.3.
 5. **Recreate and restart with the restored files.** Grafana never deletes a provisioned rule
    just because it left the file. So a temporary file first deletes the rules the
    release added; the restored `rules.yaml` brings back `jelly-stack-load-high` by itself. The
-   contact point `discord-heartbeat` stays in Grafana, where nothing uses it any more:
+   contact point `discord-heartbeat` stays in Grafana, where nothing uses it any more.
+
+   Before you run the block:
+   - `$SVC` is the list from step 7.9. In a new shell, or when that step did not run, set it first:
+     `SVC='prometheus squid grafana nginx youtube-manager'`, plus the six media services if step
+     7.9 named them. The restored compose file then has no masks for them. That is the state the
+     host had, and the folder stays root-only.
+   - Tdarr must run: the restored `nginx.conf` looks up its address when nginx starts.
 
    ```bash
    cd /srv/jelly-stack
@@ -1720,7 +1730,7 @@ lock as in step 7.3.
      sudo tee grafana/provisioning/alerting/zz-rollback.yaml >/dev/null && echo 'delete file: written'
    fw=$(sudo cat /var/log/update-firewall.log | wc -l)
    held && sudo docker compose config -q && echo 'compose: OK' &&
-     sudo docker compose up -d --no-deps $SVC &&
+     sudo docker compose up -d --no-deps --no-build --pull never $SVC &&
      { prom_ready || true; } &&
      sudo docker restart loki promtail grafana nginx blackbox-exporter &&
      sudo docker restart squid &&
@@ -1729,11 +1739,6 @@ lock as in step 7.3.
      sudo systemctl restart update-firewall && echo 'restarted'
    fw_closed
    ```
-
-   `$SVC` is the list from step 7.9. In a new shell, set it again:
-   `SVC='prometheus squid grafana'`, plus the six media services if step 7.9 named them. The
-   restored compose file then has no masks for them. That is the state the host had, and the
-   folder stays root-only.
 
    Check: `delete file: written`, `compose: OK`, `Prometheus Server is Ready.`, `restarted` and
    `DOCKER-USER: closed`. A `STOP` line about Prometheus does not end the block, because Squid and

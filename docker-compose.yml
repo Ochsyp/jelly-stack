@@ -129,8 +129,6 @@ services:
       - ${DOCKERSTORAGEDIR}/media/Videos:/media
       - ${DOCKERSTORAGEDIR}/downloads/youtube:/downloads
       - ${DOCKERCONFDIR}/youtube-manager:/app:delegated
-    ports:
-      - 8085:8080
     # --noproxy so the check never depends on NO_PROXY still listing localhost; /health answers
     # without touching SQLite, so a locked database cannot make the container look dead.
     healthcheck:
@@ -523,7 +521,6 @@ services:
     ports:
       - 80:80
       - 443:443
-      - 8266:8266
     volumes:
       - ${DOCKERCONFDIR}/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
       - ${DOCKERCONFDIR}/nginx/conf.d:/etc/nginx/conf.d:ro

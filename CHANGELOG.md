@@ -12,6 +12,15 @@ names it under `### Migration`.
 
 - The consistency check reads the state files of every host script, not only the updater's. It
   fails when the table "Files on the host" lacks one or names one that no script has.
+- nginx also starts while Tdarr is down. It no longer looks up Tdarr's address when it loads its
+  configuration.
+
+### Removed
+
+- Ports 8085 (youtube-manager) and 8266 (Tdarr's server) are closed on the home network. The pages
+  of both apps stay at `ytdl.<LAN domain>` and `tdarr.<LAN domain>`, and Tdarr's node connects
+  inside Docker. The consistency check fails when a service other than nginx (80, 443) and Pi-hole
+  (53) publishes a port.
 
 ### Fixed
 
