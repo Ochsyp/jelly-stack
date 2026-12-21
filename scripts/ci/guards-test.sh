@@ -29,12 +29,21 @@ case "\$1" in
 esac
 exit 0
 EOF
-printf '#!/bin/bash\nexit 0\n' > "$S/bin/flock"
-printf '#!/bin/bash\nexit 0\n' > "$S/bin/curl"
+# flock and curl: every call is logged, so a case can tell the stub ran and not the real tool.
+for tool in flock curl; do
+  printf '#!/bin/bash\nprintf "%%s\\n" "$*" >> "%s"\nexit 0\n' "$S/$tool.log" > "$S/bin/$tool"
+done
 chmod +x "$S/bin/docker" "$S/bin/flock" "$S/bin/curl"
 
 FAILURES=0
 fail() { echo "FAIL  $CASE: $*"; FAILURES=$(( FAILURES + 1 )); CASE_OK=0; }
+
+# The stubs come first in each copy's own PATH line, also where /usr/sbin is /usr/bin, as on
+# systems with merged sbin: there the line would put the real curl and flock before them.
+PATH_EDIT="s|^PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/sbin:\\\$PATH\$|PATH=$S/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/sbin:\$PATH|"
+stubs_first() {
+  grep -qxF "PATH=$S/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/sbin:\$PATH" "$S/$1" || { echo "FAIL  $1: no PATH line to put the stubs first"; FAILURES=$(( FAILURES + 1 )); }
+}
 
 # A copy of host/SCRIPT with its log, lock, state and transaction paths in the scratch folder.
 # The transaction line is matched whole, so a changed guard fails here.
@@ -42,14 +51,15 @@ copy_of() {
   local script="$1" out="$S/$1"
   sed -e "s|\"/var/log/|\"$S/log/|; s|\"/run/|\"$S/run/|; s|^cd /srv/jelly-stack\$|cd \"$S/stack\"|" \
       -e "s|^TRANSACTION=\"/var/lib/jelly-stack/transaction\"\$|TRANSACTION=\"$S/state/transaction\"|" \
-      "$ROOT/host/$script" > "$out"
+      -e "$PATH_EDIT" "$ROOT/host/$script" > "$out"
+  stubs_first "$script"
   grep -qxF "TRANSACTION=\"$S/state/transaction\"" "$out" || { echo "FAIL  $script: no TRANSACTION line to point at the scratch folder"; FAILURES=$(( FAILURES + 1 )); }
 }
 
 # Run the copy of SCRIPT once, with or without a transaction; RC gets its exit status.
 run_once() {
   local script="$1" with="$2"
-  rm -rf -- "${S:?}/log"/* "${S:?}/run"/* "$S/docker.log" "$S/state/transaction"
+  rm -rf -- "${S:?}/log"/* "${S:?}/run"/* "$S/docker.log" "$S/flock.log" "$S/curl.log" "$S/state/transaction"
   if [[ "$with" == with ]]; then printf 'version=1.1.0\nwas=1.0.0\n' > "$S/state/transaction"; fi
   PATH="$S/bin:$PATH" timeout 60 bash "$S/$script" > "$S/out" 2>&1
   RC=$?
@@ -74,6 +84,11 @@ for script in update-containers.sh squid-watchdog.sh pihole-exporter-watchdog.sh
   CASE="$script without one"; CASE_OK=1
   run_once "$script" without
   [[ -s "$S/docker.log" ]] || fail 'it never reached Docker, so the guard stops it always'
+  # Cron takes the container update's lock, so only that script calls no flock.
+  [[ "$script" == update-containers.sh || -s "$S/flock.log" ]] || fail 'the flock stub never ran, so the real one did'
+  if [[ "$script" == pihole-exporter-watchdog.sh ]]; then
+    grep -qF 'http://running:9617/metrics' "$S/curl.log" 2>/dev/null || fail 'the curl stub never got the probe, so the real curl did'
+  fi
   (( CASE_OK )) && echo "PASS  $CASE"
 done
 
@@ -82,13 +97,14 @@ done
 sed -e "s|\"/var/log/|\"$S/log/|; s|\"/run/|\"$S/run/|" \
     -e "s|^ENV_FILE=\"/srv/jelly-stack/.env\"\$|ENV_FILE=\"$S/stack/.env\"|" \
     -e "s|^STATEDIR=\"/var/lib/jelly-stack/|STATEDIR=\"$S/state/|" \
-    -e "s|^PATH=/usr/local/sbin:|PATH=$S/bin:/usr/local/sbin:|" \
-    "$ROOT/host/alert-path-watchdog.sh" > "$S/alert-path-watchdog.sh"
+    -e "$PATH_EDIT" "$ROOT/host/alert-path-watchdog.sh" > "$S/alert-path-watchdog.sh"
+stubs_first alert-path-watchdog.sh
 for with in with without; do
   CASE="alert-path-watchdog.sh $with an unfinished install"; CASE_OK=1
   run_once alert-path-watchdog.sh "$with"
   [[ "$RC" == 0 ]] || fail "exit status $RC, expected 0"
   [[ -s "$S/docker.log" ]] || fail 'it never asked Docker, so it probed nothing'
+  [[ -s "$S/flock.log" && -s "$S/curl.log" ]] || fail 'the flock or curl stub never ran, so the real one did'
   bad="$(grep -vE '^(info|inspect)( |$)' "$S/docker.log" 2>/dev/null)"
   [[ -z "$bad" ]] || fail "it called docker $bad"
   (( CASE_OK )) && echo "PASS  $CASE"

@@ -39,10 +39,12 @@ if [[ -f "$SCRIPT" ]]; then
       -e "s|^LOCKFILE=\"/run/|LOCKFILE=\"$S/run/|" \
       -e "s|^TRANSACTION=\"/var/lib/jelly-stack/transaction\"\$|TRANSACTION=\"$S/state/transaction\"|" \
       -e "s|^PROC=\"/proc\"\$|PROC=\"$S/proc\"|" \
+      -e "s|^PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/sbin:\\\$PATH\$|PATH=$S/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/sbin:\$PATH|" \
       "$SCRIPT" > "$S/watchdog.sh"
+  # The stubs come first also where /usr/sbin is /usr/bin, as on systems with merged sbin.
   for line in "LOGFILE=\"$S/log/mount-watchdog.log\"" "RESTARTED=\"$S/run/mount-watchdog.restarted\"" \
               "LOCKFILE=\"$S/run/mount-watchdog.lock\"" "TRANSACTION=\"$S/state/transaction\"" \
-              "PROC=\"$S/proc\""; do
+              "PROC=\"$S/proc\"" "PATH=$S/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/sbin:\$PATH"; do
     grep -qxF -- "$line" "$S/watchdog.sh" || fail "host/mount-watchdog.sh has no line to point at the scratch folder: ${line%%=*}"
   done
 else
@@ -72,7 +74,8 @@ case "\$1" in
   *) exit 1 ;;
 esac
 EOF
-printf '#!/bin/bash\nexit 0\n' > "$S/bin/flock"
+# flock: logs every call, so a case can tell the stub ran and not the real one.
+printf '#!/bin/bash\nprintf "%%s\\n" "$*" >> "%s"\nexit 0\n' "$S/flock.log" > "$S/bin/flock"
 chmod +x "$S/bin/docker" "$S/bin/flock"
 
 # The host: the system disk at /, the USB disk and the two loop images on their mount points.
@@ -164,6 +167,7 @@ scene all jellyfin sonarr youtube
 run
 expect_rc 0
 [[ "$(restarts)" == 0 ]] || fail "it restarted $(restarts) container(s)"
+[[ -s "$S/flock.log" ]] || fail 'the flock stub never ran, so the real one did'
 expect_silent
 end
 

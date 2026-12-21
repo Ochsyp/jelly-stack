@@ -33,6 +33,10 @@ names it under `### Migration`.
   with mawk, the awk the Pi runs. The updater and preflight harnesses ran there already. The
   step fails if that awk is not mawk. Nothing changes on the host.
 
+- The guards and mount watchdog tests put their stand-ins first in each script's PATH, so no
+  real curl or flock runs during tests where `/usr/sbin` is `/usr/bin`. Nothing changes on the
+  host.
+
 ### Fixed
 
 - The health gate warns when Docker cannot return Grafana's log. It used to pass in silence,
