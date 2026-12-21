@@ -8,7 +8,8 @@
 # alert path (Grafana, Prometheus, Loki, or Docker under them) that stays down for 20 minutes is
 # posted once, again every 6 hours, and one all-clear follows; Grafana's failed sends are posted
 # when they rise; the webhook never reaches a log or a command line; .env's owner and mode are
-# checked once a day. Also checks the cron line. Needs no root, no Docker and no network.
+# checked once a day; --test-post sends one TEST line and touches nothing else. Also checks the
+# cron line. Needs no root, no Docker and no network; as root it runs one case as nobody.
 # Exits 1 on a failed check.
 #
 #   bash scripts/ci/alert-path-watchdog-test.sh
@@ -408,6 +409,112 @@ touch "$S/down/grafana"
 at 0; at 20
 bad="$(grep -vE '^(info|inspect)( |$)' "$S/docker.log")"
 [[ -z "$bad" ]] || fail "it called docker $bad"
+end
+
+# --test-post, run by hand: its terminal lines go to $S/out and $S/err apart.
+TEST_TEXT='{"content":"TEST from the host'\''s alert path check, sent by hand with --test-post. No alarm: nothing is down."}'
+test_post() {
+  PATH="$S/bin:$PATH" timeout 60 bash "$S/watchdog.sh" "$@" > "$S/out" 2> "$S/err"
+  RC=$?
+}
+# Nothing of the cron run: no Docker, no probe, no state or run folder, no lock asked for.
+untouched() {
+  [[ ! -s "$S/docker.log" ]] || fail "it called docker: $(head -n 1 "$S/docker.log")"
+  [[ ! -f "$S/curl.log" ]] || ! grep -qv -- '--data-binary' "$S/curl.log" ||
+    fail "it probed: $(grep -v -- '--data-binary' "$S/curl.log" | head -n 1)"
+  [[ ! -e "$S/state/alert-path-watchdog" ]] || fail 'it made the state folder'
+  [[ ! -e "$S/run/alert-path-watchdog" ]] || fail 'it made the run folder'
+  [[ ! -e "$S/run/alert-path-watchdog.lock" ]] || fail 'it opened the lock file'
+}
+
+begin '--test-post: one TEST line without a mention, straight out, and nothing else'
+scene
+touch "$S/down/grafana"
+test_post --test-post
+[[ "$RC" == 0 ]] || fail "exit status $RC, expected 0; stderr: $(cat "$S/err")"
+[[ "$(cat "$S/out")" == 'Test post sent to Discord.' ]] || fail "stdout: $(cat "$S/out")"
+[[ ! -s "$S/err" ]] || fail "stderr: $(cat "$S/err")"
+[[ "$(posts)" == 1 ]] || fail "expected one post, got $(posts)"
+[[ "$(last_post)" == "$TEST_TEXT" ]] || fail "the post is: $(last_post)"
+[[ "$(last_post)" != *@here* && "$(last_post)" != *＠* ]] || fail 'the test line carries a mention'
+post_call="$(grep -- '--data-binary' "$S/curl.log")"
+[[ "$post_call" == *'--noproxy *'* ]] || fail 'the post does not pass --noproxy *'
+[[ "$post_call" == *'-K -'* ]] || fail 'the post does not read its config from stdin'
+grep -qF "$WEBHOOK" "$S/curl.log" && fail 'the webhook is on curl'\''s command line'
+grep -qxF "url = \"$WEBHOOK\"" "$S/curl.stdin" 2>/dev/null || fail 'curl did not get the webhook on stdin'
+grep -qF 'secret-token-xyz' "$LOG" "$S/out" "$S/err" && fail 'the webhook is in the log or the output'
+[[ "$(wc -l < "$LOG" 2>/dev/null | tr -d ' ')" == 1 ]] && grep -q '^\[INFO\] .*Test post sent' "$LOG" ||
+  fail "expected one [INFO] line, log: $(cat "$LOG" 2>/dev/null)"
+untouched
+end
+
+begin '--test-post with the lock held: posts anyway'
+scene
+echo 1 > "$S/flock-rc"
+test_post --test-post
+[[ "$RC" == 0 && "$(posts)" == 1 ]] || fail "exit status $RC and $(posts) posts, expected 0 and 1"
+end
+
+begin '--test-post, a failed post: exit 1, one line on stderr, a [WARN] and no [ERROR]'
+scene
+echo 22 > "$S/post-rc"
+test_post --test-post
+[[ "$RC" == 1 ]] || fail "exit status $RC, expected 1"
+[[ "$(cat "$S/err")" == 'Test post failed: curl exit 22 (a deleted or rotated webhook answers 404 or 401).' ]] || fail "stderr: $(cat "$S/err")"
+[[ ! -s "$S/out" ]] || fail "stdout: $(cat "$S/out")"
+[[ "$(errors)" == 0 ]] || fail 'it logged an [ERROR], which pages through jelly-stack-cron-error'
+grep -q '^\[WARN\] .*Test post failed: curl exit 22' "$LOG" || fail "no [WARN] line, log: $(cat "$LOG" 2>/dev/null)"
+grep -qF 'secret-token-xyz' "$LOG" "$S/err" && fail 'the webhook is in the log or the output'
+untouched
+end
+
+begin '--test-post without a webhook: exit 1, no curl call'
+scene
+printf 'TZ=Etc/UTC\nDISCORD_WEBHOOK_URL=\n' > "$S/srv/.env"
+test_post --test-post
+[[ "$RC" == 1 ]] || fail "exit status $RC, expected 1"
+[[ "$(cat "$S/err")" == 'Test post failed: DISCORD_WEBHOOK_URL in .env is empty or no https address.' ]] || fail "stderr: $(cat "$S/err")"
+[[ ! -s "$S/curl.log" ]] || fail 'it called curl'
+[[ "$(errors)" == 0 ]] || fail 'it logged an [ERROR]'
+end
+
+begin '--test-post, .env unreadable: exit 1, names sudo'
+scene
+chmod 000 "$S/srv/.env"
+if (( EUID == 0 )); then
+  # Root reads it anyway: run it as nobody, who reads the copy and the stubs but writes nothing.
+  chmod 755 "$S"
+  PATH="$S/bin:$PATH" timeout 60 runuser -u nobody -- bash "$S/watchdog.sh" --test-post > "$S/out" 2> "$S/err"
+  RC=$?
+else
+  test_post --test-post
+fi
+[[ "$RC" == 1 ]] || fail "exit status $RC, expected 1; stderr: $(cat "$S/err")"
+[[ "$(cat "$S/err")" == "Test post failed: cannot read $S/srv/.env; run it with sudo." ]] || fail "stderr: $(cat "$S/err")"
+[[ ! -s "$S/curl.log" ]] || fail 'it called curl'
+# As nobody it can write no log at all, so the log is read here, not counted.
+grep -q '^\[ERROR\]' "$LOG" 2>/dev/null && fail 'it logged an [ERROR]'
+chmod 600 "$S/srv/.env"
+end
+
+begin 'any other argument: exit 64, usage on stderr, nothing run'
+for args in --test '--test-post extra' --status -h; do
+  scene
+  IFS=' ' read -ra argv <<< "$args"
+  test_post "${argv[@]}"
+  [[ "$RC" == 64 ]] || fail "$args: exit status $RC, expected 64"
+  grep -q '^Usage: .*alert-path-watchdog.sh \[--test-post\]' "$S/err" || fail "$args: no usage on stderr: $(cat "$S/err")"
+  [[ "$(posts)" == 0 && ! -s "$LOG" ]] || fail "$args: it posted or logged"
+  untouched
+done
+end
+
+begin 'no argument: the cron run, as before'
+scene
+touch "$S/down/grafana"
+test_post
+[[ "$RC" == 0 && -s "$S/docker.log" && -d "$S/state/alert-path-watchdog" ]] || fail 'the run without an argument did not probe'
+[[ "$(posts)" == 0 ]] || fail "it posted: $(last_post)"
 end
 
 begin 'cron runs it every 5 minutes as root, under its own lock only'
