@@ -22,10 +22,10 @@ seconds, and restarts Squid. It rebuilds the firewall, which restarts Seerr.
 - The firewall blocks qBittorrent from other devices on the home network, torrent peers there
   included. Public peers and trackers stay open; services on the host itself are not covered. Port
   mapping (UPnP, NAT-PMP) loses nothing: its requests never left Docker's bridge for the router.
-- nginx also starts while Tdarr is down. Squid still needs Tdarr, so an install and `--rollback`
-  wait until it runs ([releases, Rollback](docs/releases.md#rollback)).
-- The release guide says what Grafana keeps after a rollback, which watchdogs stay silent during
-  an install, and where the alert path watchdog keeps its state.
+- nginx also starts while Tdarr is down. Squid still needs Tdarr, so neither an install nor
+  `--rollback` starts while Tdarr is stopped ([releases, Rollback](docs/releases.md#rollback)).
+- The release guide says what a rollback and a repair by hand need, what Grafana keeps after a
+  rollback, and which watchdogs stay silent during an install.
 - The consistency check fails when the release guide's table "Files on the host" and the state
   files of the host scripts differ. Nothing changes on the host.
 

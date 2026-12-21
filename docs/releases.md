@@ -273,7 +273,8 @@ While the transaction exists:
 - the container update logs an `[ERROR]` and does nothing;
 - the Squid, Pi-hole exporter and mount watchdogs stay silent; the alert path watchdog runs on, so
   that a Grafana that stays down is still reported;
-- every run of the updater but the nightly one and `--recover` stops with an `[ERROR]`.
+- every run of the updater but the nightly one, `--recover`, `--health` and `--status` stops with
+  an `[ERROR]`.
 
 ## Rollback
 
@@ -286,8 +287,8 @@ an install. The rollback:
 
 When it passes, the log says `vX.Y.Z failed during STEP; rolled back to vW`, which pages. The
 release goes on the failed list, unless Docker did not answer when the install tried to recreate.
-When the rollback's own gate fails, the log says `the stack needs manual repair`, the transaction stays, and every run
-stops until you repaired the stack (see below).
+When the rollback's own gate fails, the log says `the stack needs manual repair`, the transaction
+stays, and no run installs anything until you repaired the stack (see below).
 
 Squid does not start while a container its config names is stopped, such as Tdarr. In releases up
 to 2.1.0 nginx needs Tdarr too. So a rollback needs them running:
@@ -346,8 +347,9 @@ When Squid or nginx is down because a container it needs is stopped (see "Rollba
 
 At the end `sudo /usr/local/lib/jelly-stack/update-release.sh --health` must pass. Then move the
 transaction aside:
-`sudo mv /var/lib/jelly-stack/transaction /var/lib/jelly-stack/transaction.repaired`. The last
-resort is the image the 03:00 backup took the same night.
+`sudo mv /var/lib/jelly-stack/transaction /var/lib/jelly-stack/transaction.repaired`. The next
+nightly run then installs the release again, unless you add it to the skip list first (see
+"Stopping a release"). The last resort is the image the 03:00 backup took the same night.
 
 ## image-backup
 
