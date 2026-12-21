@@ -76,10 +76,12 @@ promql_rules() {
 # the Pi runs; on this machine they ran with its own awk. podman is taken before Docker, and the
 # image is pulled once. A missing tool or image, or apt failing inside the container (75, as
 # offline), is named, never passed. Under GitHub Actions nothing runs: ci/test runs the same step
-# there.
+# there. In a git worktree .git is a file that names a folder in the main clone, so that clone's
+# git folder is mounted too, read-only and at the same path.
 mawk_harnesses() {
   local runtime line image="" out rc=0 label="host script harnesses on Debian 12, with mawk"
   local -a opts=()
+  local git_dir
   [[ "${GITHUB_ACTIONS:-}" == true ]] && return
   if command -v podman >/dev/null 2>&1; then
     # SELinux would refuse the bind mount; disabling the label for this one container leaves
@@ -106,6 +108,14 @@ mawk_harnesses() {
      ! "$runtime" pull -q "$image" >/dev/null 2>&1; then
     note_skip "the debian:12 image"
     return
+  fi
+  if [[ -f .git ]]; then
+    if ! git_dir="$(git rev-parse --path-format=absolute --git-common-dir)"; then
+      echo "FAIL  $label: git cannot find the git folder that .git names"
+      FAILURES=$(( FAILURES + 1 ))
+      return
+    fi
+    opts+=(-v "$git_dir:$git_dir:ro")
   fi
   out="$("$runtime" run --rm "${opts[@]}" -v "$PWD:/repo:ro" -w /repo "$image" \
     bash scripts/ci/debian-harnesses.sh 2>&1)" || rc=$?

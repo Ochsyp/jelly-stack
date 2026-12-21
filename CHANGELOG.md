@@ -35,6 +35,8 @@ names it under `### Migration`.
 
 ### Fixed
 
+- The local checks' Debian 12 step also works from a git worktree; it mounts the repository's
+  git folder read-only too. Nothing changes on the host.
 - The health gate warns when Docker cannot return Grafana's log. It used to pass in silence,
   without checking Grafana's provisioning. It still passes, without a rollback.
 
