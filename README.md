@@ -46,8 +46,8 @@ folder still plays.
   Cloudflare. The LAN-facing ports bind every host interface and are not filtered by
   `update-firewall.sh`, so this relies on the router not forwarding them.
 - **LAN access through nginx** for the `<service>.<LAN domain>` hosts. Only Jellyfin and Seerr use
-  TLS; the other UIs are plain HTTP. youtube-manager and Tdarr have no authentication,
-  so the LAN must be a trusted network.
+  TLS; the other UIs are plain HTTP, where any other name or the bare address gets no answer.
+  youtube-manager and Tdarr have no authentication, so the LAN must be a trusted network.
 - **Observability.** Prometheus scrapes the exporters and blackbox probes. Promtail ships
   every container and host-script log to Loki, normalising the level for the host scripts
   and most containers; the rest fall back to Loki's own level detection. Grafana
