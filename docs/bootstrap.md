@@ -390,7 +390,7 @@ Anything else: stop, and seal nothing new until you know why.
 sudo git -C "$S" show "$C:docs/bootstrap-helpers.sh" > ~/jelly-bootstrap/helpers.sh
 printf 'REL=%s\nC=%s\n' "$REL" "$C" > ~/jelly-bootstrap/release
 cd /srv/jelly-stack && . ~/jelly-bootstrap/helpers.sh && . ~/jelly-bootstrap/release
-type G acl_values fw_closed grafana_rules held mask prom_query prom_targets snap_targets stale_mounts substance with_host >/dev/null && echo 'helpers: loaded'
+type G acl_values fw_closed grafana_rules held mask mon_url prom_query prom_ready prom_targets snap_targets stale_mounts substance with_host >/dev/null && echo 'helpers: loaded'
 ```
 
 Check: `helpers: loaded`.
@@ -538,11 +538,13 @@ G diff -R -- docker-compose.yml | mask
 G show HEAD:docker-compose.yml | grep -cE 'target: /(data/)?media/\.image-backup$'
 ```
 
-Check, the host's side (first command): only three lines.
+Check, the host's side (first command): only these.
 - `GF_SERVER_DOMAIN=<host>` and `GF_SERVER_ROOT_URL=...`, whose host the release takes from
   `GRAFANA_HOST` in `.env`;
 - the short mount `${DOCKERCONFDIR}/cloudflared/config.yml:/etc/cloudflared/config.yml:ro`, which
-  the release writes in the long form.
+  the release writes in the long form;
+- Prometheus' `9090:9090` and Grafana's `3000:3000`, each with its `ports:` line. Those ports never
+  answered, so the release publishes neither.
 
 Check, the release's side (second command): only these.
 - those two lines with `${GRAFANA_HOST}`;
@@ -1289,8 +1291,7 @@ echo "$SVC"
 held && sudo docker compose config -q && echo 'compose: OK'
 held && sudo docker compose --dry-run up -d --no-deps $SVC   # optional preview
 held && sudo docker compose up -d --no-deps $SVC && echo 'recreated' &&
-  { for i in $(seq 60); do curl -fs http://127.0.0.1:9090/-/ready >/dev/null && break; sleep 5; done
-    curl -fsS http://127.0.0.1:9090/-/ready; } && echo &&
+  prom_ready &&
   sudo docker restart loki promtail grafana &&
   sudo docker exec nginx nginx -t && sudo docker exec nginx nginx -s reload && echo 'nginx: reloaded'
 stale_mounts
@@ -1357,7 +1358,7 @@ off, turn it on before anything else and check again.
 stale_mounts
 G status --porcelain
 sudo docker compose config --services | sort | diff "$WORK/services.before" - && echo 'services: same'
-curl -fsS http://127.0.0.1:9090/api/v1/status/flags |
+curl -fsS "$(mon_url prometheus 9090)/api/v1/status/flags" |
   python3 -I -c 'import json, sys; print(json.load(sys.stdin)["data"]["storage.tsdb.retention.size"])'
 sudo docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' grafana | grep -E '^GF_SERVER_(DOMAIN|ROOT_URL)='
 sudo docker logs --since "$(sudo docker inspect -f '{{.State.StartedAt}}' grafana)" grafana 2>&1 |
@@ -1695,7 +1696,7 @@ lock as in step 7.3.
    fw=$(sudo cat /var/log/update-firewall.log | wc -l)
    held && sudo docker compose config -q && echo 'compose: OK' &&
      sudo docker compose up -d --no-deps $SVC &&
-     { for i in $(seq 60); do curl -fs http://127.0.0.1:9090/-/ready >/dev/null && break; sleep 5; done; } &&
+     { prom_ready || true; } &&
      sudo docker restart loki promtail grafana nginx blackbox-exporter &&
      sudo docker restart squid &&
      { for i in $(seq 24); do [ "$(sudo docker inspect -f '{{.State.Health.Status}}' squid)" = healthy ] && break; sleep 5; done
@@ -1709,10 +1710,14 @@ lock as in step 7.3.
    restored compose file then has no masks for them. That is the state the host had, and the
    folder stays root-only.
 
-   Check: `delete file: written`, `compose: OK`, `restarted` and `DOCKER-USER: closed`. A `STOP`
-   line means Squid did not come back. The firewall keeps its current rules, which drop the
-   recreated containers' traffic. Read `sudo docker logs --tail 50 squid`, get Squid healthy,
-   and only then run `held && sudo systemctl restart update-firewall` and `fw_closed`.
+   Check: `delete file: written`, `compose: OK`, `Prometheus Server is Ready.`, `restarted` and
+   `DOCKER-USER: closed`. A `STOP` line about Prometheus does not end the block, because Squid and
+   the firewall must come back; once it is through, read `sudo docker logs --tail 50 prometheus`.
+
+   A `STOP` line about Squid means Squid did not come back. The firewall keeps its current rules,
+   which drop the recreated containers' traffic. Read `sudo docker logs --tail 50 squid`, get
+   Squid healthy, and only then run `held && sudo systemctl restart update-firewall` and
+   `fw_closed`.
 
    Wait two or three minutes for the probes, then:
 

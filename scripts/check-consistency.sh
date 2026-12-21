@@ -574,6 +574,72 @@ WATCHDOG_COUNTER="$(sed -n 's/^FAILED_COUNTER="\([a-z_]*\)"$/\1/p' host/alert-pa
 expect_equal "host/alert-path-watchdog.sh: FAILED_COUNTER is the panel's counter" \
   "$(grep -oE 'grafana_alerting_[a-z_]+' <<< "$FAILED_EXPR" | sort -u)" "$WATCHDOG_COUNTER"
 
+# Docker publishes a port only for a container on a network that is not internal, so a `ports` on a
+# service whose networks are all internal answers nowhere, and whoever relies on it finds out late.
+# Print each such service of the Compose file $1.
+dead_ports() {
+  awk -v svc_re="$SERVICE_KEY" '
+    /^[^ #]/ { top = $1; svc = ""; key = "" }
+    top == "networks:" && /^  [^ #]/ { net = $1; sub(/:$/, "", net) }
+    top == "networks:" && /^    internal: true/ { internal[net] = 1 }
+    top != "services:" { next }
+    $0 ~ svc_re { svc = $1; sub(/:$/, "", svc); key = ""; next }
+    /^    [^ #]/ { key = $1; if (key == "ports:") ports[svc] = 1; next }
+    key == "networks:" && /^      [^ #]/ { n = ($1 == "-" ? $2 : $1); sub(/:$/, "", n); nets[svc] = nets[svc] " " n }
+    END {
+      for (s in ports) {
+        n = split(nets[s], list, " "); open = (n == 0)
+        for (i = 1; i <= n; i++) if (!(list[i] in internal)) open = 1
+        if (!open) print s
+      }
+    }' "$1" | LC_ALL=C sort
+}
+
+cat > "$SCRATCH/ports.yml" <<'EOF'
+services:
+  list-inside:
+    networks:
+      - inside
+      # a comment
+      - inside_too
+    ports:
+      - 1:1
+  map-inside:
+    ports:
+      - 2:2
+    networks:
+      inside:
+        ipv4_address: 192.0.2.2
+  both:
+    networks:
+      - inside
+      - lan
+    ports:
+      - 3:3
+  default-network:
+    ports:
+      - 4:4
+  no-ports:
+    networks:
+      - inside
+    # ports:
+networks:
+  inside:
+    internal: true
+  lan:
+    driver: bridge
+  inside_too:
+    driver: bridge
+    internal: true
+EOF
+selftest "services whose published port answers nowhere" "list-inside map-inside" \
+  "$(dead_ports "$SCRATCH/ports.yml" | tr '\n' ' ' | sed 's/ $//')"
+
+CHECKS=$(( CHECKS + 1 ))
+while read -r service; do
+  fail "docker-compose.yml $service publishes a port, but sits only on internal networks, where none answers"
+done < <(dead_ports docker-compose.yml)
+
 # Grafana publishes no port: nginx, blackbox-exporter, Prometheus and the host's checks reach it
 # on the monitoring network. nginx answers 404 for its /metrics page and the plugins' pages below
 # it, also behind a path with .. in it, which would otherwise reach anyone on the home network who

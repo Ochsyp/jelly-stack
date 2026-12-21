@@ -2,12 +2,12 @@
 # shellcheck disable=SC2329 # the checks are functions that step runs, which ShellCheck cannot follow
 # ci/test of jelly-stack (the standard's ci/ interface): every config the Pi loads, checked with
 # the tool that consumes it, promtool's unit tests of the daily check and the failed-sends
-# panel, nginx in front of a stub Grafana, the Grafana provisioning smoke test, and the host
-# scripts' harnesses once more inside Debian 12, with the Pi's mawk. The images are at tags that
-# matched the Pi when last bumped by hand; the Pi re-pulls :latest nightly, so bump them with
-# it. Compose and systemd-analyze are the runner's own. Every check runs, also after one
-# failed. It needs Docker and sudo, and installs units' scripts under /srv and /usr/local, so it
-# refuses to run outside GitHub Actions.
+# panel, nginx in front of a stub Grafana, the bootstrap helpers against a real Prometheus, the
+# Grafana provisioning smoke test, and the host scripts' harnesses once more inside Debian 12,
+# with the Pi's mawk. The images are at tags that matched the Pi when last bumped by hand; the Pi
+# re-pulls :latest nightly, so bump them with it. Compose and systemd-analyze are the runner's
+# own. Every check runs, also after one failed. It needs Docker and sudo, and installs units'
+# scripts under /srv and /usr/local, so it refuses to run outside GitHub Actions.
 set -uo pipefail
 if [[ ${GITHUB_ACTIONS:-} != true ]]; then
     echo 'ci/test: runs on a GitHub runner only; it needs Docker and installs files as root' >&2
@@ -179,6 +179,57 @@ EOF_STUB
     return "$rc"
 }
 step "Grafana's /metrics: 404 through nginx, read on the monitoring network" grafana_vhost
+
+# The bootstrap helpers against a real Prometheus without a published port, on an internal network
+# under the host's name for it: prom_ready waits for it, prom_query and snap_targets read a
+# blackbox job it scrapes, and the runbook's own line reads its flags. The job points at Prometheus
+# itself, whose /probe answers 404, so its target is down. Once it is stopped it has no address.
+prometheus_helpers() {
+    local mon=jelly-stack_monitoring rc=0 got want
+    cat > "$tmp/prometheus-helpers.yml" <<'EOF_PROM' || return 1
+global:
+  scrape_interval: 1s
+  scrape_timeout: 1s
+scrape_configs:
+  - job_name: blackbox-ci
+    metrics_path: /probe
+    params:
+      module: [http_2xx]
+    static_configs:
+      - targets: ['localhost:9090']
+EOF_PROM
+    helper() { bash -c '. docs/bootstrap-helpers.sh; "$@"' _ "$@" 2>&1; }
+    expect() {
+        [[ $2 == "$3" ]] || { echo "$1 printed '$2', expected '$3'"; rc=1; }
+    }
+    docker network create --internal "$mon" > /dev/null &&
+        docker run -d --name prometheus --network "$mon" \
+            -v "$tmp/prometheus-helpers.yml:/etc/prometheus/prometheus.yml:ro" \
+            prom/prometheus:v3.15.1 --config.file=/etc/prometheus/prometheus.yml \
+            --storage.tsdb.retention.size=10GB > /dev/null || rc=1
+    if (( rc == 0 )); then
+        expect prom_ready "$(helper prom_ready)" 'Prometheus Server is Ready.'
+        want='__name__=up instance=localhost:9090 job=blackbox-ci 0'
+        for _ in $(seq 30); do
+            got=$(helper prom_query 'up{job="blackbox-ci"}')
+            [[ $got == "$want" ]] && break
+            sleep 1
+        done
+        expect prom_query "$got" "$want"
+        expect snap_targets "$(helper snap_targets)" 'blackbox-ci http_2xx localhost:9090 down'
+        got=$(curl -fsS "$(helper mon_url prometheus 9090)/api/v1/status/flags" |
+            python3 -I -c 'import json, sys; print(json.load(sys.stdin)["data"]["storage.tsdb.retention.size"])')
+        expect 'the flags line of step 7.12' "$got" 10GB
+        (( rc == 0 )) || docker logs prometheus 2>&1 | tail -n 20
+        docker stop prometheus > /dev/null
+        expect 'mon_url of a stopped container' "$(helper mon_url prometheus 9090)" \
+            'prometheus has no address on jelly-stack_monitoring'
+    fi
+    docker rm -f prometheus > /dev/null 2>&1
+    docker network rm "$mon" > /dev/null 2>&1
+    return "$rc"
+}
+step 'the bootstrap helpers read Prometheus on the monitoring network' prometheus_helpers
 
 # Squid resolves `src <container>` ACLs while parsing, so every such name gets a stub address,
 # and each host-only ACL file is stood in by its .example. The tag carried the digest of

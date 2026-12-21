@@ -579,10 +579,10 @@ services:
   prometheus:
     container_name: prometheus
     image: prom/prometheus:latest
+    # No published port: the network is internal, so none would answer. Grafana and
+    # blackbox-exporter reach it by name, the host's checks by its address.
     networks:
       - monitoring
-    ports:
-      - 9090:9090
     environment:
       - TZ=${TZ}
     volumes:
