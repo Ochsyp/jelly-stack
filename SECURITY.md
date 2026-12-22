@@ -101,8 +101,6 @@ their names elsewhere, so protect it with two-factor login.
   also when the caller's environment or the checkout's config names another verifier. CI runs it on
   the runner and inside Debian 12, for the git, ssh-keygen and mawk the Pi runs; a stub stands in for
   the ssh client.
-- **`scripts/ci/bootstrap-helpers-test.sh`** tests the bootstrap's helpers, including the one that
-  hides secrets in what the owner copies out of the host.
 - **The updater itself** checks each release's cron file before it installs it, as
   `scripts/check-consistency.sh` does here.
 

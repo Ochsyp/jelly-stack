@@ -48,7 +48,7 @@ m = json.load(open(sys.argv[1])); del m["services"][sys.argv[2]]; json.dump(m, o
   printf '# model: without-%s\n' "$1" >> "$WORK/docker-compose.yml"
 }
 
-# The cron and unit files as the bootstrap installs them from v1.0.0.
+# The cron and unit files as the host has them from v1.0.0.
 install_host_files() {
   cp "$WORK/host/cron.d/jelly-stack" "$R/etc/cron.d/jelly-stack"
   cp "$WORK/host/demo.service" "$R/etc/systemd/system/demo.service"

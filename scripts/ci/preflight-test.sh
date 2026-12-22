@@ -47,7 +47,7 @@ expect_rc 0
 expect_out 'preflight: v1.1.0 passed'
 end
 
-pf_begin 'passes: the bootstrap, with no state and old untracked copies on the host'
+pf_begin 'passes: no release recorded, and old untracked copies on the host'
 pf_release
 rm -f "$STATE/jelly-stack.state" "$STATE/seen-tags"
 printf 'other tracked content\n' >> "$STACK/README.md"
@@ -55,10 +55,10 @@ printf 'an old copy\n' > "$STACK/old-untracked.conf"
 g -C "$STACK" checkout -q --detach "$V100"
 run_ur --preflight v1.1.0
 expect_passed
-! grep -qx current "$F/compose-dirs" || fail 'the bootstrap checked the installed Compose files'
+! grep -qx current "$F/compose-dirs" || fail 'the preflight checked the installed Compose files'
 end
 
-pf_begin 'refused: the bootstrap without one host-only file'
+pf_begin 'refused: no release recorded, and one host-only file missing'
 pf_release
 rm -f "$STATE/jelly-stack.state" "$STATE/seen-tags" "$STACK/squid/torrent_domains.txt"
 run_ur --preflight v1.1.0

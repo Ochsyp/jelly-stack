@@ -319,7 +319,7 @@ if ! push "$BASE"; then
 fi
 V100="$(g -C "$WORK" rev-parse 'v1.0.0^{commit}')"
 
-# The stack checkout as the bootstrap leaves it: detached at v1.0.0.
+# The stack checkout as a host starts with it: detached at v1.0.0.
 g clone -q "$BASE" "$STACK_SRC"
 g -C "$STACK_SRC" checkout -q --detach "$V100"
 

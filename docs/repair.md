@@ -8,6 +8,7 @@ These are the steps that are done by hand, when something failed or a key or add
 | `the installed updater ... differs from` in the log | [Repairing the updater](#repairing-the-updater) |
 | The previous release back, after an install that finished | `--rollback`, see [Stopping a release](releases.md#stopping-a-release) |
 | 2.2.0 back, after 3.0.0 was installed | [The way back to 2.2.0](#the-way-back-to-220) |
+| `no version recorded` or `is not a git checkout root can use` in the log, or a host without sealed releases | [Recording a release by hand](#recording-a-release-by-hand) |
 | A new release key, or the old one may have leaked | [A new release key](#a-new-release-key) |
 | A host that reads the repository over SSH moved to HTTPS | [Switching the host to HTTPS](#switching-the-host-to-https) |
 
@@ -57,6 +58,55 @@ copy from the installed release, checked against its seal:
 
 If step 2 or 3 prints anything else, stop and find out why before you go on: the checkout or the
 trust anchor is in doubt.
+
+## Recording a release by hand
+
+The updater needs the trust anchor, the repository's address, root's own checkout and the recorded
+version. After a loss, first try the backup image: it holds `/etc/jelly-stack`,
+`/var/lib/jelly-stack` and `/srv/jelly-stack/.git`. Without it, build up what is missing. The files
+in `/srv/jelly-stack` are there already, and `cat /srv/jelly-stack/VERSION` prints their release
+X.Y.Z.
+
+1. **Trust anchor:** `sudo install -d -m 0755 /etc/jelly-stack`, then add the release key's line as
+   step 2 of [A new release key](#a-new-release-key) does. Compare the fingerprint through a second
+   channel: everything below trusts this key.
+2. **Address:** `echo 'https://github.com/OWNER/jelly-stack.git' | sudo tee /etc/jelly-stack/remote`
+   prints it back.
+3. **Clone:** `sudo git clone "$(cat /etc/jelly-stack/remote)" /root/jelly-stack.new`, then
+   `sudo git -C /root/jelly-stack.new checkout --detach vX.Y.Z` prints `HEAD is now at`.
+4. **Seal:** steps 2 and 3 of [Repairing the updater](#repairing-the-updater), with
+   `/root/jelly-stack.new` as the folder. The commit must be the one
+   `sudo git -C /root/jelly-stack.new rev-parse HEAD` prints. Otherwise stop.
+5. **Checkout:** move a broken `/srv/jelly-stack/.git` to `/root` first. Then
+   `sudo chown root:root /srv/jelly-stack` and
+   `sudo mv -T /root/jelly-stack.new/.git /srv/jelly-stack/.git` print nothing.
+6. **Missing files:** a release's archive leaves out what the host does not run. Put it back, then
+   list what differs:
+
+   ```bash
+   cd /srv/jelly-stack && sudo git ls-files -dz | sudo xargs -0r git checkout --
+   sudo git status --short --untracked-files=no
+   ```
+
+   The list must be empty. For a file on it, `sudo git checkout -- FILE` discards the host's version
+   and puts the release's back; then restart the container that reads it.
+7. **Owner:** root runs these files, so no one else may own them. Both commands print nothing:
+
+   ```bash
+   sudo chown -R root:root /srv/jelly-stack/host /srv/jelly-stack/scripts
+   cd /srv/jelly-stack && sudo git ls-files -z | sudo xargs -0 chown -h root:root
+   ```
+
+8. **Updater:** `sudo install -d -m 0755 /usr/local/lib/jelly-stack`, then step 4 of
+   [Repairing the updater](#repairing-the-updater).
+9. **Record:** `sudo /usr/local/lib/jelly-stack/update-release.sh --record vX.Y.Z` ends with
+   `recorded vX.Y.Z as installed`. Then `--check` as in step 5 there.
+
+The cron file and the units are in [host.md](host.md#cron-units-and-fstab). Delete
+`/root/jelly-stack.new` at the end.
+
+A host with the older layout, with its jobs in root's crontab and no `host/` folder, needs the long
+guide that [3.0.1 still had](https://github.com/Ochsyp/jelly-stack/blob/v3.0.1/docs/bootstrap.md).
 
 ## The way back to 2.2.0
 

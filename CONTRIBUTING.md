@@ -179,7 +179,7 @@ sh .github/standard/bin/standard-check --local &&
 
 - shell syntax, ShellCheck, yamllint, JSON and cross-file consistency;
 - the firewall, updater, preflight, install, guards, container update, image pin, mount watchdog,
-  alert path watchdog, bootstrap helper and check-local skip harnesses;
+  alert path watchdog and check-local skip harnesses;
 - Compose, promtool, Loki and actionlint, where they are on PATH;
 - with podman or Docker, the host scripts' harnesses once more in `ci/test`'s pinned Debian 12
   image, with mawk, the Pi's awk. The first run pulls that image.
@@ -314,8 +314,8 @@ The host installs a release only when the maintainer has sealed it: the annotate
 (SECURITY.md, Sealed releases). [docs/releases.md](docs/releases.md) gives the host's side and
 [docs/release-checks.md](docs/release-checks.md) every check.
 
-- **Joining:** the host joins once, through the bootstrap in [docs/bootstrap.md](docs/bootstrap.md),
-  and then checks for a new sealed release every night.
+- **Every night** the host checks for a new sealed release. Its first one was
+  [recorded by hand](docs/repair.md#recording-a-release-by-hand).
 - **A patch or minor release** it installs by itself.
 - **A major** waits until the maintainer has read its Migration notes and runs `--apply`.
 

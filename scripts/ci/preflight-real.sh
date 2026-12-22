@@ -20,7 +20,7 @@ JSU_NIGHTLY_APPLY=0
 # The first release is this repository. The cron line for the installed updater goes, because
 # the fixture's updater names a scratch path, and the mask checker looks at the scratch disk.
 # The recover unit runs the installed updater, which a real host always has before a preflight
-# (the bootstrap installs it first); here it points at the test bed's installed copy, so that
+# (docs/repair.md installs it first); here it points at the test bed's installed copy, so that
 # systemd-analyze finds the command it names. The preflight pulls every image the host lacks,
 # so each service no check runs in gets the small blackbox image, which is here already.
 fixture_extra() {
@@ -68,7 +68,7 @@ fi
 real_begin() {
   local f src
   begin "$1"
-  # The bootstrap installs the updater with mode 0755; systemd-analyze checks that bit.
+  # The host has the updater with mode 0755; systemd-analyze checks that bit.
   chmod 755 "$INSTALLED"
   g -C "$WORK" clean -fdxq
   sed -e "s|^DOCKERCONFDIR=.*|DOCKERCONFDIR=$STACK|" -e "s|^DOCKERSTORAGEDIR=.*|DOCKERSTORAGEDIR=$R/mnt|" \

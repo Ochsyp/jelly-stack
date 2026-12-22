@@ -51,7 +51,8 @@ configuration.
   `sudo systemctl start update-firewall.service`. Until its first run closes the chain, the
   firewall holds nothing back.
 - **Without the release updater,** leave out `update-release-recover.service`. It runs the updater,
-  so it fails at every boot on a host that did not go through the [bootstrap](bootstrap.md).
+  so it fails at every boot on a host without
+  [a recorded release](repair.md#recording-a-release-by-hand).
 
 A host that still runs the jobs from root's crontab uses the same lines without the `root` field.
 

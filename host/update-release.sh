@@ -18,7 +18,7 @@
 #   update-release.sh --health             the health gate on the running stack; changes nothing
 #   update-release.sh --recover            finish or undo an install a power cut stopped; the boot unit runs it
 #   update-release.sh --status             what is installed, held, skipped or failed; changes nothing
-#   update-release.sh --record vX.Y.Z      the bootstrap: check vX.Y.Z's seal and record it as installed
+#   update-release.sh --record vX.Y.Z      check vX.Y.Z's seal and record it as installed
 #   update-release.sh --record vX.Y.Z --component image-backup
 #                                          the same for /opt/image-backup, at its switch-on
 #
@@ -317,7 +317,7 @@ check_setup() {
 check_checkout() {
   local dir="$1" out
   if ! out="$(git_r -C "$dir" rev-parse --git-dir 2>&1)" || [[ "$out" != .git ]]; then
-    error "$COMPONENT: $dir is not a git checkout root can use ($(clean "$(head -n 1 <<< "$out")")); the bootstrap makes it one, and root must own it and its .git"
+    error "$COMPONENT: $dir is not a git checkout root can use ($(clean "$(head -n 1 <<< "$out")")); docs/repair.md says how to make it one, and root must own it and its .git"
     return 1
   fi
   if [[ ! -O "$dir/.git" || ! -O "$dir/.git/config" ]] ||
@@ -976,7 +976,7 @@ pf_collides() {
   return 1
 }
 
-# Checks 10 to 14, against what is installed; the bootstrap has nothing installed yet. A path the
+# Checks 10 to 14, against the recorded release, so not while none is recorded. A path the
 # release deletes and now ignores counts, because the checkout would delete the host's file,
 # unless the release turns it host-only beside its X.example: then the install carries the host's
 # file across (PF_CARRY). A path it adds that the installed release keeps host-only is moved
@@ -1114,7 +1114,7 @@ pf_model_into() {
 }
 
 # Checks 15 to 18. The mask checker comes from the installed release, so a release cannot weaken
-# its own check; only the bootstrap, with nothing installed, uses the release's.
+# its own check; only a host with nothing recorded uses the release's.
 pf_check_compose() {
   local installed_commit="$1" rc=0
   pf_compose "$PF_TREE" config -q >> "$PF_DIR/detail" 2>&1 || rc=$?
@@ -1410,7 +1410,7 @@ pf_check_images() {
 }
 
 # Test verified release V at COMMIT and set PF_RESULT to passed, refused or waits. INSTALLED and
-# INSTALLED_COMMIT are empty at the bootstrap. File and host checks all run, so one night shows
+# INSTALLED_COMMIT are empty while none is recorded. File and host checks all run, so one night shows
 # every problem; the Docker checks need them to pass. Call it plainly, so errexit holds inside.
 preflight() {
   local v="$1" commit="$2" installed="$3" installed_commit="$4"
@@ -2365,15 +2365,15 @@ check_installed_copy() {
   fi
 }
 
-# --record vX.Y.Z: the bootstrap's last step. Checks the seal as the nightly run does, then
-# requires the checkout at that commit with no tracked file changed, and records it. Like nightly,
-# it stops with exit 1 after the [ERROR] or [WARN] that says why. The history line goes first, so
-# a run that stops while writing leaves nothing recorded.
+# --record vX.Y.Z: record a release by hand, as docs/repair.md says. Checks the seal as the
+# nightly run does, then requires the checkout at that commit with no tracked file changed, and
+# records it. Like nightly, it stops with exit 1 after the [ERROR] or [WARN] that says why. The
+# history line goes first, so a run that stops while writing leaves nothing recorded.
 record() {
   local v="${1#v}" head changed
   STEP='RECORD'
   if [[ -n "$(state_get version)" ]]; then
-    error "$COMPONENT: v$(state_get version) is already recorded; --record is for the bootstrap only"
+    error "$COMPONENT: v$(state_get version) is already recorded; --record is for a host with none recorded"
     exit 1
   fi
   list_remote || exit 1
@@ -2405,7 +2405,7 @@ record() {
 }
 
 # --preflight vX.Y.Z: check the seal, then test the release against this host. With nothing
-# recorded, at the bootstrap, it tests only the release and the host. Exits 75 when it waits.
+# recorded it tests only the release and the host. Exits 75 when it waits.
 preflight_cmd() {
   local v="${1#v}" installed commit
   STEP='PREFLIGHT'
@@ -2451,13 +2451,13 @@ manual_checks() {
   esac
 }
 
-# The installed version and commit, or a stop when the bootstrap recorded none.
+# The installed version and commit, or a stop when none is recorded.
 INSTALLED_V=''; INSTALLED_C=''
 read_installed() {
   INSTALLED_V="$(state_get version)"
   INSTALLED_C="$(state_get commit)"
   if [[ ! "$INSTALLED_V" =~ ^$SEMVER$ || ! "$INSTALLED_C" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]]; then
-    error "$COMPONENT: no version recorded; the bootstrap records one with --record vX.Y.Z"
+    error "$COMPONENT: no version recorded; docs/repair.md says how to record one with --record vX.Y.Z"
     exit 1
   fi
 }
@@ -2609,7 +2609,7 @@ nightly() {
   installed="$(state_get version)"
   commit="$(state_get commit)"
   if [[ ! "$installed" =~ ^$SEMVER$ || -z "$commit" ]]; then
-    error "$COMPONENT: no version recorded; the bootstrap records one with --record vX.Y.Z"
+    error "$COMPONENT: no version recorded; docs/repair.md says how to record one with --record vX.Y.Z"
     exit 1
   fi
   check_installed_copy "$commit" "$installed" || stop_run
