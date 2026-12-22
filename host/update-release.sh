@@ -2071,10 +2071,10 @@ apply_release() {
   printf 'version=%s\nwas=%s\nold=%s\nnew=%s\nseal=%s\nmode=%s\nstarted=%s\ndir=%s\n' "$v" "$was" \
     "$was_commit" "$commit" "$AP_SEAL" "$( (( AP_ROLLBACK )) && echo rollback || echo install)" \
     "$(date +'%Y-%m-%d %H:%M:%S')" "$AP_DIR" > "$TRANSACTION"
-  tx_sync
   trap ap_exit EXIT
   trap 'exit 143' TERM
   trap '' HUP INT
+  tx_sync
   ap_run CHECKOUT ap_checkout
   ap_run HOSTFILES ap_host_files
   ap_run CONTAINERS ap_containers

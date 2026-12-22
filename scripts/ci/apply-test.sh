@@ -149,6 +149,18 @@ done
 grep -q '|recorded=1$' "$F/syncs" 2>/dev/null || fail 'recorded=1 was not synced'
 end
 
+pf_begin 'rollback: a stop during the first sync leaves no unfinished install'
+printf 'more text\n' >> "$WORK/README.md"
+pf_release
+printf '#!/bin/bash\n[[ -e %q ]] || { touch %q; kill -TERM "$PPID"; }\n' "$F/stopped" "$F/stopped" > "$BIN/sync"
+chmod +x "$BIN/sync"
+run_ur
+rm -f "$BIN/sync"
+[[ -e "$F/stopped" ]] || fail 'the updater was never stopped'
+[[ ! -e "$STATE/transaction" ]] || fail 'the transaction was left behind'
+[[ "$(state_value version)" == 1.0.0 && "$(g -C "$STACK" rev-parse HEAD)" == "$V100" ]] || fail 'v1.0.0 is not back'
+end
+
 pf_begin 'installs: a changed service is recreated, and only it, then Squid and the new firewall'
 change_service grafana
 sed -i 's/firewall v1/firewall v2/' "$WORK/host/update-firewall.sh"
