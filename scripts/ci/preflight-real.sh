@@ -22,15 +22,14 @@ JSU_NIGHTLY_APPLY=0
 # The recover unit runs the installed updater, which a real host always has before a preflight
 # (the bootstrap installs it first); here it points at the test bed's installed copy, so that
 # systemd-analyze finds the command it names. The preflight pulls every image the host lacks,
-# so each service no check runs in gets the small blackbox image, which is here already; the
-# locally built one keeps its name, which must not be looked for in a registry.
+# so each service no check runs in gets the small blackbox image, which is here already.
 fixture_extra() {
   git -c safe.directory="$ROOT" -C "$ROOT" ls-files -z | tar -C "$ROOT" --null -T - -cf - | tar -C "$WORK" -xf -
   cp "$COPY" "$WORK/host/update-release.sh"
   sed -i '/update-release\.sh$/d' "$WORK/host/cron.d/jelly-stack"
   sed -i "s|/usr/local/lib/jelly-stack/update-release\.sh|$INSTALLED|" "$WORK/host/update-release-recover.service"
   sed -i "s|^FOLDER = .*|FOLDER = \"$R/mnt/media/.image-backup\"|" "$WORK/scripts/ci/check-image-mask.py"
-  sed -i -E '/^ +image: (nginx:|ubuntu\/squid:|prom\/prometheus:|grafana\/(loki|promtail):|prom\/blackbox-exporter:|jelly-stack\/)/!s|^( +image: ).*|\1prom/blackbox-exporter:latest|' \
+  sed -i -E '/^ +image: (nginx:|ubuntu\/squid:|prom\/prometheus:|grafana\/(loki|promtail):|prom\/blackbox-exporter:)/!s|^( +image: ).*|\1prom/blackbox-exporter:latest|' \
     "$WORK/docker-compose.yml"
   g -C "$WORK" add -A
 }
@@ -79,7 +78,7 @@ real_begin() {
            squid/subtitle_domains.txt squid/torrent_domains.txt; do
     cp "$STACK/$f.example" "$STACK/$f"
   done
-  mkdir -p "$R/mnt/media/.image-backup" "$STACK/nginx/certs" "$STACK/youtube-manager"
+  mkdir -p "$R/mnt/media/.image-backup" "$STACK/nginx/certs"
   openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=ci \
     -keyout "$STACK/nginx/certs/jellyfin.key" -out "$STACK/nginx/certs/jellyfin.crt" 2>/dev/null
   while IFS= read -r src; do

@@ -16,7 +16,7 @@ The runbook:
 Git takes over only the files the repository tracks. Everything git ignores stays as it is:
 - `.env`, `cloudflared/config.yml` and the tunnel credentials;
 - the certificates and every app's data;
-- the loop images and the youtube-manager clone;
+- the loop images and the `youtube-manager` folder with its database;
 - image-backup's link or old copy, and the community dashboards.
 
 Values only this host knows stay in your own host note, never in this repository:
@@ -74,8 +74,8 @@ Values only this host knows stay in your own host note, never in this repository
   - `git checkout -f`, `git switch`, or `git checkout <branch or commit>`.
 
   They delete or overwrite host files that git does not track.
-- **Never run a bare `docker compose up -d`.** Name the services. A bare `up` rebuilds
-  youtube-manager and recreates every service that differs from what runs.
+- **Never run a bare `docker compose up -d`.** Name the services. A bare `up` recreates every
+  service that differs from what runs.
 - **Never delete the community dashboards by hand:** Grafana then deletes those dashboards.
 - **Keep backups outside `/srv/jelly-stack`.** Grafana loads every `.yaml`, `.yml` and `.json`
   under `grafana/provisioning`, and nginx every `.conf` in `nginx/conf.d`.
@@ -548,14 +548,20 @@ Check, the host's side (first command): only these.
 - Prometheus' `9090:9090` and Grafana's `3000:3000`, each with its `ports:` line. Those ports never
   answered, so the release publishes neither;
 - youtube-manager's `8085:8080` with its `ports:` line, and nginx's `8266:8266`. Both apps are
-  reached through nginx, by name.
+  reached through nginx, by name;
+- of youtube-manager and its worker, which run from the published image instead: the `build:`,
+  `image:` and `pull_policy:` lines, the mount on `/app`, `MEDIA_PATH`, `DOWNLOAD_PATH`, and the
+  command `python worker.py`;
+- the `:latest` image of the token provider.
 
 Check, the release's side (second command): only these.
 - those two lines with `${GRAFANA_HOST}`;
 - the lines of six `type: bind` blocks with `create_host_path: false`: two Prometheus target
   files, three Squid lists and cloudflared's `config.yml`;
 - `--storage.tsdb.retention.size=10GB`;
-- the YouTube worker's `stop_grace_period: 60s`;
+- the YouTube worker's `stop_grace_period: 60s` and its command `worker`;
+- `YTM_ALLOWED_HOSTS`, and three images pinned by version and digest: youtube-manager's twice, and
+  the token provider's;
 - if step 0.4 counted 0 masks, the lines of the six `type: tmpfs` blocks over `.image-backup`.
 
 The full diff shows the same, plus comment changes, which are harmless. The last count is 6.
@@ -774,6 +780,9 @@ diff <(sudo docker compose config --services | sort) \
   echo 'services: same'
 ```
 
+The first command names `YTM_ALLOWED_HOSTS`: add it with the name of youtube-manager's page,
+`ytdl.<LAN domain>`. With a wrong name the page answers 400 to everyone. Then run the block again.
+
 Check:
 - the first two commands print nothing: no key missing, none empty (they print key names only);
 - `DOCKERCONFDIR` is `/srv/jelly-stack`;
@@ -966,8 +975,7 @@ Check:
 - `stat` prints `regular file`, then `recorded`.
 
 Nothing in Part 7 recreates cloudflared. The 05:07 run does, once, because its mount changed: the
-tunnel drops for a few seconds inside the mute window. Part 8 checks it. The same run recreates
-the YouTube worker, for its longer stop time.
+tunnel drops for a few seconds inside the mute window. Part 8 checks it.
 
 ### 5.6 Every host-only path is ignored
 
@@ -1304,17 +1312,22 @@ If the script stops with an error before any `Installed` line (a `curl:` error, 
 
 ### 7.9 Recreate what the release changed
 
-Prometheus, Squid, Grafana, nginx and youtube-manager take new definitions. If step 0.4 counted 0
-masks, the six services that mount the media disk take their masks too. Then the services that
-read changed files restart. `--no-build` keeps youtube-manager's image as it is.
+Prometheus, Squid, Grafana, nginx, youtube-manager, its worker and the token provider take new
+definitions. If step 0.4 counted 0 masks, the six services that mount the media disk take their
+masks too. Then the services that read changed files restart.
+
+The block first pulls the two pinned images. youtube-manager's first start copies its database to
+`youtube-manager/data/backups` and migrates it. Keep the old code in that folder, and the old image
+`jelly-stack/youtube-manager:latest`: the Rollback needs both.
 
 ```bash
-SVC='prometheus squid grafana nginx youtube-manager'
+SVC='prometheus squid grafana nginx youtube-manager youtube-worker bgutil-provider'
 [ "$(grep -cE 'target: /(data/)?media/\.image-backup$' "$WORK/compose.release.yml")" = 6 ] &&
   [ "$(sudo tar -xzOf "$BAK/pre-checkout.tgz" docker-compose.yml | grep -cE 'target: /(data/)?media/\.image-backup$')" = 0 ] &&
   SVC="$SVC jellyfin tdarr tdarr-node radarr sonarr bazarr"
 echo "$SVC"
 held && sudo docker compose config -q && echo 'compose: OK'
+held && sudo docker compose pull -q youtube-manager bgutil-provider && echo 'pulled'
 held && sudo docker compose --dry-run up -d --no-deps --no-build --pull never $SVC   # optional preview
 held && sudo docker compose up -d --no-deps --no-build --pull never $SVC && echo 'recreated' &&
   prom_ready &&
@@ -1324,7 +1337,8 @@ stale_mounts
 ```
 
 Checks:
-- **The service list** names the five, or the eleven when the masks were missing.
+- **The service list** names the seven, or the thirteen when the masks were missing.
+- **`pulled`.** Without it stop: nothing below pulls an image.
 - **`compose: OK`.** The dry run lists what Compose would do; skip that line if step 0.3 found no
   `--dry-run`.
 - **`recreated`,** then `Prometheus Server is Ready.`. nginx reports that the syntax is ok and
@@ -1586,7 +1600,8 @@ disk-space alert fires for that disk.
 ## Rollback
 
 No step below deletes anything. The tunnel config and credentials, the certificates and the app
-data stay untouched in every case. `.env` keeps its extra `GRAFANA_HOST` line, which the old
+data stay untouched in every case. Only youtube-manager's database stays migrated, and the old code
+runs on it. `.env` keeps its extra `GRAFANA_HOST` and `YTM_ALLOWED_HOSTS` lines, which the old
 files ignore.
 
 ### Before step 7.4
@@ -1602,7 +1617,7 @@ ls -a /srv/jelly-stack | grep -E '^\.git'
 
 Check: the `ls` prints nothing. The rest does nothing while the old files run:
 - `/etc/jelly-stack` and the installed updater;
-- the host-only files and the `GRAFANA_HOST` line.
+- the host-only files and the two lines added to `.env`.
 
 Leave them, or move them aside too, and restore `.env` with
 `sudo cp -p "$BAK/env.before" /srv/jelly-stack/.env`.
@@ -1719,9 +1734,9 @@ lock as in step 7.3.
 
    Before you run the block:
    - `$SVC` is the list from step 7.9. In a new shell, or when that step did not run, set it first:
-     `SVC='prometheus squid grafana nginx youtube-manager'`, plus the six media services if step
-     7.9 named them. The restored compose file then has no masks for them. That is the state the
-     host had, and the folder stays root-only.
+     `SVC='prometheus squid grafana nginx youtube-manager youtube-worker bgutil-provider'`, plus
+     the six media services if step 7.9 named them. The restored compose file then has no masks for
+     them. That is the state the host had, and the folder stays root-only.
    - Tdarr must run: the restored `nginx.conf` looks up its address when nginx starts.
 
    ```bash

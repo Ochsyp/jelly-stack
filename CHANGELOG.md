@@ -8,11 +8,57 @@ names it under `### Migration`.
 
 ## [Unreleased]
 
+### Migration
+
+youtube-manager moves from code copied to the host to its published image 1.2.8, which migrates the
+database at its first start. Its pages are away for a few minutes, and the install restarts Squid.
+
+1. Add `YTM_ALLOWED_HOSTS=` with the page's own name, `ytdl.<LAN domain>`, to `.env`. Without it
+   the preflight refuses the release; with a wrong name the page answers 400 to everyone, which
+   the health gate does not notice.
+2. `sudo /usr/local/lib/jelly-stack/update-release.sh --preflight v3.0.0` checks the seal and says
+   that v3.0.0 passed. Then pull both pinned images by hand, because the installed updater does
+   not do it yet:
+
+   ```bash
+   sudo git -C /srv/jelly-stack show v3.0.0:docker-compose.yml |
+     awk '/image: .*@sha256:/ { print $2 }' | sort -u | xargs -n 1 sudo docker pull
+   ```
+
+3. Set a Grafana silence, then install with
+   `sudo /usr/local/lib/jelly-stack/update-release.sh --apply v3.0.0`.
+4. Add a short video on the page. It must arrive in full quality and play in Jellyfin.
+
+Until that download is proven, keep the old code in `youtube-manager/` and the old image
+`jelly-stack/youtube-manager:latest`: 2.2.0 needs both. Then you may remove them, in this order:
+
+1. Pack the old code without `data/` into an archive outside `/srv/jelly-stack`, and check that
+   the archive opens. No registry and no git history has this code.
+2. Delete the old code, but never `youtube-manager/data/`, which holds the database.
+3. Remove the old image.
+
+**After that, 2.2.0 is no simple way back any more**
+([releases, The way back to 2.2.0](docs/releases.md#the-way-back-to-220)).
+
 ### Added
 
+- `YTM_ALLOWED_HOSTS` in `.env`: the names youtube-manager's page answers to. Any other gets 400.
+- The nightly container update removes old images that were pinned by digest, which Docker's own
+  prune can leave behind ([releases, Pinned images](docs/releases.md#pinned-images)).
+- `scripts/check-image-pin.sh` checks youtube-manager's pin before it moves: the seal, the
+  release's own digest and what the registry serves
+  ([CONTRIBUTING](https://github.com/Ochsyp/jelly-stack/blob/main/CONTRIBUTING.md#pinned-images)).
 - The preflight pulls every image a release names and the host lacks. Before, a release that
   changed the image of most services failed and rolled back. It works from the next release on
   ([releases, The preflight](docs/releases.md#the-preflight)).
+
+### Changed
+
+- youtube-manager and youtube-worker run youtube-manager's published image, pinned by version and
+  digest. The host builds no image any more, so a new yt-dlp arrives with a release of this
+  repository and no longer every night.
+- The PO-token provider is pinned to 2.0.2, the release of the image's plugin, which refuses a
+  provider of another major version. It followed `latest` before.
 
 ## [2.2.0] - 2026-12-21
 

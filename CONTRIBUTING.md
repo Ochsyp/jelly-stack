@@ -52,6 +52,27 @@ release whose host files or `.env` keys are missing, so a new one must be named 
 A change that needs a step by hand, migrates data or removes what the host relies on makes the
 next release a major, and its Migration notes are required.
 
+### Pinned images
+
+`docker-compose.yml` pins youtube-manager's image and its token provider by version and digest. A
+pull request moves them, on the maintainer's machine, only to a youtube-manager release that is
+sealed:
+
+1. Write the image line of the release's notes into both services. Take the provider's image from
+   `compose.example.yaml` at that release.
+2. Run the check with your own file that lists the release key, never one from a repository:
+
+   ```sh
+   bash scripts/check-image-pin.sh ALLOWED_SIGNERS
+   ```
+
+   It ends with `The pin is good:` and the image. Put its output into the pull request.
+3. Read the release's notes. A step on the host or a migrated database makes the next release a
+   major.
+
+CI checks only the form of the pin, because it has no trusted copy of the key. It also starts the
+three containers from the pinned images.
+
 A phase of a larger plan may use a branch `phase/<n>-<slug>`, such as
 `phase/3-dead-man-and-backup-guards`; the hooks accept any branch name but `main` and `master`.
 
@@ -150,8 +171,8 @@ sh .github/standard/bin/standard-check --local &&
 `scripts/check-local.sh` runs every check that needs no CI runner:
 
 - shell syntax, ShellCheck, yamllint, JSON and cross-file consistency;
-- the firewall, updater, preflight, install, guards, mount watchdog, alert path watchdog,
-  bootstrap helper and check-local skip harnesses;
+- the firewall, updater, preflight, install, guards, container update, image pin, mount watchdog,
+  alert path watchdog, bootstrap helper and check-local skip harnesses;
 - Compose, promtool, Loki and actionlint, where they are on PATH;
 - with podman or Docker, the host scripts' harnesses once more in `ci/test`'s pinned Debian 12
   image, with mawk, the Pi's awk. The first run pulls that image.
@@ -171,8 +192,9 @@ CI runs three stages of this repository's own, beside the standard's checks:
   - the Grafana provisioning smoke test;
   - inside Debian 12, the harnesses of the host scripts that use awk, with mawk, the awk the Pi
     runs.
-- **`ci/system`** runs the preflight and the mount watchdog on real Docker as root, in the
-  runner's locale and under en_US.UTF-8, on amd64.
+- **`ci/system`** runs the preflight, the mount watchdog and the container update on real Docker
+  as root, in the runner's locale and under en_US.UTF-8, on amd64. It also starts youtube-manager,
+  its worker and the token provider from their pinned images.
 
 `ci/test` and `ci/system` install files as root and start containers, so they refuse to run
 outside GitHub Actions. All three also run every Monday (`CI_WEEKLY=yes`).

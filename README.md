@@ -3,8 +3,9 @@
 My self-hosted media, download and monitoring stack on a Raspberry Pi: 26 Docker
 Compose services behind a deny-all egress proxy and a Cloudflare tunnel, with host-side
 firewalling, automation and alerting. This repository holds the deployed configuration
-and documents how the pieces fit together. Image versions are not pinned: most services
-track `:latest` and are re-pulled nightly.
+and documents how the pieces fit together. Most images track `:latest` and are re-pulled
+nightly; youtube-manager and its token provider are pinned
+([releases, Pinned images](docs/releases.md#pinned-images)).
 
 > **Status:** the host joined through the one-time bootstrap ([docs/bootstrap.md](docs/bootstrap.md))
 > and installs only releases the owner sealed (see [docs/releases.md](docs/releases.md)). The
@@ -19,7 +20,7 @@ track `:latest` and are re-pulled nightly.
 |---|---|
 | Media | Jellyfin, Seerr |
 | Downloads and indexers | qBittorrent, Jackett, Prowlarr, Radarr, Sonarr, Bazarr, FlareSolverr |
-| YouTube | youtube-manager and youtube-worker (built from [youtube-manager](https://github.com/Ochsyp/youtube-manager)), plus the bgutil-provider PO-token sidecar |
+| YouTube | youtube-manager and youtube-worker (from [youtube-manager](https://github.com/Ochsyp/youtube-manager)'s image), plus the bgutil-provider PO-token sidecar |
 | Transcoding | Tdarr server and node |
 | Network and access | Cloudflare tunnel, Squid egress proxy, nginx reverse proxy, Pi-hole DNS |
 | Monitoring | Prometheus, blackbox, node and Pi-hole exporters, cAdvisor, Loki, Promtail, Grafana |
@@ -117,7 +118,7 @@ firewall, including the boot unit's, also serialises on `/run/jelly-stack-firewa
 |---|---|
 | 03:00 | image-backup: live, bootable image of the system disk (root and boot, without `downloads.img`) to `/mnt/media/.image-backup/pi.img` on the USB disk, plus a weekly copy beside it (the newest three kept) |
 | 04:57 | `update-release.sh` from `/usr/local/lib/jelly-stack/`: checks the newest sealed release, tests it against the host, installs a patch or minor one, and rolls back on failure (see `docs/releases.md`) |
-| 05:07 | `update-containers.sh`: pull and rebuild images, recreate containers, refresh the firewall |
+| 05:07 | `update-containers.sh`: pull images, recreate containers, remove old images, refresh the firewall |
 | 06:00 | `update-host.sh`: apt upgrade |
 | Every 3 minutes | `squid-watchdog.sh` |
 | Every 5 minutes | `pihole-exporter-watchdog.sh` and the cron heartbeat |
@@ -228,7 +229,7 @@ Kept out of git and created on the host:
 
 | Repository | Role here |
 |---|---|
-| [youtube-manager](https://github.com/Ochsyp/youtube-manager) | Cloned to `/srv/jelly-stack/youtube-manager`; built and run by this Compose file |
+| [youtube-manager](https://github.com/Ochsyp/youtube-manager) | Run by this Compose file from its published image, pinned by version and digest. Its database is in `/srv/jelly-stack/youtube-manager/data` |
 | [image-backup](https://github.com/Ochsyp/image-backup) | Checked out at a verified release tag in `/opt/image-backup`. Cron runs it through the link `/usr/local/sbin/image-backup`. Grafana monitors its nightly run |
 
 The link `/srv/jelly-stack/image-backup` shows image-backup's checkout in the stack folder.

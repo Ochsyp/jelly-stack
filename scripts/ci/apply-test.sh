@@ -308,6 +308,32 @@ run_ur
 expect_installed
 end
 
+# host/update-containers.sh itself runs while the install waits, and takes the new pin for an old one.
+pf_begin 'not tonight: the container update removed a new pin; the next night pulls it again'
+old_pin="example.invalid/app:1.0.0@sha256:$(printf 'a%.0s' {1..64})"
+new_pin="example.invalid/app:1.1.0@sha256:$(printf 'b%.0s' {1..64})"
+sed -i "s|^\( \"grafana\": .*\"image\": \"\)[^\"]*|\1$old_pin|" "$F/model.json"
+echo "$old_pin" > "$F/pins"
+change_image grafana "$new_pin"
+pf_release
+sed -e "s|\"/var/log/|\"$R/var/log/|; s|^cd /srv/jelly-stack\$|cd \"$STACK\"|; s|\"/var/lib/jelly-stack/|\"$STATE/|" \
+  -e "s|^PATH=/usr/local/sbin:|PATH=$BIN:/usr/local/sbin:|" "$ROOT/host/update-containers.sh" > "$SCRATCH/update-containers.sh"
+printf 'bash %q > /dev/null\n' "$SCRATCH/update-containers.sh" > "$SCRATCH/on-docker-lock"
+run_ur
+expect_rc 75
+expect_warn "image ${new_pin%%bbb*}b+\.\.\. is gone, or Docker does not answer; v1\.1\.0 is not installed"
+expect_no_error
+grep -q 'Jelly Stack update complete' "$R/var/log/update-containers.log" 2>/dev/null || fail 'the container update did not run to its end'
+[[ "$(cat "$F/pins")" == "$old_pin" ]] || fail "the host keeps the pins: $(tr '\n' ' ' < "$F/pins")"
+[[ "$(g -C "$STACK" rev-parse HEAD)" == "$V100" ]] || fail 'HEAD moved'
+[[ ! -e "$STATE/failed" ]] || fail 'the release went on the failed list'
+rm -f "$SCRATCH/on-docker-lock"
+: > "$LOG"
+run_ur
+expect_installed
+[[ "$(pulls_of "$new_pin")" == 2 ]] || fail "the new pin was pulled $(pulls_of "$new_pin") times, expected 2"
+end
+
 pf_begin 'not tonight: image-backup is running'
 pf_release
 touch "$SCRATCH/backup-lock-held"

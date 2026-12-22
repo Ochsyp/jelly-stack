@@ -304,8 +304,8 @@ to 2.1.0 nginx needs Tdarr too. So a rollback needs them running:
   below applies.
 
 No rollback undoes data a container migrated while the new release ran, or what the 05:07
-container update does to `:latest` images. A release that migrates data is a major and is
-installed by hand.
+container update does to `:latest` images. An older pinned image that is gone is pulled again
+(see "Pinned images"). A release that migrates data is a major and is installed by hand.
 
 Grafana also keeps the alert rules, contact points and data sources the failed release added: it
 does not delete one because its file no longer names it. A kept rule still runs and can alert; a
@@ -313,6 +313,47 @@ silence in Grafana quiets it until a later release that has the same rule takes 
 
 A replaced unit is enabled again only when the install had enabled it; when that fails, it is a
 `[WARN]`, since the stack is back.
+
+### The way back to 2.2.0
+
+3.0.0 moved youtube-manager from code on the host to a pinned image, and its first start migrated
+the database. 2.2.0 needs what the host had before: the code in `/srv/jelly-stack/youtube-manager`
+and the image `jelly-stack/youtube-manager:latest`. No registry and no git history has either.
+
+**An install of 3.0.0 that fails** goes back by itself, since both are still there. 2.2.0 runs on
+the migrated database.
+
+**Later, by hand, while both are there:**
+
+1. `sudo sed -i 's/^floor=.*/floor=2.2.0/' /var/lib/jelly-stack/jelly-stack.state` prints nothing.
+   3.0.0 is a major, so `--rollback` stops above 2.2.0 without this.
+2. `sudo /usr/local/lib/jelly-stack/update-release.sh --rollback` ends with
+   `rolled back to v2.2.0 (was v3.0.0)`.
+
+**Once the old code or the old image is removed, 2.2.0 is no simple way back.** `--rollback` then
+cannot start youtube-manager, and puts 3.0.0 back. To go back all the same, first restore the code
+from the archive you made before you removed it. Then build the image from it by hand, under its
+old name. So remove neither before a first download with 3.0.0 has arrived in full quality.
+
+If the database itself is wrong, stop both containers and restore
+`youtube-manager/data/backups/youtube-pre-v3-from-v0-<UTC time>.db`, the copy from before the
+migration, as
+[youtube-manager's backup guide](https://github.com/Ochsyp/youtube-manager/blob/main/docs/backups.md#restore)
+says. Downloads made since then are missing from its history; their files stay.
+
+## Pinned images
+
+Most images track `:latest`, and the 05:07 container update pulls them. youtube-manager and its
+token provider are pinned by version and digest instead. Only a release of this repository moves
+them, together with the database change or the plugin that needs them.
+
+- The preflight pulls a new pin (check 25), and the install recreates its containers.
+- After it recreated the containers, the container update removes every other untagged digest of a
+  pinned repository, because Docker's own prune can leave those behind. It never removes the pinned
+  image, a tagged one or one a container uses. An image it cannot remove is a `[WARN]`.
+- That can also remove a new pin whose install still waits. The next preflight pulls it again.
+
+[CONTRIBUTING.md](https://github.com/Ochsyp/jelly-stack/blob/main/CONTRIBUTING.md#pinned-images) says how a pin moves.
 
 ## After a power cut
 

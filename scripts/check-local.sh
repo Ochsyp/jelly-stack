@@ -4,14 +4,15 @@
 # Local config checks
 #
 # Runs every config check that needs no CI runner: shell syntax, JSON, cross-file
-# consistency, the firewall, updater, preflight, install, guards, mount watchdog, alert path
-# watchdog, bootstrap helper and check-local skip harnesses, plus ShellCheck, yamllint, Compose,
-# promtool, Loki and actionlint when they are on PATH. With podman or Docker, the host scripts'
-# harnesses also run in ci/test's pinned Debian 12 image with mawk, the Pi's awk; under GitHub
-# Actions ci/test runs them instead. CI's ci/lint runs it twice, in the runner's locale and under
-# en_US.UTF-8; ci/test and ci/system run the checks this machine cannot run (nginx, Squid,
-# Promtail, blackbox, LogQL, systemd, Grafana, and the preflight and the mount watchdog on real
-# Docker, those two also under en_US.UTF-8).
+# consistency, the firewall, updater, preflight, install, guards, container update, image pin,
+# mount watchdog, alert path watchdog, bootstrap helper and check-local skip harnesses, plus
+# ShellCheck, yamllint, Compose, promtool, Loki and actionlint when they are on PATH. With podman
+# or Docker, the host scripts' harnesses also run in ci/test's pinned Debian 12 image with mawk,
+# the Pi's awk; under GitHub Actions ci/test runs them instead. CI's ci/lint runs it twice, in the
+# runner's locale and under en_US.UTF-8; ci/test and ci/system run the checks this machine cannot
+# run (nginx, Squid, Promtail, blackbox, LogQL, systemd, Grafana, and on real Docker the
+# preflight, the mount watchdog and the container update, those three also under en_US.UTF-8, and
+# youtube-manager from its pinned image).
 # Exits 1 on a failure.
 # -------------------------------------------------------
 
@@ -70,6 +71,10 @@ check "preflight harness" bash scripts/ci/preflight-test.sh
 check "install harness" bash scripts/ci/apply-test.sh
 # The other jobs stand still while an install of a release is unfinished.
 check "guards harness" bash scripts/ci/guards-test.sh
+# The nightly container update against a stub Docker: which old pinned images it removes.
+check "container update harness" bash scripts/ci/update-containers-test.sh
+# The check of youtube-manager's pin against a made-up release, registry and signing key.
+check "image pin harness" bash scripts/ci/check-image-pin-test.sh
 # The mount watchdog against a stub Docker and made-up mount tables, and the unit that makes
 # Docker wait for the data mounts.
 check "mount watchdog harness" bash scripts/ci/mount-watchdog-test.sh
@@ -111,7 +116,7 @@ echo
 if (( ${#SKIPPED[@]} )); then
   echo "Skipped, not installed here: ${SKIPPED[*]}"
 fi
-echo "CI only: nginx -t, squid -k parse, promtail -dry-run, blackbox --config.check, LogQL format_query, systemd-analyze verify, Grafana smoke test, preflight and mount watchdog on real Docker (also under en_US.UTF-8)."
+echo "CI only: nginx -t, squid -k parse, promtail -dry-run, blackbox --config.check, LogQL format_query, systemd-analyze verify, Grafana smoke test, preflight, mount watchdog and container update on real Docker (also under en_US.UTF-8), youtube-manager from its pinned image."
 if (( FAILURES )); then
   echo "$FAILURES check(s) failed."
   exit 1
