@@ -32,7 +32,7 @@ Values only this host knows stay in your own host note, never in this repository
 - Read this runbook at the tag of the release you install: its expected results are that
   release's.
 - In the commands, `OWNER` stands for the repository's account. `REL` holds the release, for
-  example `v2.2.0`; step 2.3 writes it, with its commit `C`, into a file every later session
+  example `v3.0.0`; step 2.3 writes it, with its commit `C`, into a file every later session
   reads. Read the `### Migration` notes of the release you use first.
 - Steps 1.4 to 2.4 set the shell variables `SSHCMD`, `REL`, `S` and `C`, which only that shell
   keeps. Run them in one session. If it ends, set them again before you go on, as those steps
