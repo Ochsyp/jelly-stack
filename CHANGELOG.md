@@ -10,6 +10,8 @@ names it under `### Migration`.
 
 ### Changed
 
+- youtube-manager 1.2.9. A finished download shows up in Jellyfin 12 by itself again. A download
+  whose server hangs up tries another one, and a failed entry can be removed from the list.
 - The firewall drops 79 rules that never matched: one for Cloudflare's addresses to Jellyfin, which
   publishes no port, and 78 for Docker's DNS inside each container. It no longer fetches
   Cloudflare's address lists, and the host no longer needs `ipset`.
