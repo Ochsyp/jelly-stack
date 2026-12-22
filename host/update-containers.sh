@@ -5,9 +5,9 @@
 #
 # Pulls images, recreates the containers whose image changed and removes old images, then repairs
 # the two things that a recreated container breaks: the firewall rules that name container
-# addresses, and Squid's ACLs, which resolve container names only at config-parse time. Runs from
-# cron inside the muted nightly window. The closing "Jelly Stack update complete." line is what the
-# staleness alert watches.
+# addresses, and Squid's ACLs, which resolve container names only at config-parse time. It also
+# rotates Squid's logs. Runs from cron inside the muted nightly window. The closing "Jelly Stack
+# update complete." line is what the staleness alert watches.
 # -------------------------------------------------------
 
 # -E (errtrace) is required, not optional: without it the ERR trap below is not
@@ -137,6 +137,32 @@ remove_old_pins() {
   done
 }
 
+# Squid's logs grow without a limit. Squid renames them itself and keeps as many old ones as
+# logfile_rotate in squid.conf says, so the host needs no logrotate file. The command only sends a
+# signal and Squid ignores a rename that fails, so the inode of access.log says whether it worked.
+# A failure is a [WARN] and returns 0, because Squid's restart must still run.
+rotate_squid_logs() {
+  local before now out
+  STEP='SQUID-LOGS'
+  if ! before="$(timeout 60 docker exec squid stat -c %i /var/log/squid/access.log 2>&1)"; then
+    warn "[SQUID-LOGS] Squid's access.log cannot be read: ${before##*$'\n'}"
+    return 0
+  fi
+  if ! out="$(timeout 60 docker exec squid squid -k rotate 2>&1)"; then
+    warn "[SQUID-LOGS] Squid did not rotate its logs: ${out##*$'\n'}"
+    return 0
+  fi
+  for _ in {1..10}; do
+    now="$(timeout 60 docker exec squid stat -c %i /var/log/squid/access.log 2>/dev/null)" || now=''
+    if [[ -n "$now" && "$now" != "$before" ]]; then
+      info "[SQUID-LOGS] Rotated Squid's logs."
+      return 0
+    fi
+    sleep 1
+  done
+  warn "[SQUID-LOGS] Squid did not rotate its logs: access.log is still the old file."
+}
+
 # Update the stack: pull images, recreate containers, then remove unused images. The stack is not
 # trusted until the firewall rules are rewritten for any recreated containers.
 info 'Pulling latest Docker images...'
@@ -179,6 +205,8 @@ fi
 STEP='FIREWALL'
 info 'Updating firewall rules for new container IPs...'
 bash ./host/update-firewall.sh
+
+rotate_squid_logs
 
 # Squid resolves its `src <container>` ACLs once, when it parses the config, so
 # anything recreated above has an address Squid no longer recognises and its

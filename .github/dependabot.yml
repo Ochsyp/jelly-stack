@@ -10,9 +10,7 @@ version: 2
 updates:
 # standard:end dependabot
   # The standard's workflows move only with a standard release, so this entry opens no pull
-  # request. Container images track :latest and are refreshed nightly by update-containers.sh. The
-  # pinned ones (youtube-manager and its token provider) move by hand, because the seal of a new
-  # youtube-manager release must be checked first: CONTRIBUTING.md, Pinned images.
+  # request.
   - package-ecosystem: github-actions
     directory: /
     open-pull-requests-limit: 0
@@ -22,4 +20,22 @@ updates:
       prefix: ci
     groups:
       github-actions:
+        patterns: ["*"]
+  # The images docker-compose.yml pins by version and digest, cAdvisor and Promtail. The ones on
+  # :latest are refreshed nightly by update-containers.sh. youtube-manager and its token provider
+  # move by hand, because the seal of a new youtube-manager release must be checked first:
+  # CONTRIBUTING.md, Pinned images.
+  - package-ecosystem: docker-compose
+    directory: /
+    open-pull-requests-limit: 1
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: chore
+      include: scope
+    ignore:
+      - dependency-name: "*youtube-manager"
+      - dependency-name: "*bgutil-ytdlp-pot-provider"
+    groups:
+      images:
         patterns: ["*"]

@@ -83,8 +83,9 @@ The repository is public and holds no secret; the trust stays with the seal.
 ## What this repository's own checks cover
 
 - **`ci/test`** checks nginx, Squid, Prometheus, blackbox_exporter, Loki, Promtail and Grafana
-  provisioning, plus the PromQL and LogQL inside the alert rules. Those tools run at image tags
-  bumped by hand to match the Pi; Compose and systemd-analyze are the runner's own.
+  provisioning, plus the PromQL and LogQL inside the alert rules. Promtail runs from the image
+  `docker-compose.yml` pins, the others at tags bumped by hand to match the Pi; Compose and
+  systemd-analyze are the runner's own.
 - **`scripts/check-consistency.sh`** checks:
   - the cron jobs in `host/cron.d/`, for the form cron reads;
   - that every script they or a unit run is tracked with its executable bit;

@@ -5,9 +5,9 @@
 #
 # Runs host/update-containers.sh from a copy whose fixed paths point into a scratch folder,
 # against a stub Docker that holds a list of images. It proves which old pinned images the update
-# removes, that a failure there is a [WARN] which stops nothing, and that the update builds no
-# image. update-containers-real.sh runs the same script on real Docker in CI. Needs no root, no
-# network and no Docker. Exits 1 on a failed check.
+# removes, that Squid's logs are rotated, that a failure in either is a [WARN] which stops
+# nothing, and that the update builds no image. update-containers-real.sh runs the same script on
+# real Docker in CI. Needs no root, no network and no Docker. Exits 1 on a failed check.
 #
 #   bash scripts/ci/update-containers-test.sh
 # -------------------------------------------------------
@@ -31,8 +31,9 @@ end() { if (( CASE_OK )); then echo "PASS  $CASE"; else sed 's/^/      log: /' "
 # =======================================================
 
 # docker. $S/images holds the host's images, one "REPOSITORY TAG DIGEST" per line, with "used"
-# after it for one a container uses; $S/compose-images what Compose lists. A file list-fails or
-# ls-fails makes that question fail.
+# after it for one a container uses; $S/compose-images what Compose lists. A file list-fails,
+# ls-fails or rotate-fails makes that call fail; with rotate-stuck Squid takes the signal and
+# renames nothing.
 {
   printf '#!/bin/bash\nS=%q\n' "$S"
   cat <<'EOF'
@@ -55,6 +56,12 @@ case "$1 ${2:-}" in
     fi
     awk -v i="${!#}" '$1 "@" $3 != i' "$S/images" > "$S/images.new" && mv -f "$S/images.new" "$S/images"
     echo "Untagged: ${!#}"
+    ;;
+  'exec squid')
+    # access.log's inode, which moves on with each rotation that works.
+    if [[ "$3" == stat ]]; then wc -c < "$S/rotated"; exit 0; fi
+    if [[ -e "$S/rotate-fails" ]]; then echo 'squid: ERROR: No running copy' >&2; exit 1; fi
+    if [[ ! -e "$S/rotate-stuck" ]]; then printf x >> "$S/rotated"; fi
     ;;
   'exec jellyfin') echo '{"HasPendingRestart":false}' ;;
 esac
@@ -88,7 +95,8 @@ d() { printf 'sha256:%s' "$(printf "$1%.0s" {1..64})"; }
 # image of the same repository, another repository's old digest and the old local image.
 begin() {
   CASE="$1"; CASE_OK=1; shift
-  rm -f -- "$S/docker.log" "$S/firewall.log" "$S/list-fails" "$S/ls-fails" "$LOG"
+  rm -f -- "$S/docker.log" "$S/firewall.log" "$S/list-fails" "$S/ls-fails" "$S/rotate-fails" "$S/rotate-stuck" "$LOG"
+  : > "$S/rotated"
   printf '%s\n' "$@" > "$S/compose-images"
   printf '%s\n' "$APP <none> $(d 2) used" "$APP <none> $(d 1)" "$APP latest $(d 3)" \
     "other/app <none> $(d 4)" "jelly-stack/youtube-manager latest $(d 5)" > "$S/images"
@@ -166,6 +174,29 @@ run
 expect_complete
 expect_warn "$APP"
 expect_gone
+end
+
+begin "Squid's logs are rotated once, before Squid restarts" "$APP:latest"
+run
+expect_complete
+expect_no_warn
+[[ "$(grep -xE 'exec squid squid -k rotate|restart squid' "$S/docker.log" | paste -sd,)" == 'exec squid squid -k rotate,restart squid' ]] \
+  || fail "the calls to Squid were: $(grep squid "$S/docker.log" | paste -sd,)"
+end
+
+begin "Squid's logs cannot be rotated: a [WARN], and Squid still restarts" "$APP:latest"
+touch "$S/rotate-fails"
+run
+expect_complete
+expect_warn 'No running copy'
+end
+
+begin "Squid takes the signal but renames nothing: a [WARN], not a success" "$APP:latest"
+touch "$S/rotate-stuck"
+run
+expect_complete
+expect_warn 'access.log is still the old file'
+! grep -q "Rotated Squid's logs" "$LOG" || fail 'the log says the logs were rotated'
 end
 
 begin 'without a pinned image nothing is asked and nothing goes' "$APP:latest" other/app
