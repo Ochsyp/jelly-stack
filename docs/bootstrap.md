@@ -585,10 +585,11 @@ substance nginx | grep -v 'server_name' | mask
 
 Check: the loop prints nothing. The last command prints only:
 - nine `-` lines: the `stream` block in `nginx.conf` that passed port 8266 on to Tdarr;
-- nineteen `+` lines:
-  - nine in `nginx.conf`: five for the map that lets WebSockets through, and four for the server
-    that leaves unknown names on port 80 unanswered;
-  - nine in `grafana.conf` for the three rules that answer 404 for Grafana's metrics pages;
+- thirty-nine `+` lines:
+  - seventeen in `nginx.conf`: thirteen for the three maps that decide on WebSockets, and four for
+    the server that leaves unknown names on port 80 unanswered;
+  - one in each of the twelve vhosts, which refuses a WebSocket from another site's page;
+  - nine more in `grafana.conf` for the three rules that answer 404 for Grafana's metrics pages;
   - one in `proxy-params.conf`, the `Connection` header.
 
 The release matches each vhost by its prefix (`grafana.*`, `dns.*`, `ytdl.*` and so on), so every
