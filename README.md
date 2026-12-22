@@ -49,7 +49,8 @@ folder still plays.
   `update-firewall.sh`, so this relies on the router not forwarding them.
 - **LAN access through nginx** for the `<service>.<LAN domain>` hosts. Only Jellyfin and Seerr use
   TLS; the other UIs are plain HTTP, where any other name or the bare address gets no answer.
-  youtube-manager and Tdarr have no authentication, so the LAN must be a trusted network.
+  youtube-manager has no authentication, so the LAN must be a trusted network. Tdarr asks for a
+  login (see Secrets).
 - **Observability.** Prometheus scrapes the exporters and blackbox probes. Promtail ships
   every container and host-script log to Loki, normalising the level for the host scripts
   and most containers; the rest fall back to Loki's own level detection. Grafana
@@ -224,6 +225,33 @@ Kept out of git and created on the host:
   which hold all of the above. Only root can open the folder, and the containers that mount the
   media disk see an empty read-only mount in its place. cAdvisor, which is privileged, and
   Promtail, which holds the Docker socket, can still reach the image as root.
+
+### Tdarr's login
+
+Tdarr asks for a login, and its node connects with a key. Both settings live in
+`tdarr/configs/`, not in `docker-compose.yml`. On a new host, copy the two files of
+`examples/tdarr/` there before Tdarr's first start. The user behind `PUID` owns them, with mode
+`0600`. Fill in the empty values:
+
+- `seededAdminPassword` in `Tdarr_Server_Config.json`: the password for the user `admin`. Tdarr
+  clears the entry once that account exists. While it is empty, the key below is the admin's
+  password too; with neither, the first visitor creates the admin account.
+- `seededApiKey` in the same file and `apiKey` in `Tdarr_Node_Config.json`: one key for both,
+  which `echo "tapi_$(openssl rand -hex 24)"` makes.
+
+On a host where Tdarr already runs without a login:
+
+1. Stop `tdarr` and `tdarr-node`.
+2. Set `auth` to `true` and the same values in its two files, then start both containers. If
+   `authSecretKey` is a row of `X`, delete that line: it signs the logins, and Tdarr makes its own.
+3. A restart can change their addresses, so run `sudo /srv/jelly-stack/host/update-firewall.sh`
+   and `sudo docker restart squid`.
+
+To check it, ask without a login. This prints `401`, and the page shows the node after you sign in:
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' http://tdarr.<LAN domain>/api/v2/get-nodes
+```
 
 ## Related repositories
 

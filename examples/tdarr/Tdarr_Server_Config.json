@@ -11,9 +11,9 @@
   "ccextractorPath": "",
   "openBrowser": true,
   "cronPluginUpdate": "",
-  "auth": false,
-  "authSecretKey": "tsec_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+  "auth": true,
   "maxLogSizeMB": 10,
+  "seededAdminPassword": "",
   "seededApiKey": "",
   "jobReportsPath": ""
 }
