@@ -8,17 +8,24 @@ names it under `### Migration`.
 
 ## [Unreleased]
 
+## [3.0.0] - 2026-12-22
+
+A major release: the nightly run only reports it, and you install it by hand with the steps below.
+youtube-manager moves from code copied to the host to its published image 1.2.8, which migrates the
+database at its first start. The install recreates youtube-manager, its worker and the token
+provider, so the page is away for a few minutes, and restarts Squid.
+
 ### Migration
 
-youtube-manager moves from code copied to the host to its published image 1.2.8, which migrates the
-database at its first start. Its pages are away for a few minutes, and the install restarts Squid.
+Start only when `sudo /usr/local/lib/jelly-stack/update-release.sh --status` shows v2.2.0 as
+installed: the way back leads there.
 
 1. Add `YTM_ALLOWED_HOSTS=` with the page's own name, `ytdl.<LAN domain>`, to `.env`. Without it
    the preflight refuses the release; with a wrong name the page answers 400 to everyone, which
    the health gate does not notice.
-2. `sudo /usr/local/lib/jelly-stack/update-release.sh --preflight v3.0.0` checks the seal and says
-   that v3.0.0 passed. Then pull both pinned images by hand, because the installed updater does
-   not do it yet:
+2. `sudo /usr/local/lib/jelly-stack/update-release.sh --preflight v3.0.0` checks the seal and ends
+   with `v3.0.0 passed the preflight`. Then pull both pinned images by hand, because the updater of
+   2.2.0 does not do it yet:
 
    ```bash
    sudo git -C /srv/jelly-stack show v3.0.0:docker-compose.yml |
@@ -26,7 +33,8 @@ database at its first start. Its pages are away for a few minutes, and the insta
    ```
 
 3. Set a Grafana silence, then install with
-   `sudo /usr/local/lib/jelly-stack/update-release.sh --apply v3.0.0`.
+   `sudo /usr/local/lib/jelly-stack/update-release.sh --apply v3.0.0`. It ends with
+   `v3.0.0 installed (was v2.2.0)`. When it fails, it goes back to 2.2.0 by itself.
 4. Add a short video on the page. It must arrive in full quality and play in Jellyfin.
 
 Until that download is proven, keep the old code in `youtube-manager/` and the old image
@@ -49,8 +57,8 @@ Until that download is proven, keep the old code in `youtube-manager/` and the o
   release's own digest and what the registry serves
   ([CONTRIBUTING](https://github.com/Ochsyp/jelly-stack/blob/main/CONTRIBUTING.md#pinned-images)).
 - The preflight pulls every image a release names and the host lacks. Before, a release that
-  changed the image of most services failed and rolled back. It works from the next release on
-  ([releases, The preflight](docs/releases.md#the-preflight)).
+  changed the image of most services failed and rolled back. The updater of this release does it,
+  so it works from the next install on ([releases, The preflight](docs/releases.md#the-preflight)).
 
 ### Changed
 
@@ -616,7 +624,8 @@ Compared with the files the host runs now:
   whole and no new finding comes from it. Its sample addresses move from private ranges to the
   documentation ranges.
 
-[Unreleased]: https://github.com/Ochsyp/jelly-stack/compare/v2.2.0...HEAD
+[Unreleased]: https://github.com/Ochsyp/jelly-stack/compare/v3.0.0...HEAD
+[3.0.0]: https://github.com/Ochsyp/jelly-stack/compare/v2.2.0...v3.0.0
 [2.2.0]: https://github.com/Ochsyp/jelly-stack/compare/v2.1.0...v2.2.0
 [2.1.0]: https://github.com/Ochsyp/jelly-stack/compare/v2.0.2...v2.1.0
 [2.0.2]: https://github.com/Ochsyp/jelly-stack/compare/v2.0.1...v2.0.2
