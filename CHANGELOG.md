@@ -8,6 +8,11 @@ names it under `### Migration`.
 
 ## [Unreleased]
 
+### Fixed
+
+- CI's test of Jellyfin's user no longer fails by chance. Compose makes the networks in any order,
+  and `monitoring` could take the address range of `proxy_lan`; the test gives it one of its own.
+
 ## [3.1.0] - 2026-12-22
 
 A minor: a host on 3.0.1 installs it by itself between 04:55 and 06:15. Nothing is needed by hand.
