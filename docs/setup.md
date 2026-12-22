@@ -1,0 +1,58 @@
+# Secrets and files only the host has
+
+The repository names no domain, site, key or password. This page lists what you create on the host
+instead, and how Tdarr's login is set up. git ignores all of it.
+
+## The files to fill in
+
+Copy each `.example` to the name in the table, and fill in the real values before
+`docker compose up`. Each example explains its own values.
+
+| File | What it holds | While it is missing |
+|---|---|---|
+| `.env` | tunnel token, Jellyfin API key, Pi-hole password, Discord webhook, host names and paths. `root:root` with mode `0600`, which the alert path watchdog checks | Compose refuses to start without `GRAFANA_HOST` or `YTM_ALLOWED_HOSTS` |
+| `cloudflared/config.yml` | the tunnel and its public hostnames | Compose refuses to start cloudflared |
+| `prometheus/targets/blackbox-internal-lan.yml`, `blackbox-external.yml` | the addresses the probes ask | Compose refuses to start Prometheus |
+| `squid/blackbox_targets.txt` | the hostnames the external probes may reach | Compose refuses to start Squid |
+| `squid/subtitle_domains.txt`, `squid/torrent_domains.txt` | the subtitle and indexer sites Squid lets the apps reach | Squid does not start |
+
+The repository names no subtitle or indexer site beyond the neutral samples
+`indexers.prowlarr.com` and `.opensubtitles.com`. Each of those two examples explains where its hosts
+come from.
+
+## The other secrets
+
+- `cloudflared/CREDENTIALS.json`: tunnel credentials.
+- `nginx/certs/` and `jellyfin/jellyfin-cert/`: TLS certificates and keys.
+- Each app's own configuration and database: Jackett, Tdarr, Seerr, qBittorrent, the *arr apps
+  (Radarr, Sonarr, Bazarr, Prowlarr), Pi-hole and Grafana.
+- `/mnt/media/.image-backup/`: image-backup's image of the system disk and its weekly copies, which
+  hold all of the above. Only root can open the folder;
+  [host.md](host.md#who-can-reach-the-image) says which containers can still reach it.
+
+## Tdarr's login
+
+The login and the node's key are set in `tdarr/configs/`, not in `docker-compose.yml`. On a new
+host, copy the two files of `examples/tdarr/` there before Tdarr's first start, owned by the user
+behind `PUID` and with mode `0600`. Fill in the empty values:
+
+- `seededAdminPassword` in `Tdarr_Server_Config.json`: the password for the user `admin`. Tdarr
+  creates that account at its start and clears the entry. If Tdarr has any account already, it
+  ignores the entry: delete it by hand and sign in with the old password. While the entry is empty,
+  the key below is the new admin's password too; with neither, the first visitor creates the account.
+- `seededApiKey` in the same file and `apiKey` in `Tdarr_Node_Config.json`: one key for both,
+  which `echo "tapi_$(openssl rand -hex 24)"` makes.
+
+On a host where Tdarr already runs without a login:
+
+1. Stop `tdarr` and `tdarr-node`.
+2. Set `auth` to `true` and the same values in its two files, then start both containers. If
+   `authSecretKey` is a row of `X`, delete that line: it signs the logins, and Tdarr makes its own.
+3. A restart can change their addresses, so run `sudo /srv/jelly-stack/host/update-firewall.sh`
+   and `sudo docker restart squid`.
+
+To check it, ask without a login. This prints `401`, and the page shows the node after you sign in:
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' http://tdarr.<LAN domain>/api/v2/get-nodes
+```

@@ -1,0 +1,79 @@
+# Architecture
+
+This page says how the 26 services are separated, how they reach the internet, and who can reach
+them. The services and their area are in the [README](../README.md#services).
+
+## The networks
+
+| Docker network | Who is on it | A way out |
+|---|---|---|
+| `jelly_internal` | the apps | none (`internal: true`) |
+| `monitoring` | the monitoring services, and the ones they ask | none (`internal: true`) |
+| `proxy_lan` | Squid, nginx, cloudflared, Pi-hole, qBittorrent, blackbox-exporter, youtube-manager, its worker and its token provider | yes, the only bridge with a route out |
+
+```mermaid
+flowchart LR
+  I["Internet"] <--> CF["Cloudflare edge"]
+  CF <--> T["cloudflared<br>(tunnel)"]
+  T --> J["Jellyfin, Seerr"]
+  L["Home network"] --> N["nginx"]
+  N --> J
+  N --> A["The other apps' pages,<br>Grafana, Pi-hole"]
+  L --> P["Pi-hole (DNS)"]
+  J --> S["Squid<br>(allowlist)"]
+  A --> S
+  S --> I
+  Q["qBittorrent"] --> I
+  P --> I
+```
+
+The picture as text:
+
+1. From the internet, only Jellyfin and Seerr are reachable, through the Cloudflare tunnel.
+2. From the home network, nginx serves every app's page, and Pi-hole answers DNS.
+3. Out to the internet, the containers go through Squid, which lets only listed hosts pass. Three
+   direct ways exist beside it, below.
+
+## The way out
+
+Everything is denied unless it is listed. Containers reach the internet only through Squid's
+allowlist (`squid/squid.conf`), with three direct exceptions:
+
+| Service | Where it may go directly |
+|---|---|
+| qBittorrent | to trackers and peers: any public address, any port. Other devices on the home network are blocked, services on the host itself are not |
+| cloudflared | to the Cloudflare edge on 7844 |
+| Pi-hole | to its upstream DNS on 53 |
+
+**The firewall backs it up.** `host/update-firewall.sh` enforces this in `DOCKER-USER`, the IPv4
+chain Docker keeps for the owner's own rules:
+
+- A rebuild never opens the chain: the catch-all DROPs go in before the previous rules come out, and
+  a run that fails or is stopped restores them.
+- After a boot the chain is open until the first run completes. The boot unit retries a failed run
+  every two minutes.
+
+## The way in
+
+**From the internet,** only through the tunnel. Jellyfin and Seerr are published through
+Cloudflare. The LAN-facing ports bind every host interface and are not filtered by
+`update-firewall.sh`, so this relies on the router not forwarding them.
+
+**From the home network,** through nginx, for the `<service>.<LAN domain>` hosts:
+
+- Only Jellyfin and Seerr use TLS. The other pages are plain HTTP, where any other name or the bare
+  address gets no answer.
+- nginx matches each host as `<service>.*`, so it needs no domain in the repository.
+- youtube-manager has no authentication, so the LAN must be a trusted network. Tdarr asks for a
+  login ([setup.md](setup.md#tdarrs-login)).
+
+## Monitoring
+
+| Step | Who does it |
+|---|---|
+| Measures | Prometheus scrapes the exporters and the blackbox probes, which ask each page as a visitor does |
+| Collects logs | Promtail ships every container and host-script log to Loki |
+| Shows and warns | Grafana provisions the dashboards and alert rules, which notify Discord ([alerts.md](alerts.md)) |
+
+Promtail normalises the level for the host scripts and most containers; the rest fall back to Loki's
+own level detection.

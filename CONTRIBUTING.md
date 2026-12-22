@@ -45,12 +45,17 @@ the checked-out tree with the maintainer's credentials, even during a fetch, so:
 ### What the host needs from a change
 
 A merge changes nothing on the host: it installs only sealed releases (Release contract below).
-So a change that the host needs a step for says so in its `CHANGELOG.md` entry, under
-`### Migration`: a new `.env` key, a new host-only file, a step by hand. The preflight refuses a
-release whose host files or `.env` keys are missing, so a new one must be named there.
+So say in the `CHANGELOG.md` entry what the host needs:
 
-A change that needs a step by hand, migrates data or removes what the host relies on makes the
-next release a major, and its Migration notes are required.
+| The change | What it needs |
+|---|---|
+| adds an `.env` key or a host-only file | a line under `### Migration`. The preflight, the host's test of a release, refuses one whose files or keys are missing |
+| needs a step by hand, migrates data or removes what the host relies on | Migration notes; it makes the next release a major |
+
+### Branch names
+
+A phase of a larger plan may use a branch `phase/<n>-<slug>`, such as
+`phase/3-dead-man-and-backup-guards`; the hooks accept any branch name but `main` and `master`.
 
 ### Pinned images
 
@@ -72,9 +77,6 @@ sealed:
 
 CI checks only the form of the pin, because it has no trusted copy of the key. It also starts the
 three containers from the pinned images.
-
-A phase of a larger plan may use a branch `phase/<n>-<slug>`, such as
-`phase/3-dead-man-and-backup-guards`; the hooks accept any branch name but `main` and `master`.
 
 <!-- standard:begin guard-rails -->
 ## Guard rails
@@ -219,8 +221,8 @@ they moved to the documentation ranges.
 ## What stays out of the repository
 
 Keep the stack's domain names, the subtitle, indexer and tracker sites, secrets, addresses and
-disk IDs out of the repository. They belong in `.env` or in the host-only files the README lists,
-each of which has a committed `.example`. The only sites the Squid list examples name are the
+disk IDs out of the repository. They belong in `.env` or in the host-only files that
+[docs/setup.md](docs/setup.md) lists, each of which has a committed `.example`. The only sites the Squid list examples name are the
 neutral samples `indexers.prowlarr.com` and `.opensubtitles.com`.
 
 Commit no third-party file, whatever its licence. Download it on the host instead, pinned to a
@@ -304,16 +306,22 @@ archive `jelly-stack-X.Y.Z.tar.gz`, which holds `VERSION`; the host does not rea
 
 The host installs a release only when the maintainer has sealed it: the annotated tag
 `seal/vX.Y.Z`, signed with the offline release key, with the message `jelly-stack vX.Y.Z`
-(SECURITY.md, Sealed releases). It joins once, through the bootstrap in
-[docs/bootstrap.md](docs/bootstrap.md), and then checks for a new sealed release every night. It
-installs a patch or minor release by itself. A major waits until the maintainer has read its
-Migration notes and runs `--apply`. [docs/releases.md](docs/releases.md) gives the host's side
-and every check.
+(SECURITY.md, Sealed releases). [docs/releases.md](docs/releases.md) gives the host's side and
+[docs/release-checks.md](docs/release-checks.md) every check.
 
-**The hold.** A line `jelly-stack vX.Y.Z` in the host's `/etc/jelly-stack/skip` keeps the nightly
-run off that release, and the file `/etc/jelly-stack/hold` stops its installs until it is removed;
-`--apply` goes past both. [docs/releases.md](docs/releases.md), "Stopping a release", says which fits when. The host warns
-about a published release that has no seal, and from its third night it reports an error.
+- **Joining:** the host joins once, through the bootstrap in [docs/bootstrap.md](docs/bootstrap.md),
+  and then checks for a new sealed release every night.
+- **A patch or minor release** it installs by itself.
+- **A major** waits until the maintainer has read its Migration notes and runs `--apply`.
+
+**The hold.** Two files on the host keep the nightly run off a release; `--apply` goes past both.
+[Stopping a release](docs/releases.md#stopping-a-release) says which fits when.
+
+- A line `jelly-stack vX.Y.Z` in `/etc/jelly-stack/skip` keeps it off that release.
+- The file `/etc/jelly-stack/hold` stops its installs until it is removed.
+
+The host warns about a published release that has no seal, and from its third night it reports an
+error.
 
 Never delete a published release, and never move or delete a seal. Contributors and tools only
 prepare release pull requests; they never create a tag or a seal, and never publish, edit or
