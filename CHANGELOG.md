@@ -8,6 +8,12 @@ names it under `### Migration`.
 
 ## [Unreleased]
 
+### Security
+
+- nginx answers 403 to a WebSocket that another site's page opens, for every app. Up to 3.0.0 such a
+  page, opened in a browser at home, could reach Tdarr's live connection: Tdarr accepts it without
+  the `Connection` header, which is all that 2.2.0 took away.
+
 ## [3.0.0] - 2026-12-22
 
 A major release: the nightly run only reports it, and you install it by hand with the steps below.
