@@ -18,7 +18,7 @@ excluded by `.gitignore` and never leaves the host.
 |---|---|
 | 03:00 | image-backup: live, bootable image of the system disk (root and boot, without `downloads.img`) to `/mnt/media/.image-backup/pi.img` on the USB disk, plus a weekly copy beside it (the newest three kept) |
 | 04:57 | `update-release.sh` from `/usr/local/lib/jelly-stack/`: checks the newest sealed release, tests it against the host, installs a patch or minor one, and rolls back on failure ([releases.md](releases.md)) |
-| 05:07 | `update-containers.sh`: pull images, recreate containers, remove old images, refresh the firewall |
+| 05:07 | `update-containers.sh`: pull images, recreate containers, remove old images, refresh the firewall, rotate Squid's logs |
 | 06:00 | `update-host.sh`: apt upgrade |
 | Every 3 minutes | `squid-watchdog.sh` |
 | Every 5 minutes | `pihole-exporter-watchdog.sh` and the cron heartbeat |

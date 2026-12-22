@@ -8,6 +8,17 @@ names it under `### Migration`.
 
 ## [Unreleased]
 
+### Changed
+
+- cAdvisor comes from `ghcr.io/google/cadvisor`, where it is published now, at 0.61.1; `gcr.io` gets
+  no new version after 0.55.1. cAdvisor and Promtail (3.6.11) are pinned by version and digest,
+  because either could take over the host. Dependabot proposes newer versions.
+
+### Fixed
+
+- Squid's `access.log` and `cache.log` no longer grow without a limit. The nightly container update
+  rotates them, and seven old ones of each stay.
+
 ## [3.0.1] - 2026-12-22
 
 A patch: a host on 3.0.0 installs it at night by itself. The install restarts nginx and then Squid,

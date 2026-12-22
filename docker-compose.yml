@@ -86,8 +86,9 @@ services:
       - JELLYFIN_URL=${JELLYFIN_URL}
       - JELLYFIN_TOKEN=${JELLYFIN_TOKEN}
       - TZ=${TZ}
-      # Jellyfin is reached over its own self-signed certificate, which Node refuses by default.
-      # Scoped to this container, and the connection never leaves jelly_internal.
+      # Seerr's own settings reach Jellyfin at https://jellyfin:8920, behind a certificate that
+      # Node refuses. This turns the check off for every HTTPS call of Seerr, also those to the
+      # internet, not only for Jellyfin.
       - NODE_TLS_REJECT_UNAUTHORIZED=0
       # Defaults to debug, which emits a "Download Sync" pair every minute
       # carrying no useful signal.
@@ -663,7 +664,8 @@ services:
 
   promtail:
     container_name: promtail
-    image: grafana/promtail:latest
+    # Pinned, because it holds the Docker socket. Dependabot proposes a newer version.
+    image: grafana/promtail:3.6.11@sha256:a761cb834cfaeee29745440d4884d6748f0a08d8f68928db1d707018c1dcfbe9
     networks:
       - monitoring
     command:
@@ -686,7 +688,9 @@ services:
 
   cadvisor:
     container_name: cadvisor
-    image: gcr.io/cadvisor/cadvisor:latest
+    # Pinned, because it runs privileged. Dependabot proposes a newer version. cAdvisor is
+    # published on ghcr.io; gcr.io stopped at 0.55.1.
+    image: ghcr.io/google/cadvisor:0.61.1@sha256:4929b70e82079d001d0028b85d6a4dd25ad4666b719455c9542b983489963916
     networks:
       - monitoring
     privileged: true

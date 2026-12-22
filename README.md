@@ -19,8 +19,8 @@ owner sealed, that is, signed with an offline key ([how releases work](docs/rele
 | Network and access | Cloudflare tunnel, Squid egress proxy, nginx reverse proxy, Pi-hole DNS |
 | Monitoring | Prometheus, blackbox, node and Pi-hole exporters, cAdvisor, Loki, Promtail, Grafana |
 
-- Most images track `:latest` and are pulled again every night. youtube-manager and its token
-  provider are pinned ([Pinned images](docs/releases.md#pinned-images)).
+- Most images track `:latest` and are pulled again every night. youtube-manager, its token
+  provider, cAdvisor and Promtail are pinned ([Pinned images](docs/releases.md#pinned-images)).
 - Jellyfin's Theme Songs plugin downloads nothing on purpose: its URL template is left empty,
   because the stack allows no outside host for theme songs. A `theme.mp3` placed in a show's
   folder still plays.

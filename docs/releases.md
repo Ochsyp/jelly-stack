@@ -123,9 +123,15 @@ A release on the skip list or the failed list stays there until you delete its l
 
 ## Pinned images
 
-Most images track `:latest`, and the 05:07 container update pulls them. youtube-manager and its
-token provider are pinned by version and digest instead. Only a release of this repository moves
-them, together with the database change or the plugin that needs them.
+Most images track `:latest`, and the 05:07 container update pulls them. Four are pinned by version
+and digest instead, and only a release of this repository moves them:
+
+- youtube-manager and its token provider, together with the database change or the plugin that
+  needs them;
+- cAdvisor, which runs privileged, and Promtail, which holds the Docker socket: a bad image of
+  either could take over the host.
+
+What the nightly run does with a pinned image:
 
 - The preflight pulls a new pin ([check 25](release-checks.md#the-preflight)), and the install
   recreates its containers.
