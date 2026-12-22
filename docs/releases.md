@@ -207,23 +207,26 @@ Compose and config checks run only when those pass.
     blackbox's `--config.check` and Promtail's `-dry-run` accept the release's configs. A service
     whose main config is not in the release is refused, because the tool would read the default
     in its image.
+25. Every image the release names is on the host. The preflight pulls what is missing, once the
+    other checks passed; an image built on the host is never pulled.
 
 At the bootstrap nothing is installed yet, so checks 10 to 14 and 16 are skipped.
 
 The config checks run in throwaway containers named `jsu-check-*`, from the images the stack runs.
 They have no network, get the configs read-only, write nothing to Docker's log, and are removed
-afterwards, also after a timeout or a stop signal. Only an image whose name the release changed
-is pulled. No script from the release runs: check 18 uses the installed release's checker, and
-only the bootstrap uses the release's own.
+afterwards, also after a timeout or a stop signal. No script from the release runs: check 18 uses
+the installed release's checker, and only the bootstrap uses the release's own.
 
 The run waits instead of refusing when:
 
 - a container that Squid or nginx names is stopped, or Docker cannot say whether it runs;
-- a changed image cannot be pulled;
+- an image cannot be pulled;
 - Docker or a check does not answer;
 - a signal, such as a restart of Docker, ends a check.
 
-All pulls of one run share a limit of 15 minutes.
+All pulls of one run share a limit of 15 minutes. An image that is on the host is not pulled
+again, so its tag stays where the last container update put it. `--rollback` runs the preflight
+too, and so pulls an older image that is gone.
 
 Tool messages can quote domains or `.env` values, so they never reach the log or Discord. They go
 to `/var/lib/jelly-stack/preflight-detail`, which only root reads.

@@ -1050,8 +1050,10 @@ pf_compose() {
     -f "$dir/docker-compose.yml" --env-file "$STACK_DIR/.env" --profile '*' "$@"
 }
 
-# Write the parser of Compose's model. It prints services and bind mounts, never an environment,
-# and fails on a model with no services or no mounts, so a format it cannot read never passes.
+# Write the parser of Compose's model. It prints services, bind mounts and the images to pull,
+# never an environment, and fails on a model with no services or no mounts, so a format it cannot
+# read never passes. An image a service builds is made on this host: no registry has it, and
+# anyone could register its name in one, so it is not pulled for any service.
 pf_write_parser() {
   cat > "$PF_DIR/model.py" <<'PY'
 import json, posixpath, re, sys
@@ -1066,6 +1068,7 @@ def plain(s):
 
 model = json.load(sys.stdin)
 services = model.get("services") or {}
+built = {svc.get("image") for svc in services.values() if svc.get("build")}
 mounts = 0
 for name, svc in services.items():
     image = svc.get("image") or "-"
@@ -1073,6 +1076,8 @@ for name, svc in services.items():
     if not (NAME.match(name) and NAME.match(container) and plain(image)):
         sys.exit(2)
     print("S", name, container, image, sep="\t")
+    if image not in built and not svc.get("build"):
+        print("P", name, image, sep="\t")
     for v in svc.get("volumes") or []:
         if v.get("type") == "bind":
             if not (plain(v.get("source")) and plain(v.get("target"))):
@@ -1181,6 +1186,11 @@ pf_pull() {
   pf_wait "could not pull $(clean "$image") within $PF_PULL_TIMEOUT seconds"
 }
 
+# True when NAME can be an image name, and Docker cannot read it as an option.
+pf_image_name() {
+  [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._/:@-]*$ ]]
+}
+
 # Set PF_IMAGE to what SERVICE's check runs in: the image its container runs while the name is
 # unchanged, else the local image of that name, else a pull. A failed pull waits.
 pf_image() {
@@ -1193,7 +1203,7 @@ pf_image() {
   fi
   container="${line%%$'\t'*}"
   image="${line#*$'\t'}"
-  if [[ ! "$image" =~ ^[A-Za-z0-9][A-Za-z0-9._/:@-]*$ ]]; then
+  if ! pf_image_name "$image"; then
     pf_refuse "service $service has no usable image name"
     return 0
   fi
@@ -1360,6 +1370,25 @@ pf_check_configs() {
     -config.file=/etc/promtail/promtail-config.yml -dry-run
 }
 
+# Check 25. The install recreates services without a pull, so every image the release names must
+# be here before it. The first one that cannot be pulled ends the check: the run waits anyway, and
+# the next one goes on from what is here.
+pf_check_images() {
+  local kind svc image waits="$PF_WAITS"
+  local -A seen=()
+  while IFS=$'\t' read -r kind svc image; do
+    [[ "$kind" == P && -z "${seen[$image]:-}" ]] || continue
+    seen[$image]=1
+    if ! pf_image_name "$image"; then
+      pf_refuse "service $svc has no usable image name"
+      return 0
+    fi
+    if pf_docker "$PF_QUERY_TIMEOUT" image inspect "$image" > /dev/null 2>&1 < /dev/null; then continue; fi
+    pf_pull "$image"
+    if (( PF_WAITS > waits )); then return 0; fi
+  done < "$PF_DIR/model"
+}
+
 # Test verified release V at COMMIT and set PF_RESULT to passed, refused or waits. INSTALLED and
 # INSTALLED_COMMIT are empty at the bootstrap. File and host checks all run, so one night shows
 # every problem; the Docker checks need them to pass. Call it plainly, so errexit holds inside.
@@ -1390,6 +1419,7 @@ preflight() {
     if [[ -n "$installed" ]]; then pf_check_installed "$installed" "$installed_commit"; fi
     if (( PF_REFUSED == 0 && PF_WAITS == 0 )); then pf_check_compose "$installed_commit"; fi
     if (( PF_REFUSED == 0 && PF_WAITS == 0 )); then pf_check_configs; fi
+    if (( PF_REFUSED == 0 && PF_WAITS == 0 )); then pf_check_images; fi
   fi
   if (( PF_REFUSED > PF_MAX_LINES )); then
     error "$COMPONENT: preflight refused v$v: $(( PF_REFUSED - PF_MAX_LINES )) more problems; see $STATE_DIR/preflight-detail"
