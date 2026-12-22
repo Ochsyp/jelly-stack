@@ -54,7 +54,7 @@ gets no preflight. There are three outcomes:
 
 | Outcome | Means | You see |
 |---|---|---|
-| Passed | The release fits this host | The completion line says `vX.Y.Z ready` |
+| Passed | The release fits this host | The log says `vX.Y.Z passed the preflight` |
 | Refused | The release or the host has a problem | One `[ERROR]` per problem, which pages |
 | Waiting | The host is busy or Docker does not answer | A `[WARN]`; after two nights the stale alert pages |
 

@@ -8,6 +8,27 @@ names it under `### Migration`.
 
 ## [Unreleased]
 
+### Changed
+
+- The updater writes every step of an install through to the disk, and its record of the step, so
+  the repair after a power cut finds both.
+- The updater's four messages about a repair name `docs/repair.md`, which holds the steps.
+- Every script that logs a command's output skips a blank last line. In the watchdogs such a line
+  ended the run with an error.
+
+### Removed
+
+- `JELLYFIN_URL` and `JELLYFIN_TOKEN` in Seerr's container. Seerr reads neither: it keeps Jellyfin's
+  address and key in its own settings.
+- Squid's rules for the token provider, which `NO_PROXY` keeps away from Squid, and
+  `www.google-analytics.com` in its list of allowed hosts.
+- qBittorrent's second DNS server, Docker's own resolver, which is in charge anyway.
+
+### Security
+
+- The nightly container update no longer puts Jellyfin's API key on a command line, where every user
+  of the host could read it.
+
 ## [3.0.1] - 2026-12-22
 
 A patch: a host on 3.0.0 installs it at night by itself. The install restarts nginx and then Squid,

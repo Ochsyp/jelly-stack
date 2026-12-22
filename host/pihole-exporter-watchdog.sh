@@ -76,7 +76,7 @@ run_logged() {
   local tag="$1"; shift
   STEP="$tag"
   "$@" 2>&1 | while IFS= read -r line; do
-    [[ -n "${line//[[:space:]]/}" ]] && info "[$tag] $line"
+    if [[ -n "${line//[[:space:]]/}" ]]; then info "[$tag] $line"; fi
   done
   return "${PIPESTATUS[0]}"
 }

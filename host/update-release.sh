@@ -1471,7 +1471,11 @@ AP_DIR=''; AP_V=''; AP_WAS=''; AP_OLD=''; AP_NEW=''; AP_T0=''; AP_CHILD=''; AP_F
 AP_RESULT=''; AP_ROLLBACK=0; AP_TRANSIENT=0; AP_FW=0; AP_SEAL=''
 AP_RECREATE=(); AP_RESTART=(); AP_ADDED=()
 
-ap_mark() { printf '%s\n' "$1" >> "$TRANSACTION"; }
+# Put everything written so far on the disk. ap_mark does it before and after its line, so after a
+# power cut the transaction exists, and what it says is done is really there. A sync that fails
+# stops nothing.
+tx_sync() { sync -f -- "$STATE_DIR" "$STACK_DIR" 2>/dev/null || true; }
+ap_mark() { tx_sync; printf '%s\n' "$1" >> "$TRANSACTION"; tx_sync; }
 # The words given, each with a space on both sides, so " name " matches one whole name. "$*"
 # alone would join them with a newline, the first character of IFS here.
 spaced() {
@@ -1927,7 +1931,7 @@ ap_rollback() {
   now="$(date +'%Y-%m-%d %H:%M:%S')"
   if (( ok )); then
     ap_mark rollback=failed
-    error "$COMPONENT: rollback to v$AP_WAS failed during $STEP; the stack needs manual repair (docs/releases.md)"
+    error "$COMPONENT: rollback to v$AP_WAS failed during $STEP; the stack needs manual repair (docs/repair.md)"
     return 1
   fi
   rm -f "$TRANSACTION"
@@ -2067,6 +2071,7 @@ apply_release() {
   printf 'version=%s\nwas=%s\nold=%s\nnew=%s\nseal=%s\nmode=%s\nstarted=%s\ndir=%s\n' "$v" "$was" \
     "$was_commit" "$commit" "$AP_SEAL" "$( (( AP_ROLLBACK )) && echo rollback || echo install)" \
     "$(date +'%Y-%m-%d %H:%M:%S')" "$AP_DIR" > "$TRANSACTION"
+  tx_sync
   trap ap_exit EXIT
   trap 'exit 143' TERM
   trap '' HUP INT
@@ -2350,7 +2355,7 @@ status() {
 check_installed_copy() {
   local commit="$1" version="$2"
   if ! installed_copy_matches "$commit"; then
-    error "$COMPONENT: the installed updater $INSTALLED_COPY differs from v$version's host/update-release.sh; reinstall it from a verified release (docs/releases.md)"
+    error "$COMPONENT: the installed updater $INSTALLED_COPY differs from v$version's host/update-release.sh; reinstall it from a verified release (docs/repair.md)"
     return 1
   fi
 }
@@ -2495,7 +2500,7 @@ check_transaction() {
   [[ -e "$TRANSACTION" ]] || return 0
   # The transaction is always the stack's, whichever component this run works on.
   if tx_has rollback=failed; then
-    error "jelly-stack: the rollback of v$(clean "$(tx_get version)") to v$(clean "$(tx_get was)") failed; the stack needs manual repair (docs/releases.md)"
+    error "jelly-stack: the rollback of v$(clean "$(tx_get version)") to v$(clean "$(tx_get was)") failed; the stack needs manual repair (docs/repair.md)"
     exit 1
   fi
   if [[ "$MODE" == check || "$MODE" == recover ]]; then
@@ -2518,7 +2523,7 @@ recover_install() {
   if [[ ! "$AP_V" =~ ^$SEMVER$ || ! "$AP_WAS" =~ ^$SEMVER$ || ! "$AP_OLD" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ||
         ! "$AP_NEW" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ || "$AP_DIR" != "$STATE_DIR"/.apply.* || ! -d "$AP_DIR" ]]; then
     AP_DIR=''
-    error "$COMPONENT: $TRANSACTION does not describe an install this updater can finish or undo; the stack needs manual repair (docs/releases.md)"
+    error "$COMPONENT: $TRANSACTION does not describe an install this updater can finish or undo; the stack needs manual repair (docs/repair.md)"
     exit 1
   fi
   exec 8> "$DOCKER_LOCK"

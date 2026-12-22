@@ -2,8 +2,7 @@
 # Jelly Stack cron jobs
 #
 # Installed as /etc/cron.d/jelly-stack, owned by root with mode 0644. cron reads a file there
-# only when its name has no dot, and each line names the user the job runs as, here root. A host
-# that still runs these jobs from root's crontab uses the same lines without that field.
+# only when its name has no dot, and each line names the user the job runs as, here root.
 # scripts/check-consistency.sh checks that form, and that every script named here is tracked
 # with its executable bit.
 # -------------------------------------------------------

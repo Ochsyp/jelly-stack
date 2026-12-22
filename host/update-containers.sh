@@ -151,14 +151,16 @@ remove_old_pins
 
 # Jellyfin loads a plugin install or update only at startup, and nothing else restarts it unless
 # its image changed. Restarted only when /System/Info reports HasPendingRestart, so a quiet night
-# never drops a stream; queried from inside the container, where JELLYFIN_URL names itself. An
-# unanswered query is a warning, not a failure, so a slow start cannot fail the update.
+# never drops a stream; queried from inside the container, where JELLYFIN_URL names itself. curl
+# reads the API key on stdin, so it is on no command line, where every user of the host could see
+# it. An unanswered query is a warning, not a failure, so a slow start cannot fail the update.
 STEP='JELLYFIN'
 JELLYFIN_URL=$(sed -n 's/^JELLYFIN_URL=//p' .env)
 JELLYFIN_TOKEN=$(sed -n 's/^JELLYFIN_TOKEN=//p' .env)
 SYSINFO=''
 for _ in {1..12}; do
-  if SYSINFO=$(docker exec jellyfin curl -fsSk -H "Authorization: MediaBrowser Token=\"$JELLYFIN_TOKEN\"" "$JELLYFIN_URL/System/Info" 2>/dev/null); then
+  if SYSINFO=$(printf 'url = "%s/System/Info"\nheader = "Authorization: MediaBrowser Token=\\"%s\\""\n' \
+                 "$JELLYFIN_URL" "$JELLYFIN_TOKEN" | docker exec -i jellyfin curl -fsSk -K - 2>/dev/null); then
     break
   fi
   SYSINFO=''
