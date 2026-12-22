@@ -3,12 +3,12 @@
 # -------------------------------------------------------
 # Firewall harness
 #
-# Runs host/update-firewall.sh against stubs of iptables, ip6tables, ipset, docker, curl,
-# flock and sleep, then checks what each run leaves behind: the DOCKER-USER rules a full run
-# builds, the old rules a run keeps when it gives up, the restore after a failure or a
-# signal, and that no step ever takes a catch-all DROP out of a closed chain. Needs no root,
-# no Docker and no network, so check-local.sh runs it too: the script runs from a copy whose
-# fixed paths point into a scratch folder. Exits 1 on a failed check.
+# Runs host/update-firewall.sh against stubs of iptables, ip6tables, docker, flock and sleep,
+# then checks what each run leaves behind: the DOCKER-USER rules a full run builds, the chain a
+# boot run closes even when it gives up, the old rules a later run keeps, the restore after a
+# failure or a signal, and that no step ever takes a catch-all DROP out of a closed chain. Needs
+# no root, no Docker and no network, so check-local.sh runs it too: the script runs from a copy
+# whose fixed paths point into a scratch folder. Exits 1 on a failed check.
 #
 #   bash scripts/ci/firewall-test.sh           every scenario
 #   bash scripts/ci/firewall-test.sh --regen   rewrite firewall-expected.rules from a full run
@@ -209,34 +209,9 @@ if (( ! noflush || declared )); then
 fi
 EOF
 
-# A set is a file of its entries.
-cat > "$BIN/ipset" <<'EOF'
-#!/bin/bash
-st="$FW_STATE"
-printf 'ipset %s\n' "$*" >> "$st/calls"
-op="$1"
-shift
-case "$op" in
-  create) [[ -e "$st/set.$1" ]] || : > "$st/set.$1" ;;
-  flush) : > "$st/set.$1" ;;
-  add)
-    entries=()
-    [[ -e "$st/set.$1" ]] && mapfile -t entries < "$st/set.$1"
-    for e in "${entries[@]}"; do [[ "$e" == "$2" ]] && exit 0; done
-    echo "$2" >> "$st/set.$1"
-    ;;
-  swap)
-    mv "$st/set.$1" "$st/set.swap"
-    mv "$st/set.$2" "$st/set.$1"
-    mv "$st/set.swap" "$st/set.$2"
-    ;;
-  destroy) rm -f "$st/set.$1" ;;
-  *) echo "stub ipset: $op is not stubbed" >&2; exit 2 ;;
-esac
-EOF
-
 # Containers, their addresses and Squid's readiness come from files: containers (one name a
-# line), ips ("name network address"), subnet_monitoring and squid_ready. Faults: signal_exec
+# line), ips ("name network address"), fixed (the same, for the addresses Compose pins, which
+# Docker knows while the container is down), subnet_monitoring and squid_ready. Faults: signal_exec
 # ("N SIG") signals the script during the Nth `docker exec`; hang_cmd (a subcommand) makes the
 # first call of it never answer, as on a wedged engine; slow_inspect and slow_exec make every
 # wait probe hang until the script's `timeout 10` kills it; move_squid gives Squid new addresses
@@ -279,6 +254,7 @@ case "$cmd" in
       want="${fmt#*Networks \"}"
       want="${want%%\"*}"
       has "${1:-}" || exit 1
+      if [[ "$fmt" == *IPAMConfig* ]]; then mapfile -t ips < "$st/fixed"; fi
       for e in "${ips[@]}"; do
         read -r name net ip <<< "$e"
         if [[ "$name" == "$1" && "$net" == "$want" ]]; then echo "$ip"; exit 0; fi
@@ -331,24 +307,6 @@ case "$cmd" in
 esac
 EOF
 
-# Cloudflare's lists come from cf4 and cf6; a file curl_fail makes every fetch fail. With
-# curl_hang the server never answers, so only --max-time ends the fetch.
-cat > "$BIN/curl" <<'EOF'
-#!/bin/bash
-st="$FW_STATE"
-url="${*: -1}"
-if [[ -e "$st/curl_fail" ]]; then echo 'curl: (6) Could not resolve host: www.cloudflare.com' >&2; exit 6; fi
-if [[ -e "$st/curl_hang" ]]; then
-  if [[ " $* " == *' --max-time '* ]]; then echo 'curl: (28) Operation timed out' >&2; exit 28; fi
-  exec /usr/bin/sleep 3600
-fi
-case "$url" in
-  *ips-v4) cat "$st/cf4" ;;
-  *ips-v6) cat "$st/cf6" ;;
-  *) exit 22 ;;
-esac
-EOF
-
 # A file lock_held stands for another run holding the firewall lock.
 cat > "$BIN/flock" <<'EOF'
 #!/bin/bash
@@ -385,8 +343,7 @@ CONTAINERS=(
 )
 
 # A healthy stack after a boot: every container up, Squid listening, both OUTPUT chains
-# holding one rule of some other tool, Docker's RETURN alone in DOCKER-USER, and a
-# cloudflare4 set holding an older list.
+# holding one rule of some other tool, and Docker's RETURN alone in DOCKER-USER.
 write_fixture() {
   local entry name host nets
   : > "$FW_STATE/containers"
@@ -401,12 +358,7 @@ write_fixture() {
   printf '%s\n' "${SUBNETS[@]}" > "$FW_STATE/subnets"
   echo "${SUBNETS[2]}" > "$FW_STATE/subnet_monitoring"
   printf 'SUBNET_SERVICES=%s\nSUBNET_LAN=%s\nTUNNEL_TOKEN=not-a-secret\n' "${SUBNETS[0]}" "${SUBNETS[1]}" > "$FW_STATE/env"
-  # Cloudflare's fixture ranges come from MCAST-TEST-NET (RFC 5771), apart from the three
-  # documentation ranges that the networks use, so a mix-up of the two shows.
-  printf '233.252.0.0/25\n233.252.0.128/25\n' > "$FW_STATE/cf4"
-  printf '2001:db8::/32\n' > "$FW_STATE/cf6"
-  echo '233.252.0.0/24' > "$FW_STATE/set.cloudflare4"
-  : > "$FW_STATE/set.cloudflare6"
+  printf '%s\n' "qbittorrent $NET_LAN 198.51.100.15" "pihole $NET_LAN 198.51.100.27" > "$FW_STATE/fixed"
   touch "$FW_STATE/squid_ready"
   echo 'stale' > "$FW_STATE/applied"
   echo '-A OUTPUT -o lo -j ACCEPT' > "$FW_STATE/v4.OUTPUT"
@@ -487,8 +439,7 @@ expect_untouched() {
 }
 # What the chains in file $1 (one, or several that each end in a line "--") do with the first
 # packet from $2 to $3, protocol $4, port $5: one verdict per chain. RETURN means no rule matched,
-# so Docker's own rules let the packet through. The conntrack rule never matches a first packet,
-# and no source used here is in the Cloudflare set.
+# so Docker's own rules let the packet through. The conntrack rule never matches a first packet.
 verdicts() {
   awk -v src="$2" -v dst="$3" -v proto="$4" -v port="$5" '
     function num(ip,  o) { split(ip, o, "."); return ((o[1] * 256 + o[2]) * 256 + o[3]) * 256 + o[4] }
@@ -569,7 +520,6 @@ expect_chain "$EXPECTED_RULES" 'the expected rules'
 grep -qxF -- '-A OUTPUT -o lo -j ACCEPT' "$FW_STATE/v4.OUTPUT" || fail 'the IPv4 OUTPUT chain lost its rule'
 grep -qxF -- '-A OUTPUT -o lo -j ACCEPT' "$FW_STATE/v6.OUTPUT" || fail 'the IPv6 OUTPUT chain lost its rule'
 [[ ! -s "$FW_STATE/v6.DOCKER-USER" ]] || fail 'the IPv6 DOCKER-USER chain is not empty'
-diff -q "$FW_STATE/cf4" "$FW_STATE/set.cloudflare4" > /dev/null || fail 'cloudflare4 does not hold the fetched list'
 expect_log 'Firewall rules applied successfully.'
 expect_no_log '[ERROR]'
 grep -qx 'docker restart seerr' "$FW_STATE/calls" || fail 'seerr was not restarted'
@@ -594,7 +544,7 @@ PRIVATE_RANGES=(10/8 172.16/12 192.168/16 169.254/16 100.64/10)
 
 # The previous run's rules as they were before qBittorrent's rules named a destination.
 rules_before_private_drops() {
-  previous_rules | awk -v q="$QBT" '!($3 == "-s" && $4 == q && $5 == "-d" && $6 != "127.0.0.11")'
+  previous_rules | awk -v q="$QBT" '!($3 == "-s" && $4 == q && $5 == "-d")'
 }
 
 begin 'an update from the rules without them: qBittorrent loses the private ranges for good'
@@ -670,15 +620,98 @@ expect_untouched
 expect_log '[ERROR]'
 end
 
-begin 'a container has no address: changes nothing'
-cp "$EXPECTED_RULES" "$FW_STATE/v4.DOCKER-USER"
+for name in loki jellyfin; do
+  begin "$name has no address: changes nothing"
+  cp "$EXPECTED_RULES" "$FW_STATE/v4.DOCKER-USER"
+  sed -i "/^$name /d" "$FW_STATE/ips"
+  run_fw
+  expect_failed
+  expect_chain "$EXPECTED_RULES" 'the rules before the run'
+  expect_untouched
+  expect_log "No address for $name"
+  expect_log '[ERROR]'
+  end
+done
+
+# What a run that gives up after a boot must still leave: the DROPs, and a way out for the four
+# services that have one of their own.
+expect_closed_with_ways_out() {
+  expect_closed
+  expect_never_opened
+  expect_verdict DROP 192.0.2.17 233.252.0.1 tcp 443
+  expect_verdict ACCEPT "$QBT" 233.252.0.1 tcp 51413
+  expect_verdict DROP "$QBT" "$(range_edges 192.168/16 | sed -n 2p)" tcp 445
+  expect_verdict ACCEPT 198.51.100.27 233.252.0.1 udp 53
+  expect_verdict ACCEPT 198.51.100.24 233.252.0.1 udp 7844
+}
+
+# The expected rules without those that name an address of container $1, given as its last octet.
+rules_without() { grep -vE -- "(192\.0\.2|198\.51\.100|203\.0\.113)\.$1( |\$)" "$EXPECTED_RULES"; }
+
+begin 'a boot with a container down: closes the chain, leaves out its rules and reports it'
 sed -i '/^loki /d' "$FW_STATE/ips"
 run_fw
-expect_failed
-expect_chain "$EXPECTED_RULES" 'the rules before the run'
-expect_untouched
+expect_rc 1
+rules_without 34 > "$FW_STATE/want"
+expect_chain "$FW_STATE/want" 'the expected rules without the missing container'
+expect_closed_with_ways_out
+expect_verdict ACCEPT 198.51.100.25 233.252.0.1 tcp 443
+expect_verdict ACCEPT 192.0.2.17 192.0.2.25 tcp 3128
 expect_log 'No address for loki'
 expect_log '[ERROR]'
+[[ ! -e "$FW_STATE/applied" ]] || fail 'the applied file claims a complete run'
+! grep -qx 'docker restart seerr' "$FW_STATE/calls" || fail 'seerr was restarted without its rules'
+expect_no_snapshot
+# The boot unit's next try: still down, and Squid has moved meanwhile.
+sed -i -E 's/^(squid [^ ]* .*\.)25$/\145/' "$FW_STATE/ips"
+run_fw
+expect_rc 1
+sed -E 's/((192\.0\.2|198\.51\.100|203\.0\.113)\.)25( |$)/\145\3/g' "$FW_STATE/want" > "$FW_STATE/want2"
+expect_chain "$FW_STATE/want2" 'the partial rules with the new address of Squid'
+expect_never_opened
+# And once it is up.
+sed -i -E 's/^(squid [^ ]* .*\.)45$/\125/' "$FW_STATE/ips"
+echo "loki $NET_MON 203.0.113.34" >> "$FW_STATE/ips"
+run_fw
+expect_rc 0
+expect_chain "$EXPECTED_RULES" 'the expected rules'
+expect_never_opened
+[[ -s "$FW_STATE/applied" ]] || fail 'the complete run left no applied file'
+end
+
+begin 'a boot where Squid never listens: the chain is closed all the same'
+rm -f "$FW_STATE/squid_ready"
+run_fw
+expect_failed
+expect_closed_with_ways_out
+expect_log '[ERROR]'
+expect_no_snapshot
+end
+
+begin 'a boot where a core container is missing: the chain is closed all the same'
+sed -i '/^seerr$/d; /^seerr /d' "$FW_STATE/containers" "$FW_STATE/ips"
+run_fw
+expect_failed
+expect_closed_with_ways_out
+expect_log '[ERROR]'
+end
+
+# Their addresses are pinned in docker-compose.yml, so their rules need not wait for them.
+begin 'a boot where qBittorrent and Pi-hole start late: their rules are in already'
+sed -i '/^qbittorrent /d; /^pihole /d' "$FW_STATE/ips"
+rm -f "$FW_STATE/squid_ready"
+run_fw
+expect_failed
+expect_closed_with_ways_out
+end
+
+begin 'a boot run is stopped while it waits for Squid: the chain stays closed'
+rm -f "$FW_STATE/squid_ready"
+echo '2 TERM' > "$FW_STATE/signal_exec"
+run_fw
+expect_rc 143
+expect_closed_with_ways_out
+! grep -qx 'v4 restore' "$FW_STATE/calls" || fail 'the run restored the open chain from before it'
 end
 
 begin 'SIGTERM during the rebuild: restores the old rules'
@@ -799,23 +832,6 @@ expect_never_opened
 ! grep -qx 'v4 restore' "$FW_STATE/calls" || fail 'the run restored the open chain from before it'
 end
 
-begin 'the Cloudflare fetch fails: keeps the old list and builds the rules'
-touch "$FW_STATE/curl_fail"
-run_fw
-expect_rc 0
-expect_chain "$EXPECTED_RULES" 'the expected rules'
-[[ "$(cat "$FW_STATE/set.cloudflare4")" == 233.252.0.0/24 ]] || fail 'cloudflare4 lost its old list'
-expect_log 'Cloudflare IPv4 fetch failed'
-end
-
-begin 'the Cloudflare fetch hangs: gives up and builds the rules'
-touch "$FW_STATE/curl_hang"
-run_fw
-expect_rc 0
-expect_chain "$EXPECTED_RULES" 'the expected rules'
-expect_log 'Cloudflare IPv4 fetch failed'
-end
-
 begin 'docker exec hangs once: the timeout cuts it'
 echo exec > "$FW_STATE/hang_cmd"
 run_fw
@@ -880,7 +896,6 @@ run_fw
 expect_rc 1
 expect_chain "$EXPECTED_RULES" 'the rules before the run'
 expect_untouched
-! grep -q '^ipset ' "$FW_STATE/calls" || fail 'the run changed the Cloudflare sets without the lock'
 expect_log 'held the lock'
 end
 
@@ -892,7 +907,7 @@ run_fw --applied
 expect_rc 0
 [[ "$(cat "$FW_STATE/out")" == stale ]] || fail '--applied does not print the applied file'
 [[ ! -e "$FW_STATE/log" ]] || fail 'a read-only mode wrote the log'
-! grep -qE '^(v4|v6|ipset)' "$FW_STATE/calls" || fail 'a read-only mode called iptables or ipset'
+! grep -qE '^v[46] ' "$FW_STATE/calls" || fail 'a read-only mode called iptables'
 expect_no_snapshot
 end
 

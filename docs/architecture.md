@@ -52,8 +52,10 @@ chain Docker keeps for the owner's own rules:
 
 - A rebuild never opens the chain: the catch-all DROPs go in before the previous rules come out, and
   a run that fails or is stopped restores them.
-- After a boot the chain is open until the first run completes. The boot unit retries a failed run
-  every two minutes.
+- After a boot the chain is open until the first run starts. That run closes it before it waits for
+  any container.
+- When a container is down then, the run leaves out its rules, writes the others and fails. The boot
+  unit retries every two minutes.
 
 ## The way in
 
