@@ -662,6 +662,18 @@ run_ur --preflight v1.1.0
 expect_waits 'promtail check did not keep running for 15 seconds'
 end
 
+pf_begin 'passes: the release has no service promtail, so nothing of it is checked'
+"$REAL_PYTHON" -c 'import json, sys
+m = json.load(open(sys.argv[1])); del m["services"]["promtail"]; json.dump(m, open(sys.argv[1], "w"))' "$F/model.json"
+g -C "$WORK" rm -rq promtail
+pf_release
+run_ur --preflight v1.1.0
+expect_passed
+expect_log 'v1.1.0 has no service promtail; its config check is left out'
+! docker_log_has 'promtail' || fail 'Docker was asked about Promtail'
+[[ "$(grep -c '^run ' "$F/docker.log")" == 5 ]] || fail 'the other five config checks did not run'
+end
+
 pf_begin 'every Compose call on the model enables every profile'
 pf_release
 run_ur --preflight v1.1.0

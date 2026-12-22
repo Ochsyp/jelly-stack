@@ -15,6 +15,8 @@ names it under `### Migration`.
 - The firewall drops 79 rules that never matched: one for Cloudflare's addresses to Jellyfin, which
   publishes no port, and 78 for Docker's DNS inside each container. It no longer fetches
   Cloudflare's address lists, and the host no longer needs `ipset`.
+- The preflight takes a release without a service `promtail`, and then leaves out its check. A later
+  release replaces Promtail, which gets no fixes any more.
 - cAdvisor comes from `ghcr.io/google/cadvisor`, where it is published now, at 0.61.1; `gcr.io` gets
   no new version after 0.55.1. cAdvisor and Promtail (3.6.11) are pinned by version and digest,
   because either could take over the host. Dependabot proposes newer versions.
