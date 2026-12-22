@@ -32,6 +32,14 @@ change_service() {
   printf '# model: changed-%s\n' "$1" >> "$WORK/docker-compose.yml"
 }
 
+# Give the release a Compose model in which SERVICE has image IMAGE, which the host lacks.
+change_image() {
+  sed "s|^\( \"$1\": .*\"image\": \"\)[^\"]*|\1$2|" "$F/model.json" > "$F/model-image-$1.json"
+  ! cmp -s "$F/model.json" "$F/model-image-$1.json" || fail "the model has no image of $1 to change"
+  printf '# model: image-%s\n' "$1" >> "$WORK/docker-compose.yml"
+  lacks "$2"
+}
+
 # Give the release a Compose model without SERVICE.
 drop_service() {
   "$REAL_PYTHON" -c 'import json, sys
@@ -132,6 +140,29 @@ grep -q '^compose .* up -d --no-deps --no-build --pull never grafana$' "$F/docke
 [[ "$(grep -E '^(restart|compose .* up )' "$F/docker.log" | tail -n 1)" == 'restart squid' ]] \
   || fail 'Squid was not restarted last'
 [[ "$(cat "$F/firewall-runs" 2>/dev/null)" == 'firewall v2' ]] || fail "the firewall runs were: $(tr '\n' ' ' < "$F/firewall-runs" 2>/dev/null)"
+end
+
+pf_begin 'installs: an image the release changes is pulled before the service is recreated'
+change_image grafana example.invalid/grafana:2
+pf_release
+run_ur
+expect_installed
+[[ "$(grep -E '^(pull |compose .* up )' "$F/docker.log" | sed 's/^compose .* up .* /up /')" == \
+   $'pull example.invalid/grafana:2\nup grafana' ]] || fail 'the image was not pulled once, before the recreate'
+end
+
+pf_begin 'waits: an image that cannot be pulled leaves the stack as it is, and the next night installs'
+change_image grafana example.invalid/grafana:2
+pf_release
+touch "$F/pull-fail"
+run_ur
+expect_waits 'could not pull example.invalid/grafana:2'
+[[ "$(state_value version)" == 1.0.0 && "$(g -C "$STACK" rev-parse HEAD)" == "$V100" ]] || fail 'the failed pull changed the checkout or the state'
+! grep -qE '^(restart|compose .* up )' "$F/docker.log" || fail 'a container was recreated or restarted'
+rm -f "$F/pull-fail"
+: > "$LOG"
+run_ur
+expect_installed
 end
 
 pf_begin 'installs: a service whose config file changed is restarted, not recreated'
@@ -616,6 +647,21 @@ expect_rc 0
 cmp -s "$INSTALLED" "$COPY" || fail "the installed updater is not v1.0.0's"
 grep -q '^jelly-stack v1.1.0 .* ROLLBACK$' "$STATE/failed" 2>/dev/null || fail 'v1.1.0 is not on the failed list'
 expect_log 'jelly-stack: rolled back to v1.0.0 (was v1.1.0)'
+end
+
+pf_begin '--rollback pulls the older image when the host no longer has it'
+change_image grafana example.invalid/grafana:2
+pf_release
+run_ur
+expect_installed
+lacks grafana/grafana:latest
+: > "$F/docker.log"
+: > "$LOG"
+run_ur --rollback
+expect_rc 0
+expect_log 'jelly-stack: rolled back to v1.0.0 (was v1.1.0)'
+[[ "$(pulls_of grafana/grafana:latest)" == 1 ]] || fail 'the older image was not pulled once'
+[[ "$(ups_of grafana)" == 1 ]] || fail 'grafana was not recreated once'
 end
 
 pf_begin '--health checks the stack and changes nothing'

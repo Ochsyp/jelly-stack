@@ -164,9 +164,18 @@ case "$1" in
     if [[ " $* " == *' up '* ]]; then
       # Fails once: the rollback's up after it works.
       if [[ -e "$F/up-fails" ]]; then rm -f "$F/up-fails"; echo 'up failed' >&2; exit 1; fi
+      marker="$(sed -n 's/^# model: //p' "$dir/docker-compose.yml" 2>/dev/null | head -n 1)"
       after=''
       for a in "$@"; do
-        if [[ -n "$after" ]]; then touch_container "$a"; fi
+        if [[ -n "$after" ]]; then
+          # --pull never: a service whose image the host lacks is not recreated.
+          image="$(sed -n "s/^ \"$a\": .*\"image\": \"\([^\"]*\)\".*/\1/p" "$F/model${marker:+-$marker}.json")"
+          if [[ -n "$image" ]] && grep -qxF -- "$image" "$F/lacking" 2>/dev/null; then
+            echo "No such image: $image" >&2
+            exit 1
+          fi
+          touch_container "$a"
+        fi
         if [[ "$prev2" == --pull && "$a" == never ]]; then after=1; fi
         prev2="$a"
       done
@@ -220,11 +229,18 @@ case "$1" in
       '{{.Image}}') echo "sha256:running-$name" ;;
     esac
     ;;
-  image) [[ ! -e "$F/no-image" ]] || exit 1 ;;
+  # The host has every image but those $F/lacking lists; a pull that works adds one.
+  image)
+    if grep -qxF -- "$3" "$F/lacking" 2>/dev/null; then echo "No such image: $3" >&2; exit 1; fi
+    ;;
   pull)
     if [[ -e "$F/pull-hang" ]]; then exec "$(cat "$F/real-sleep")" 60; fi
     if [[ -e "$F/pull-slow" ]]; then "$(cat "$F/real-sleep")" 2; fi
     [[ ! -e "$F/pull-fail" ]] || { echo 'pull failed' >&2; exit 1; }
+    if [[ -e "$F/lacking" ]]; then
+      grep -vxF -- "$2" "$F/lacking" > "$F/lacking.new" || true
+      mv -f "$F/lacking.new" "$F/lacking"
+    fi
     ;;
   ps)
     if [[ " $* " == *' --filter label=com.docker.compose.project=jelly-stack '* ]]; then
@@ -434,6 +450,12 @@ pf_release() {
   release "${1:-1.1.0}"
   push_case
 }
+
+# The host does not have these images.
+lacks() { printf '%s\n' "$@" >> "$F/lacking"; }
+# How many times IMAGE was pulled, and how many pulls ran in all.
+pulls_of() { grep -cxF -- "pull $1" "$F/docker.log"; }
+pulls() { grep -c '^pull ' "$F/docker.log"; }
 
 # The checks every preflight run must leave true.
 expect_clean() {

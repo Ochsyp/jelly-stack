@@ -6,7 +6,7 @@
 # Runs the preflight of host/update-release.sh on this repository's own files with the real
 # Compose, systemd-analyze and service images, which the stub in preflight-test.sh cannot
 # vouch for. A good release must pass, and a broken config of each kind must be refused. For
-# CI: it needs root, Docker and network access, and pulls six images. Exits 1 on a failed check.
+# CI: it needs root, Docker and network access, and pulls seven images. Exits 1 on a failed check.
 #
 #   sudo env "PATH=$PATH" bash scripts/ci/preflight-real.sh
 # -------------------------------------------------------
@@ -21,13 +21,17 @@ JSU_NIGHTLY_APPLY=0
 # the fixture's updater names a scratch path, and the mask checker looks at the scratch disk.
 # The recover unit runs the installed updater, which a real host always has before a preflight
 # (the bootstrap installs it first); here it points at the test bed's installed copy, so that
-# systemd-analyze finds the command it names.
+# systemd-analyze finds the command it names. The preflight pulls every image the host lacks,
+# so each service no check runs in gets the small blackbox image, which is here already; the
+# locally built one keeps its name, which must not be looked for in a registry.
 fixture_extra() {
   git -c safe.directory="$ROOT" -C "$ROOT" ls-files -z | tar -C "$ROOT" --null -T - -cf - | tar -C "$WORK" -xf -
   cp "$COPY" "$WORK/host/update-release.sh"
   sed -i '/update-release\.sh$/d' "$WORK/host/cron.d/jelly-stack"
   sed -i "s|/usr/local/lib/jelly-stack/update-release\.sh|$INSTALLED|" "$WORK/host/update-release-recover.service"
   sed -i "s|^FOLDER = .*|FOLDER = \"$R/mnt/media/.image-backup\"|" "$WORK/scripts/ci/check-image-mask.py"
+  sed -i -E '/^ +image: (nginx:|ubuntu\/squid:|prom\/prometheus:|grafana\/(loki|promtail):|prom\/blackbox-exporter:|jelly-stack\/)/!s|^( +image: ).*|\1prom/blackbox-exporter:latest|' \
+    "$WORK/docker-compose.yml"
   g -C "$WORK" add -A
 }
 
@@ -123,6 +127,38 @@ run_ur --preflight v1.1.0
 expect_rc 0
 expect_log 'jelly-stack: v1.1.0 passed the preflight'
 expect_no_error
+expect_clean
+end
+
+# hello-world, which no service uses and nothing here pulled before.
+PINNED=hello-world:latest@sha256:8c1bdbe92e92a6c632bd8ece95b3547a40c7607df1e44fd91f649a030a4abdd1
+with_pinned() {
+  sed -i "0,/^services:\$/s//services:\n  pinned:\n    image: $1/" "$WORK/docker-compose.yml"
+}
+
+real_begin 'an image pinned by digest is pulled, and found again afterwards'
+with_pinned "$PINNED"
+real_release
+docker image rm "$PINNED" > /dev/null 2>&1
+! docker image inspect "$PINNED" > /dev/null 2>&1 || fail 'the image is here before the preflight'
+run_ur --preflight v1.1.0
+expect_rc 0
+expect_log 'jelly-stack: v1.1.0 passed the preflight'
+docker image inspect "$PINNED" > /dev/null 2>&1 || fail 'the pinned image is not here after the preflight'
+grep -q '^Status: ' "$STATE/preflight-detail" || fail 'the first run shows no pull in its detail file'
+run_ur --preflight v1.1.0
+expect_rc 0
+! grep -q '^Status: ' "$STATE/preflight-detail" || fail 'the second run pulled the image again'
+expect_clean
+docker image rm "$PINNED" > /dev/null 2>&1
+end
+
+real_begin 'a digest the registry does not have waits'
+with_pinned "hello-world:latest@sha256:$(printf '0%.0s' {1..64})"
+real_release
+run_ur --preflight v1.1.0
+expect_rc 75
+expect_warn 'preflight of v1\.1\.0 waits: could not pull hello-world:latest@sha256:0'
 expect_clean
 end
 

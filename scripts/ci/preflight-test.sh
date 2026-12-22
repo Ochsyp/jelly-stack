@@ -83,7 +83,8 @@ end
 
 pf_begin 'passes: a service whose image changed gets it pulled'
 pf_release
-touch "$F/changed-nginx" "$F/no-image"
+lacks nginx:alpine
+touch "$F/changed-nginx"
 run_ur --preflight v1.1.0
 expect_passed
 grep -q '^pull nginx:alpine' "$F/docker.log" || fail 'the changed image was not pulled'
@@ -457,7 +458,8 @@ end
 
 pf_begin 'waits: a changed image cannot be pulled'
 pf_release
-touch "$F/changed-nginx" "$F/no-image" "$F/pull-fail"
+lacks nginx:alpine
+touch "$F/changed-nginx" "$F/pull-fail"
 run_ur --preflight v1.1.0
 expect_waits 'could not pull nginx:alpine'
 end
@@ -701,7 +703,8 @@ end
 
 pf_begin 'waits: after a pull that used up the time, no other image is tried'
 pf_release
-touch "$F/changed-nginx" "$F/changed-squid" "$F/no-image" "$F/pull-hang" "$F/short-timeout"
+lacks nginx:alpine ubuntu/squid:latest
+touch "$F/changed-nginx" "$F/changed-squid" "$F/pull-hang" "$F/short-timeout"
 run_ur --preflight v1.1.0
 expect_waits 'could not pull nginx:alpine'
 expect_warn 'could not pull ubuntu/squid:latest'
@@ -710,7 +713,107 @@ end
 
 pf_begin 'the pull limit is one budget for the whole run'
 pf_release
-touch "$F/changed-nginx" "$F/changed-squid" "$F/no-image" "$F/pull-slow"
+lacks nginx:alpine ubuntu/squid:latest
+touch "$F/changed-nginx" "$F/changed-squid" "$F/pull-slow"
+run_ur --preflight v1.1.0
+expect_passed
+mapfile -t limits < "$F/pull-limits"
+[[ "${#limits[@]}" == 2 ]] || fail "${#limits[@]} pulls ran, not 2"
+(( ${limits[1]:-900} < ${limits[0]:-0} )) || fail "the second pull got ${limits[1]:-none} seconds after the first got ${limits[0]:-none}"
+end
+
+# =======================================================
+#              IMAGES NO CONFIG CHECK RUNS IN
+# =======================================================
+# The install recreates with --pull never, so the preflight pulls what the host lacks.
+
+PINNED="example.invalid/new:1@sha256:$(printf '0%.0s' {1..64})"
+
+# The next release adds service newsvc, with image $1 and the JSON fields $2.
+with_newsvc() {
+  MODEL_EXTRA=", \"newsvc\": {\"container_name\": \"newsvc\", \"image\": \"$1\"${2:-}}"
+  write_model
+  touch "$F/absent-newsvc"
+}
+
+pf_begin 'passes: an image the host lacks is pulled, and only it'
+with_newsvc "$PINNED"
+pf_release
+lacks "$PINNED"
+run_ur --preflight v1.1.0
+expect_passed
+[[ "$(pulls_of "$PINNED")" == 1 && "$(pulls)" == 1 ]] || fail "the pulls were: $(grep '^pull ' "$F/docker.log" | tr '\n' ' ')"
+end
+
+pf_begin 'passes: an image two services share is pulled once'
+MODEL_EXTRA=", \"new1\": {\"image\": \"$PINNED\"}, \"new2\": {\"image\": \"$PINNED\"}"
+write_model
+pf_release
+lacks "$PINNED"
+run_ur --preflight v1.1.0
+expect_passed
+[[ "$(pulls)" == 1 ]] || fail "$(pulls) pulls ran, not 1"
+end
+
+pf_begin 'passes: an image built on the host is never looked for in a registry'
+with_newsvc jelly-stack/new:latest ', "build": {"context": "/new"}'
+MODEL_EXTRA+=', "newworker": {"image": "jelly-stack/new:latest"}'
+write_model
+pf_release
+lacks jelly-stack/new:latest
+run_ur --preflight v1.1.0
+expect_passed
+[[ "$(pulls)" == 0 ]] || fail 'an image built on the host was pulled'
+end
+
+pf_begin 'refused: a release that a config check rejects pulls nothing more'
+with_newsvc "$PINNED"
+pf_release
+lacks "$PINNED"
+touch "$F/fail-loki"
+run_ur --preflight v1.1.0
+expect_refused loki
+[[ "$(pulls)" == 0 ]] || fail 'a refused release pulled an image'
+end
+
+pf_begin 'refused: an image name that Docker would read as an option'
+with_newsvc --all-tags
+pf_release
+lacks --all-tags
+run_ur --preflight v1.1.0
+expect_refused 'service newsvc has no usable image name'
+[[ "$(pulls)" == 0 ]] || fail 'the name reached docker pull'
+end
+
+pf_begin 'waits: an image the host lacks cannot be pulled, and the next run pulls it'
+with_newsvc "$PINNED"
+pf_release
+lacks "$PINNED"
+touch "$F/pull-fail"
+run_ur --preflight v1.1.0
+expect_waits 'could not pull example.invalid/new:1'
+rm -f "$F/pull-fail"
+: > "$LOG"
+run_ur --preflight v1.1.0
+expect_passed
+end
+
+pf_begin 'waits: once a pull used up the time, the other missing images are not tried'
+with_newsvc "$PINNED"
+pf_release
+lacks "$PINNED" ghcr.io/haveagitgat/tdarr:latest grafana/grafana:latest
+touch "$F/pull-hang" "$F/short-timeout"
+run_ur --preflight v1.1.0
+expect_waits 'could not pull'
+[[ "$(pulls)" == 1 ]] || fail "$(pulls) pulls ran after the time was used up, not 1"
+[[ "$(grep -c 'could not pull' "$LOG")" == 1 ]] || fail "$(grep -c 'could not pull' "$LOG") warnings, not 1"
+end
+
+pf_begin 'the pull limit covers the config checks and the other images together'
+with_newsvc "$PINNED"
+pf_release
+lacks nginx:alpine "$PINNED"
+touch "$F/changed-nginx" "$F/pull-slow"
 run_ur --preflight v1.1.0
 expect_passed
 mapfile -t limits < "$F/pull-limits"
@@ -790,7 +893,8 @@ end
 
 pf_begin 'no image is pulled for a check that waits for a container'
 pf_release
-touch "$F/stopped-grafana" "$F/changed-squid" "$F/no-image"
+lacks ubuntu/squid:latest
+touch "$F/stopped-grafana" "$F/changed-squid"
 run_ur --preflight v1.1.0
 expect_waits 'container grafana is not running'
 ! grep -q '^pull ubuntu/squid' "$F/docker.log" || fail 'an image was pulled for a check that cannot run'
