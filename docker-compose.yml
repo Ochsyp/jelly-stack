@@ -2,16 +2,15 @@
 # Jelly Stack
 #
 # Media, download, proxy and monitoring services for the Raspberry Pi. Three networks separate
-# them: jelly_internal and monitoring are `internal: true`, so the only ways off the host are
-# Squid's deny-all forward proxy and the Cloudflare tunnel. Every path and secret comes from .env.
+# them. jelly_internal and monitoring are `internal: true`: a container on no other network reaches
+# the internet only through Squid's deny-all forward proxy. Every path and secret comes from .env.
 # -------------------------------------------------------
 
 # =======================================================
 #                    SHARED DEFAULTS
 # =======================================================
-# Merged into every service with `<<: *defaults`. These four settings were identical in all 26
-# services, so they are defined once here instead; a service needing something different just
-# sets that key on itself, which overrides the merge.
+# Merged into every service with `<<: *defaults`. A service that needs something different sets
+# that key on itself, which overrides the merge.
 x-defaults: &defaults
   # Comes back after a crash or a host reboot, but stays down after an explicit `compose stop`.
   restart: unless-stopped
@@ -29,8 +28,8 @@ x-defaults: &defaults
   security_opt:
     - no-new-privileges:true
 
-  # Caps what the json-file driver keeps. Docker's default is unbounded, and only five services
-  # set this before -- the other 21 could grow their logs until the system disk filled.
+  # Caps what the json-file driver keeps. Docker's default is unbounded, so a container's
+  # log could grow until the system disk is full.
   logging:
     driver: json-file
     options:
@@ -83,8 +82,6 @@ services:
     networks:
       - jelly_internal
     environment:
-      - JELLYFIN_URL=${JELLYFIN_URL}
-      - JELLYFIN_TOKEN=${JELLYFIN_TOKEN}
       - TZ=${TZ}
       # Seerr's own settings reach Jellyfin at https://jellyfin:8920, behind a certificate that
       # Node refuses. This turns the check off for every HTTPS call of Seerr, also those to the
@@ -108,8 +105,8 @@ services:
 
   youtube-manager:
     container_name: youtube-manager
-    # Pinned, unlike the other services: a new release can migrate the database, so it comes with
-    # a release of this repository. CONTRIBUTING.md, Pinned images, says how to move the pin.
+    # Pinned: a new release can migrate the database, so it comes with a release of this
+    # repository. CONTRIBUTING.md, Pinned images, says how to move the pin.
     image: ghcr.io/ochsyp/youtube-manager:1.2.9@sha256:40d69266e5beb0532d09365506ffeaecd1a96539e4fe8221e4f1eae71cce28ec
     networks:
       - proxy_lan
@@ -208,11 +205,10 @@ services:
       proxy_lan:
         ipv4_address: 172.18.0.200
       jelly_internal:
-    # Pi-hole first so tracker lookups are filtered, then Docker's own resolver at 127.0.0.11,
-    # which is what still resolves the other container names.
+    # Pi-hole, so tracker lookups are filtered. Docker's own resolver asks it for every name that
+    # is no container's.
     dns:
       - 172.18.0.201
-      - 127.0.0.11
     environment:
       - PUID=${PUID}
       - PGID=${PGID}
@@ -487,8 +483,7 @@ services:
         bind:
           create_host_path: false
     healthcheck:
-      # Bash builtins only: the image has no squidclient, curl, wget or nc, and
-      # the previous squidclient check failed with "not found" on every run.
+      # Bash builtins only: the image has no squidclient, curl, wget or nc.
       # Asking the manager endpoint and matching its body proves Squid parsed
       # its config and is evaluating ACLs, not merely that the port is open.
       #
@@ -761,8 +756,8 @@ services:
 # =======================================================
 # jelly_internal and monitoring are `internal: true`: Docker gives them no gateway at all, so a
 # container on one of them reaches the internet only by asking Squid. proxy_lan is the single
-# bridge with an external route, which is why only the proxy, the tunnel, DNS and qbittorrent
-# sit on it. The subnets are fixed in .env rather than left to Docker so the ranges stay stable
+# bridge with an external route, so only a service that needs one sits on it: docs/architecture.md
+# lists them. The subnets are fixed in .env rather than left to Docker so the ranges stay stable
 # across a recreate -- squid.conf hardcodes 172.20.0.0/16 as `localnet`, and moving a network
 # would silently deny every client it lists.
 

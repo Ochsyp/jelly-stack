@@ -18,10 +18,20 @@ names it under `### Migration`.
 - cAdvisor comes from `ghcr.io/google/cadvisor`, where it is published now, at 0.61.1; `gcr.io` gets
   no new version after 0.55.1. cAdvisor and Promtail (3.6.11) are pinned by version and digest,
   because either could take over the host. Dependabot proposes newer versions.
+- The updater writes every step of an install through to the disk, and its record of the step, so
+  the repair after a power cut finds both.
+- The updater's four messages about a repair name `docs/repair.md`, which holds the steps.
+- Every script that logs a command's output skips a blank last line. In the watchdogs such a line
+  ended the run with an error.
 
 ### Removed
 
 - Squid's second DNS server, 1.1.1.1. The firewall blocks it, so it was no fallback.
+- `JELLYFIN_URL` and `JELLYFIN_TOKEN` in Seerr's container. Seerr reads neither: it keeps Jellyfin's
+  address and key in its own settings.
+- Squid's rules for the token provider, which `NO_PROXY` keeps away from Squid, and
+  `www.google-analytics.com` in its list of allowed hosts.
+- qBittorrent's second DNS server, Docker's own resolver, which is in charge anyway.
 
 ### Fixed
 
@@ -30,6 +40,11 @@ names it under `### Migration`.
   and the run still fails with an error and is tried again.
 - Squid's `access.log` and `cache.log` no longer grow without a limit. The nightly container update
   rotates them, and seven old ones of each stay.
+
+### Security
+
+- The nightly container update no longer puts Jellyfin's API key on a command line, where every user
+  of the host could read it.
 
 ## [3.0.1] - 2026-12-22
 

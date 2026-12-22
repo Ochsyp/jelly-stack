@@ -129,6 +129,38 @@ expect_installed
 [[ ! -e "$F/dashboards-runs" ]] || fail 'the dashboards were fetched though their script did not change'
 end
 
+pf_begin 'installs: each step is on the disk before the transaction names the next one'
+printf 'more text\n' >> "$WORK/README.md"
+pf_release
+{
+  printf '#!/bin/bash\n'
+  printf 'printf "%%s|%%s|%%s\\n" "$*" "$(git -C %q rev-parse HEAD)" "$(tail -n 1 %q)" >> %q\n' "$STACK" "$STATE/transaction" "$F/syncs"
+} > "$BIN/sync"
+chmod +x "$BIN/sync"
+run_ur
+rm -f "$BIN/sync"
+expect_installed
+[[ "$(head -n 1 "$F/syncs" 2>/dev/null)" == "-f -- $STATE $STACK|$V100|dir="* ]] \
+  || fail "the first sync was: $(head -n 1 "$F/syncs" 2>/dev/null)"
+# Twice per line of the transaction: after it is written, and before the next one is.
+for x in step=CHECKOUT step=GATE gate=passed updater=installed; do
+  [[ "$(grep -c "|$x\$" "$F/syncs" 2>/dev/null)" == 2 ]] || fail "$x was not synced twice"
+done
+grep -q '|recorded=1$' "$F/syncs" 2>/dev/null || fail 'recorded=1 was not synced'
+end
+
+pf_begin 'rollback: a stop during the first sync leaves no unfinished install'
+printf 'more text\n' >> "$WORK/README.md"
+pf_release
+printf '#!/bin/bash\n[[ -e %q ]] || { touch %q; kill -TERM "$PPID"; }\n' "$F/stopped" "$F/stopped" > "$BIN/sync"
+chmod +x "$BIN/sync"
+run_ur
+rm -f "$BIN/sync"
+[[ -e "$F/stopped" ]] || fail 'the updater was never stopped'
+[[ ! -e "$STATE/transaction" ]] || fail 'the transaction was left behind'
+[[ "$(state_value version)" == 1.0.0 && "$(g -C "$STACK" rev-parse HEAD)" == "$V100" ]] || fail 'v1.0.0 is not back'
+end
+
 pf_begin 'installs: a changed service is recreated, and only it, then Squid and the new firewall'
 change_service grafana
 sed -i 's/firewall v1/firewall v2/' "$WORK/host/update-firewall.sh"

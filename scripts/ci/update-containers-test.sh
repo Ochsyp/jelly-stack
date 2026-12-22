@@ -57,13 +57,16 @@ case "$1 ${2:-}" in
     awk -v i="${!#}" '$1 "@" $3 != i' "$S/images" > "$S/images.new" && mv -f "$S/images.new" "$S/images"
     echo "Untagged: ${!#}"
     ;;
+  'exec -i')
+    cat > "$S/curl-config"
+    echo '{"HasPendingRestart":false}'
+    ;;
   'exec squid')
     # access.log's inode, which moves on with each rotation that works.
     if [[ "$3" == stat ]]; then wc -c < "$S/rotated"; exit 0; fi
     if [[ -e "$S/rotate-fails" ]]; then echo 'squid: ERROR: No running copy' >&2; exit 1; fi
     if [[ ! -e "$S/rotate-stuck" ]]; then printf x >> "$S/rotated"; fi
     ;;
-  'exec jellyfin') echo '{"HasPendingRestart":false}' ;;
 esac
 exit 0
 EOF
@@ -71,7 +74,7 @@ EOF
 printf '#!/bin/bash\nexit 0\n' > "$S/bin/sleep"
 chmod +x "$S/bin/docker" "$S/bin/sleep"
 printf '#!/bin/bash\necho run >> %q\n' "$S/firewall.log" > "$S/stack/host/update-firewall.sh"
-printf 'JELLYFIN_URL=https://jellyfin.example.invalid\nJELLYFIN_TOKEN=\n' > "$S/stack/.env"
+printf 'JELLYFIN_URL=https://jellyfin.example.invalid\nJELLYFIN_TOKEN=made-up-token\n' > "$S/stack/.env"
 
 sed -e "s|\"/var/log/|\"$S/log/|; s|^cd /srv/jelly-stack\$|cd \"$S/stack\"|" \
     -e "s|^TRANSACTION=\"/var/lib/jelly-stack/transaction\"\$|TRANSACTION=\"$S/state/transaction\"|" \
@@ -95,7 +98,7 @@ d() { printf 'sha256:%s' "$(printf "$1%.0s" {1..64})"; }
 # image of the same repository, another repository's old digest and the old local image.
 begin() {
   CASE="$1"; CASE_OK=1; shift
-  rm -f -- "$S/docker.log" "$S/firewall.log" "$S/list-fails" "$S/ls-fails" "$S/rotate-fails" "$S/rotate-stuck" "$LOG"
+  rm -f -- "$S/docker.log" "$S/curl-config" "$S/firewall.log" "$S/list-fails" "$S/ls-fails" "$S/rotate-fails" "$S/rotate-stuck" "$LOG"
   : > "$S/rotated"
   printf '%s\n' "$@" > "$S/compose-images"
   printf '%s\n' "$APP <none> $(d 2) used" "$APP <none> $(d 1)" "$APP latest $(d 3)" \
@@ -212,6 +215,15 @@ run
 expect_complete
 expect_no_warn
 expect_gone
+end
+
+begin "Jellyfin's API key reaches curl on stdin, never on a command line" "$APP:latest"
+run
+expect_complete
+expect_no_warn
+! grep -q 'made-up-token' "$S/docker.log" "$S/out" "$LOG" || fail 'the key is on a command line or in the log'
+[[ "$(cat "$S/curl-config" 2>/dev/null)" == $'url = "https://jellyfin.example.invalid/System/Info"\nheader = "Authorization: MediaBrowser Token=\\"made-up-token\\""' ]] \
+  || fail "curl's config was: $(cat "$S/curl-config" 2>/dev/null)"
 end
 
 begin 'every image is pulled and none is built' "$APP:1.1.0@$(d 2)"

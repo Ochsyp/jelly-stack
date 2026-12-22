@@ -7,7 +7,8 @@
 # into a scratch folder, against stubs for docker, flock, curl and update-firewall.sh. With an unfinished install of
 # the release updater, the container update logs an [ERROR] and the three repairing watchdogs
 # stay silent, and none of them calls Docker; without one, each goes on to Docker. The alert path
-# watchdog probes either way and only asks Docker. Needs no root and no Docker.
+# watchdog probes either way and only asks Docker. It also checks the function that folds a
+# command's output into the log, in every script that has it. Needs no root and no Docker.
 # Exits 1 on a failed check.
 #
 #   bash scripts/ci/guards-test.sh
@@ -125,6 +126,22 @@ for with in with without; do
   [[ -s "$S/flock.log" && -s "$S/curl.log" ]] || fail 'the flock or curl stub never ran, so the real one did'
   bad="$(grep -vE '^(info|inspect)( |$)' "$S/docker.log" 2>/dev/null)"
   [[ -z "$bad" ]] || fail "it called docker $bad"
+  (( CASE_OK )) && echo "PASS  $CASE"
+done
+
+# Each script's run_logged under the script's own shell options: a blank last line is skipped and
+# is no failure, and a command that fails still ends the run.
+for script in $(cd "$ROOT/host" && grep -l '^run_logged() {$' ./*.sh); do
+  script="${script#./}"
+  CASE="$script: run_logged passes a blank last line, and stops at a command that fails"; CASE_OK=1
+  {
+    printf 'set -Eeuo pipefail\ninfo() { echo "$*"; }\n'
+    sed -n '/^run_logged() {$/,/^}$/p' "$ROOT/host/$script"
+    printf 'run_logged GOOD printf "one\\n\\n"\necho after\nrun_logged BAD false\necho never\n'
+  } > "$S/run-logged.sh"
+  out="$(bash "$S/run-logged.sh" 2>&1)"
+  RC=$?
+  [[ "$RC" == 1 && "$out" == $'[GOOD] one\nafter' ]] || fail "exit status $RC, and it printed: ${out//$'\n'/, }"
   (( CASE_OK )) && echo "PASS  $CASE"
 done
 

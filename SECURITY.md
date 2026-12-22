@@ -69,6 +69,9 @@ The repository is public and holds no secret; the trust stays with the seal.
   ([docs/repair.md](docs/repair.md#switching-the-host-to-https)), and at once if the host or its
   image is lost.
 
+**The Cloudflare account** can read the traffic of the public pages, logins included, and can send
+their names elsewhere, so protect it with two-factor login.
+
 ## Data that stays private
 
 - Live values exist only on the host: `.env`, the tunnel credentials, TLS keys and each
