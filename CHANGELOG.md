@@ -13,13 +13,20 @@ names it under `### Migration`.
 A patch: a host on 3.0.0 installs it at night by itself. The install restarts nginx and then Squid,
 so all pages and the apps' way to the internet are away for a moment.
 
+### Changed
+
+- The documentation is easier to read. The README says what you need, how to get and use the stack
+  and what can go wrong; `docs/` holds the details, one page per subject, with diagrams.
+- `docs/releases.md` is split: `docs/release-checks.md` holds the checks, the install and the
+  rollback, `docs/repair.md` the repairs. A documentation finding now fails CI.
+
 ### Security
 
 - nginx answers 403 to a WebSocket that another site's page opens, for every app. Up to 3.0.0 such a
   page, opened in a browser at home, could reach Tdarr's live connection. Tdarr accepts it without
   the `Connection` header, which is all that 2.2.0 took away.
-- The Tdarr example turns the login on, and the README says how to set it up. The example no longer
-  carries a placeholder for the key that signs logins, so Tdarr makes its own.
+- The Tdarr example turns the login on, and `docs/setup.md` says how to set it up. The example no
+  longer carries a placeholder for the key that signs logins, so Tdarr makes its own.
 
 ## [3.0.0] - 2026-12-22
 
