@@ -8,6 +8,12 @@ names it under `### Migration`.
 
 ## [Unreleased]
 
+### Added
+
+- The preflight pulls every image a release names and the host lacks. Before, a release that
+  changed the image of most services failed and rolled back. It works from the next release on
+  ([releases, The preflight](docs/releases.md#the-preflight)).
+
 ## [2.2.0] - 2026-12-21
 
 A minor release: the host installs it at night by itself, with nothing to do by hand. The install
