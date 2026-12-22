@@ -8,6 +8,11 @@ names it under `### Migration`.
 
 ## [Unreleased]
 
+## [3.0.1] - 2026-12-22
+
+A patch: a host on 3.0.0 installs it at night by itself. The install restarts nginx and then Squid,
+so all pages and the apps' way to the internet are away for a moment.
+
 ### Changed
 
 - The documentation is easier to read. The README says what you need, how to get and use the stack
@@ -17,11 +22,11 @@ names it under `### Migration`.
 
 ### Security
 
-- The Tdarr example turns the login on, and `docs/setup.md` says how to set it up. The example no
-  longer carries a placeholder for the key that signs logins, so Tdarr makes its own.
 - nginx answers 403 to a WebSocket that another site's page opens, for every app. Up to 3.0.0 such a
   page, opened in a browser at home, could reach Tdarr's live connection. Tdarr accepts it without
   the `Connection` header, which is all that 2.2.0 took away.
+- The Tdarr example turns the login on, and `docs/setup.md` says how to set it up. The example no
+  longer carries a placeholder for the key that signs logins, so Tdarr makes its own.
 
 ## [3.0.0] - 2026-12-22
 
@@ -639,7 +644,8 @@ Compared with the files the host runs now:
   whole and no new finding comes from it. Its sample addresses move from private ranges to the
   documentation ranges.
 
-[Unreleased]: https://github.com/Ochsyp/jelly-stack/compare/v3.0.0...HEAD
+[Unreleased]: https://github.com/Ochsyp/jelly-stack/compare/v3.0.1...HEAD
+[3.0.1]: https://github.com/Ochsyp/jelly-stack/compare/v3.0.0...v3.0.1
 [3.0.0]: https://github.com/Ochsyp/jelly-stack/compare/v2.2.0...v3.0.0
 [2.2.0]: https://github.com/Ochsyp/jelly-stack/compare/v2.1.0...v2.2.0
 [2.1.0]: https://github.com/Ochsyp/jelly-stack/compare/v2.0.2...v2.1.0
