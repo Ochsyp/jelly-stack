@@ -11,8 +11,7 @@ names it under `### Migration`.
 ### Security
 
 - The Tdarr example turns the login on, and the README says how to set it up. The example no longer
-  carries a placeholder for the key that signs logins: a host that copied it deletes the line
-  `authSecretKey`, and Tdarr makes its own.
+  carries a placeholder for the key that signs logins, so Tdarr makes its own.
 - nginx answers 403 to a WebSocket that another site's page opens, for every app. Up to 3.0.0 such a
   page, opened in a browser at home, could reach Tdarr's live connection: Tdarr accepts it without
   the `Connection` header, which is all that 2.2.0 took away.

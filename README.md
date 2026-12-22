@@ -234,8 +234,9 @@ Tdarr asks for a login, and its node connects with a key. Both settings live in
 `0600`. Fill in the empty values:
 
 - `seededAdminPassword` in `Tdarr_Server_Config.json`: the password for the user `admin`. Tdarr
-  clears the entry once that account exists. While it is empty, the key below is the admin's
-  password too; with neither, the first visitor creates the admin account.
+  creates that account at its start and clears the entry. If Tdarr has any account already, it
+  ignores the entry: delete it by hand and sign in with the old password. While the entry is empty,
+  the key below is the new admin's password too; with neither, the first visitor creates the account.
 - `seededApiKey` in the same file and `apiKey` in `Tdarr_Node_Config.json`: one key for both,
   which `echo "tapi_$(openssl rand -hex 24)"` makes.
 
