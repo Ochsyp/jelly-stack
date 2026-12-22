@@ -19,8 +19,8 @@ The host installs only releases the owner sealed, that is, signed with an offlin
 | Network and access | Cloudflare tunnel, Squid egress proxy, nginx reverse proxy, Pi-hole DNS |
 | Monitoring | Prometheus, blackbox, node and Pi-hole exporters, cAdvisor, Loki, Promtail, Grafana |
 
-- Most images track `:latest` and are pulled again every night. youtube-manager and its token
-  provider are pinned ([Pinned images](docs/releases.md#pinned-images)).
+- Most images track `:latest` and are pulled again every night. youtube-manager, its token
+  provider, cAdvisor and Promtail are pinned ([Pinned images](docs/releases.md#pinned-images)).
 - Jellyfin's Theme Songs plugin downloads nothing on purpose: its URL template is left empty,
   because the stack allows no outside host for theme songs. A `theme.mp3` placed in a show's
   folder still plays.
@@ -45,7 +45,7 @@ This is one host's configuration, not a product: expect to adapt it. It relies o
 
 - a Raspberry Pi with a Debian-based system, cron, systemd 244 or later, git, python3, and Docker
   with Compose 2.8.0 or later;
-- `iptables`, `ipset` and `curl`, without which the firewall is not set up;
+- `iptables`, without which the firewall is not set up, and `curl` for the watchdogs;
 - a USB disk for the media library, mounted at `/mnt/media`, and two loop images, for downloads and
   for Jellyfin's configuration (`host/fstab.example`);
 - a domain on Cloudflare with a tunnel, and a Discord webhook;

@@ -961,10 +961,10 @@ printf '%s\n' 'services:' '  youtube-worker:' '    stop_grace_period: "60s"' > "
 selftest "stop_grace_of reads a quoted value" 60s "$(stop_grace_of "$SCRATCH/compose-quoted.yml" youtube-worker)"
 expect_equal "docker-compose.yml youtube-worker stop_grace_period" "$(stop_grace_of docker-compose.yml youtube-worker)" 60s
 
-# The images this repository pins: youtube-manager, which both of its services run, and the
-# PO-token provider, which must be the release of the image's plugin. Print a problem for each
-# service ($2 and on) of Compose file $1 whose image is no version with a digest, and one when they
-# name different images.
+# The images this repository pins: youtube-manager, which both of its services run, the PO-token
+# provider, which must be the release of the image's plugin, and cAdvisor and Promtail, which could
+# take over the host. Print a problem for each service ($2 and on) of Compose file $1 whose image is
+# no version with a digest, and one when they name different images.
 pin_problems() {
   local file="$1" svc image first=''
   shift
@@ -1003,11 +1003,13 @@ printf '%s\n' 'services:' '  a:' '    build: ./a' '    pull_policy: build' '    
 selftest "builds and mounts over /app" "3 4 7 8 11 13" \
   "$(own_code_problems "$SCRATCH/own-code.yml" | cut -d: -f2 | paste -sd' ' -)"
 
-CHECKS=$(( CHECKS + 3 ))
+CHECKS=$(( CHECKS + 5 ))
 while read -r problem; do
   [[ -z "$problem" ]] || fail "$problem"
 done < <(pin_problems docker-compose.yml youtube-manager youtube-worker
          pin_problems docker-compose.yml bgutil-provider
+         pin_problems docker-compose.yml cadvisor
+         pin_problems docker-compose.yml promtail
          own_code_problems docker-compose.yml)
 
 CHECKS=$(( CHECKS + 1 ))
