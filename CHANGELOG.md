@@ -14,6 +14,19 @@ names it under `### Migration`.
   and what can go wrong; `docs/` holds the details, one page per subject, with diagrams.
 - `docs/releases.md` is split: `docs/release-checks.md` holds the checks, the install and the
   rollback, `docs/repair.md` the repairs. A documentation finding now fails CI.
+- The firewall drops 79 rules that never matched: one for Cloudflare's addresses to Jellyfin, which
+  publishes no port, and 78 for Docker's DNS inside each container. It no longer fetches
+  Cloudflare's address lists, and the host no longer needs `ipset`.
+
+### Removed
+
+- Squid's second DNS server, 1.1.1.1. The firewall blocks it, so it was no fallback.
+
+### Fixed
+
+- After a boot, the firewall closes before it waits for any container. Up to now a container that
+  was down kept it open, for as long as it was down. Now its rules are left out, the others go in,
+  and the run still fails with an error and is tried again.
 
 ### Security
 
