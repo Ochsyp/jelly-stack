@@ -83,8 +83,9 @@ services:
       - jelly_internal
     environment:
       - TZ=${TZ}
-      # Jellyfin is reached over its own self-signed certificate, which Node refuses by default.
-      # Scoped to this container, and the connection never leaves jelly_internal.
+      # Seerr's own settings reach Jellyfin at https://jellyfin:8920, behind a certificate that
+      # Node refuses. This turns the check off for every HTTPS call of Seerr, also those to the
+      # internet, not only for Jellyfin.
       - NODE_TLS_REJECT_UNAUTHORIZED=0
       # Defaults to debug, which emits a "Download Sync" pair every minute
       # carrying no useful signal.
@@ -106,7 +107,7 @@ services:
     container_name: youtube-manager
     # Pinned: a new release can migrate the database, so it comes with a release of this
     # repository. CONTRIBUTING.md, Pinned images, says how to move the pin.
-    image: ghcr.io/ochsyp/youtube-manager:1.2.8@sha256:13ac5a7d2df5be4f324830ec2832a5b03e3bc7caef87a3d900bd01dc66015f61
+    image: ghcr.io/ochsyp/youtube-manager:1.2.9@sha256:40d69266e5beb0532d09365506ffeaecd1a96539e4fe8221e4f1eae71cce28ec
     networks:
       - proxy_lan
       - jelly_internal
@@ -138,7 +139,7 @@ services:
   youtube-worker:
     container_name: youtube-worker
     # The same image as youtube-manager: both work on one database.
-    image: ghcr.io/ochsyp/youtube-manager:1.2.8@sha256:13ac5a7d2df5be4f324830ec2832a5b03e3bc7caef87a3d900bd01dc66015f61
+    image: ghcr.io/ochsyp/youtube-manager:1.2.9@sha256:40d69266e5beb0532d09365506ffeaecd1a96539e4fe8221e4f1eae71cce28ec
     networks:
       - proxy_lan
       - jelly_internal
@@ -452,7 +453,6 @@ services:
       - monitoring
     dns:
       - 172.18.0.201
-      - 1.1.1.1
     volumes:
       # No cache mount: squid.conf configures no cache_dir. The log mount stays
       # -- Squid cannot write to the container's stdout once it drops privileges.
@@ -658,7 +658,8 @@ services:
 
   promtail:
     container_name: promtail
-    image: grafana/promtail:latest
+    # Pinned, because it holds the Docker socket. Dependabot proposes a newer version.
+    image: grafana/promtail:3.6.11@sha256:a761cb834cfaeee29745440d4884d6748f0a08d8f68928db1d707018c1dcfbe9
     networks:
       - monitoring
     command:
@@ -681,7 +682,9 @@ services:
 
   cadvisor:
     container_name: cadvisor
-    image: gcr.io/cadvisor/cadvisor:latest
+    # Pinned, because it runs privileged. Dependabot proposes a newer version. cAdvisor is
+    # published on ghcr.io; gcr.io stopped at 0.55.1.
+    image: ghcr.io/google/cadvisor:0.61.1@sha256:4929b70e82079d001d0028b85d6a4dd25ad4666b719455c9542b983489963916
     networks:
       - monitoring
     privileged: true

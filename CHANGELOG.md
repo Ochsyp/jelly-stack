@@ -10,6 +10,14 @@ names it under `### Migration`.
 
 ### Changed
 
+- youtube-manager 1.2.9. A finished download shows up in Jellyfin 12 by itself again. A download
+  whose server hangs up tries another one, and a failed entry can be removed from the list.
+- The firewall drops 79 rules that never matched: one for Cloudflare's addresses to Jellyfin, which
+  publishes no port, and 78 for Docker's DNS inside each container. It no longer fetches
+  Cloudflare's address lists, and the host no longer needs `ipset`.
+- cAdvisor comes from `ghcr.io/google/cadvisor`, where it is published now, at 0.61.1; `gcr.io` gets
+  no new version after 0.55.1. cAdvisor and Promtail (3.6.11) are pinned by version and digest,
+  because either could take over the host. Dependabot proposes newer versions.
 - The updater writes every step of an install through to the disk, and its record of the step, so
   the repair after a power cut finds both.
 - The updater's four messages about a repair name `docs/repair.md`, which holds the steps.
@@ -18,11 +26,20 @@ names it under `### Migration`.
 
 ### Removed
 
+- Squid's second DNS server, 1.1.1.1. The firewall blocks it, so it was no fallback.
 - `JELLYFIN_URL` and `JELLYFIN_TOKEN` in Seerr's container. Seerr reads neither: it keeps Jellyfin's
   address and key in its own settings.
 - Squid's rules for the token provider, which `NO_PROXY` keeps away from Squid, and
   `www.google-analytics.com` in its list of allowed hosts.
 - qBittorrent's second DNS server, Docker's own resolver, which is in charge anyway.
+
+### Fixed
+
+- After a boot, the firewall closes before it waits for any container. Up to now a container that
+  was down kept it open, for as long as it was down. Now its rules are left out, the others go in,
+  and the run still fails with an error and is tried again.
+- Squid's `access.log` and `cache.log` no longer grow without a limit. The nightly container update
+  rotates them, and seven old ones of each stay.
 
 ### Security
 

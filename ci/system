@@ -5,10 +5,11 @@
 # watchdog with the real docker inspect, mount tables and restart, and the container update with
 # the real Compose and image store. All three run as root, as on the host, and again under
 # en_US.UTF-8: on the Pi cron can hand the host scripts the system locale, and the runner's own
-# sorts as C does. youtube-manager runs once, from its pinned image. sudo env carries LC_ALL
-# whatever sudoers keeps. A time limit runs inside the root shell, so its KILL reaches the script
-# and its children, not only sudo. Every check runs, also after one failed, so one failure cannot
-# hide another. It changes the runner, never this PC: it refuses to run outside GitHub Actions.
+# sorts as C does. youtube-manager and cAdvisor run once, from their pinned images. sudo env
+# carries LC_ALL whatever sudoers keeps. A time limit runs inside the root shell, so its KILL
+# reaches the script and its children, not only sudo. Every check runs, also after one failed, so
+# one failure cannot hide another. It changes the runner, never this PC: it refuses to run outside
+# GitHub Actions.
 set -uo pipefail
 if [[ ${GITHUB_ACTIONS:-} != true ]]; then
     echo 'ci/system: runs on a GitHub runner only; it installs units and starts containers as root' >&2
@@ -30,6 +31,8 @@ step 'container update on real Docker' \
     sudo env "PATH=$PATH" GITHUB_ACTIONS=true timeout -k 30 600 bash scripts/ci/update-containers-real.sh
 step 'youtube-manager from its pinned image' \
     sudo env "PATH=$PATH" GITHUB_ACTIONS=true timeout -k 30 900 bash scripts/ci/youtube-image-real.sh
+step 'cAdvisor from its pinned image' \
+    sudo env "PATH=$PATH" GITHUB_ACTIONS=true timeout -k 30 600 bash scripts/ci/cadvisor-real.sh
 
 # Without the locale bash only warns and carries on in C, so the runs below would pass untested.
 # The probe shows that sort, run as root through sudo env, collates as en_US does.

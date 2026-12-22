@@ -59,9 +59,14 @@ A phase of a larger plan may use a branch `phase/<n>-<slug>`, such as
 
 ### Pinned images
 
-`docker-compose.yml` pins youtube-manager's image and its token provider by version and digest. A
-pull request moves them, on the maintainer's machine, only to a youtube-manager release that is
-sealed:
+`docker-compose.yml` pins four images by version and digest.
+
+**cAdvisor and Promtail:** Dependabot proposes a newer version once a week. CI starts cAdvisor from
+the new image and checks the metrics the alerts and dashboards read, and Promtail's config with the
+new Promtail. Read the image's release notes before you merge.
+
+**youtube-manager and its token provider:** a pull request moves them, on the maintainer's machine,
+only to a youtube-manager release that is sealed:
 
 1. Write the image line of the release's notes into both services. Take the provider's image from
    `compose.example.yaml` at that release.
@@ -196,7 +201,7 @@ CI runs three stages of this repository's own, beside the standard's checks:
     runs.
 - **`ci/system`** runs the preflight, the mount watchdog and the container update on real Docker
   as root, in the runner's locale and under en_US.UTF-8, on amd64. It also starts youtube-manager,
-  its worker and the token provider from their pinned images.
+  its worker and the token provider from their pinned images, and cAdvisor, whose metrics it checks.
 
 `ci/test` and `ci/system` install files as root and start containers, so they refuse to run
 outside GitHub Actions. All three also run every Monday (`CI_WEEKLY=yes`).

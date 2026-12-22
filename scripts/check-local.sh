@@ -61,7 +61,7 @@ else
 fi
 
 check "consistency" bash scripts/check-consistency.sh
-# update-firewall.sh against stub iptables, ipset, docker and curl: no root, Docker or network.
+# update-firewall.sh against stub iptables and docker: no root, Docker or network.
 check "firewall harness" bash scripts/ci/firewall-test.sh
 # update-release.sh against a throwaway release repository and a stub ssh: no network, no root.
 check "updater harness" bash scripts/ci/update-release-test.sh
