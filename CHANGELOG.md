@@ -8,17 +8,8 @@ names it under `### Migration`.
 
 ## [Unreleased]
 
-## [3.0.1] - 2026-12-22
-
-A patch: a host on 3.0.0 installs it at night by itself. The install restarts nginx and then Squid,
-so all pages and the apps' way to the internet are away for a moment.
-
 ### Changed
 
-- The documentation is easier to read. The README says what you need, how to get and use the stack
-  and what can go wrong; `docs/` holds the details, one page per subject, with diagrams.
-- `docs/releases.md` is split: `docs/release-checks.md` holds the checks, the install and the
-  rollback, `docs/repair.md` the repairs. A documentation finding now fails CI.
 - The firewall drops 79 rules that never matched: one for Cloudflare's addresses to Jellyfin, which
   publishes no port, and 78 for Docker's DNS inside each container. It no longer fetches
   Cloudflare's address lists, and the host no longer needs `ipset`.
@@ -32,6 +23,18 @@ so all pages and the apps' way to the internet are away for a moment.
 - After a boot, the firewall closes before it waits for any container. Up to now a container that
   was down kept it open, for as long as it was down. Now its rules are left out, the others go in,
   and the run still fails with an error and is tried again.
+
+## [3.0.1] - 2026-12-22
+
+A patch: a host on 3.0.0 installs it at night by itself. The install restarts nginx and then Squid,
+so all pages and the apps' way to the internet are away for a moment.
+
+### Changed
+
+- The documentation is easier to read. The README says what you need, how to get and use the stack
+  and what can go wrong; `docs/` holds the details, one page per subject, with diagrams.
+- `docs/releases.md` is split: `docs/release-checks.md` holds the checks, the install and the
+  rollback, `docs/repair.md` the repairs. A documentation finding now fails CI.
 
 ### Security
 
