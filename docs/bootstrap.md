@@ -33,7 +33,8 @@ flowchart TD
   A["Parts 0 to 3: prepare, check the seal,<br>adopt the checkout"] --> B["Part 4: review what<br>the checkout would change"]
   B --> C{"A finding?"}
   C -->|yes| D["Step 4.8: decide"]
-  D --> B
+  D -->|nothing to do, or<br>accept the loss| E
+  D -->|keep it: put it into<br>a new release first| A
   C -->|no| E["Parts 5 and 6: host files,<br>preflight, backup"]
   E --> F["Part 7: apply the release<br>in one sitting"]
   F --> G{"Every check passed?"}
@@ -57,7 +58,7 @@ Copy this list into your host note and tick off each part:
 - [ ] [Part 8](#part-8-the-next-morning-after-0700): the first night's checks.
 - [ ] [Part 9](#part-9-clean-up-after-part-8-passed): the old copies go.
 
-The [Rollback](#rollback) undoes each part, and [Afterwards](#afterwards) says what stays to do.
+The [Rollback](#rollback) brings the old files and services back and says what stays, and [Afterwards](#afterwards) says what stays to do.
 
 ## How to use this runbook
 

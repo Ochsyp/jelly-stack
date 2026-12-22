@@ -43,6 +43,10 @@ configuration.
 | `host/update-firewall.service`, `host/update-release-recover.service`, `host/docker-waits-for-mounts.service` | installed as systemd units |
 | `host/fstab.example` | nowhere: a reference copy. Compare it with `/etc/fstab` before changing either |
 
+- **Cron:** copy the file to that name, owned by root with mode `0644`.
+- **Units:** copy each to `/etc/systemd/system`, owned by root with mode `0644`. Then run
+  `sudo systemctl daemon-reload`, and `sudo systemctl enable` with the unit's name.
+
 A host that still runs the jobs from root's crontab uses the same lines without the `root` field.
 
 `scripts/check-consistency.sh` checks the cron file's form, that every script cron or a unit
@@ -50,9 +54,9 @@ runs is tracked with its executable bit, and that every host log has a Promtail 
 
 ## The backup image
 
-image-backup is not part of this repository: cron runs it from its own checkout ([README, Related
-repositories](../README.md#related-repositories)). It writes the image and its weekly copies into `/mnt/media/.image-backup`, which
-root owns with mode `0700`. It refuses to run unless:
+image-backup is not part of this repository: cron runs it from its own checkout
+([Related repositories](../README.md#related-repositories)). It writes the image and its weekly
+copies into `/mnt/media/.image-backup`, which root owns with mode `0700`. It refuses to run unless:
 
 - root owns that folder, `/mnt/media`, `/mnt` and `/`;
 - no one else can write to them (a folder above the image's may be writable when sticky).

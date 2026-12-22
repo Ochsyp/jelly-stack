@@ -24,7 +24,9 @@ flowchart TD
   E -->|no| F["Error, nothing is installed"]
   E -->|yes| G{"Major release?"}
   G -->|yes| H["Reported; waits<br>for --apply by hand"]
-  G -->|no| I["Preflight, install,<br>health gate"]
+  G -->|no| L{"Preflight: does it<br>fit the host?"}
+  L -->|no| M["Not installed; tested<br>again the next night"]
+  L -->|yes| I["Install,<br>health gate"]
   I -->|healthy| J["Installed"]
   I -->|not healthy| K["Rolled back"]
 ```
@@ -38,9 +40,10 @@ flowchart TD
 5. At 04:57 the host's updater finds the newest sealed release and checks its seal. A seal that
    fails a check is an `[ERROR]`, and nothing is installed.
 6. A major is only reported. It waits until the owner installs it with `--apply`.
-7. A patch or minor release is tested against the host first, the preflight, and then installed.
-   The health gate, a check of the running stack, decides: a stack that is not healthy goes back to
-   the previous release.
+7. A patch or minor release is tested against the host first, the preflight. One it refuses is not
+   installed, and the next night tests it again.
+8. A release that passes is installed. The health gate, a check of the running stack, decides: a
+   stack that is not healthy goes back to the previous release.
 
 A host joins once, through the bootstrap in [bootstrap.md](bootstrap.md); after that it changes only
 through sealed releases.
@@ -76,7 +79,8 @@ gives the steps. The standard's seal tool checks the release before it seals, an
 `seal/vX.Y.Z` itself; no one tags or seals by hand. What this host adds:
 
 - **Seal within two nights of publishing.** The host warns about a release without a seal, and from
-  the third night that is an `[ERROR]`. The maintainer's audit warns after the publish and fails
+  the third night that is an `[ERROR]`. The maintainer's audit
+  ([SECURITY.md](../SECURITY.md#automated-checks)) warns after the publish and fails
   after 24 hours.
 - **The next night** the host checks the seal again and, for a patch or minor release, installs it.
   A major waits for `--apply`, after you read its `### Migration` notes.
@@ -114,7 +118,8 @@ Most images track `:latest`, and the 05:07 container update pulls them. youtube-
 token provider are pinned by version and digest instead. Only a release of this repository moves
 them, together with the database change or the plugin that needs them.
 
-- The preflight pulls a new pin ([check 25](release-checks.md#the-preflight)), and the install recreates its containers.
+- The preflight pulls a new pin ([check 25](release-checks.md#the-preflight)), and the install
+  recreates its containers.
 - After it recreated the containers, the container update removes every other untagged digest of a
   pinned repository, because Docker's own prune can leave those behind. It never removes the pinned
   image, a tagged one or one a container uses. An image it cannot remove is a `[WARN]`.

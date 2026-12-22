@@ -1,11 +1,12 @@
 # jelly-stack
 
 My self-hosted media, download and monitoring stack on a Raspberry Pi: 26 Docker Compose services.
-A deny-all proxy with an allowlist guards the way out, a Cloudflare tunnel is the only way in. This repository holds the configuration that runs, with the host's firewall, updates and
-alerts, for its owner and for anyone who wants to see how the pieces fit together.
+A deny-all proxy with an allowlist guards the way out, and a Cloudflare tunnel is the only way in
+from the internet. This repository holds the configuration that runs, with the host's firewall,
+updates and alerts, for its owner and for anyone who wants to see how the pieces fit together.
 
-The host joined through the one-time [bootstrap](docs/bootstrap.md) and installs only releases the
-owner sealed ([how releases work](docs/releases.md)).
+The host joined through the one-time [bootstrap](docs/bootstrap.md). It installs only releases the
+owner sealed, that is, signed with an offline key ([how releases work](docs/releases.md)).
 
 ## Services
 
@@ -31,8 +32,9 @@ owner sealed ([how releases work](docs/releases.md)).
   firewall on the host backs that up. qBittorrent, the tunnel and Pi-hole's DNS go out directly.
 - **From the internet, only Jellyfin and Seerr** are reachable, through the tunnel. The router must
   not forward the host's ports.
-- **From the home network,** nginx serves every page as `<service>.<LAN domain>`. youtube-manager
-  asks for no login, so that network must be a trusted one.
+- **From the home network,** nginx serves every page as `<service>.<LAN domain>`, where the LAN
+  domain is the home network's own name. youtube-manager asks for no login, so that network must be
+  a trusted one.
 - **Grafana watches it all** and posts alerts to Discord.
 
 [docs/architecture.md](docs/architecture.md) has the diagram and the details.
@@ -43,47 +45,59 @@ This is one host's configuration, not a product: expect to adapt it. It relies o
 
 - a Raspberry Pi with a Debian-based system, cron, systemd, git, python3, and Docker with Compose
   2.8.0 or later;
+- `iptables`, `ipset` and `curl`, without which the firewall is not set up;
 - a USB disk for the media library, mounted at `/mnt/media`, and two loop images, for downloads and
   for Jellyfin's configuration (`host/fstab.example`);
-- a domain on Cloudflare with a tunnel, a name for the home network that Pi-hole answers for, and a
-  Discord webhook;
-- for updates by release, a signing key of your own that stays offline.
+- a domain on Cloudflare with a tunnel, and a Discord webhook;
+- a LAN domain that Pi-hole answers for, and a TLS certificate for Jellyfin's and Seerr's names;
+- for updates by release: a signing key of your own that stays offline, git 2.35, OpenSSH 8.8 and
+  systemd 244, each or later.
 
 ## Get it
 
 There is no installer, and no tested guide for an empty host. The files go in as follows:
 
-1. Put a release's files into `/srv/jelly-stack`. Every path in the configuration starts there or at
-   `/mnt`.
+1. Put a release's files into `/srv/jelly-stack`. The host scripts expect them there, and the
+   services keep their configuration there and their media under `/mnt`.
 2. Copy `.env.example` and the other `.example` files, and fill in the real values.
-   [docs/setup.md](docs/setup.md) lists each file and what refuses to start without it.
+   [docs/setup.md](docs/setup.md) lists each file, the certificate too, and what refuses to start
+   without it.
 3. Set up Tdarr's login before its first start ([Tdarr's login](docs/setup.md#tdarrs-login)).
 4. Run `scripts/fetch-community-dashboards.sh`, which downloads five Grafana dashboards.
 5. Start the services for the first time: `sudo docker compose up -d`, in `/srv/jelly-stack`.
 6. Right after that, install the systemd units and the cron file
    ([docs/host.md](docs/host.md#cron-units-and-fstab)), and start `update-firewall.service` first. It
    needs the running containers, and until its first run completes it holds nothing back.
+7. In Pi-hole, point each `<service>.<LAN domain>` at the host, and let your devices use Pi-hole as
+   their DNS server.
 
-Two cron jobs need a program these steps do not install: the 03:00 job needs
-[image-backup](https://github.com/Ochsyp/image-backup), and the 04:57 job needs the release updater,
-which the [bootstrap](docs/bootstrap.md#24-install-the-updater) installs.
+These steps leave two cron jobs without their program:
 
-To move a host that already runs these services onto sealed releases, follow
-[docs/bootstrap.md](docs/bootstrap.md).
+- The 03:00 job needs [image-backup](https://github.com/Ochsyp/image-backup).
+- The 04:57 job needs a host that has been through the whole [bootstrap](docs/bootstrap.md). That
+  runbook moves a host with the older layout: jobs in root's crontab and no `host/` folder. A host
+  set up by the steps above does not pass its step 0.4, and has no tested path onto sealed releases
+  yet.
 
 ## Use it
 
 - **Open a page:** `http://<service>.<LAN domain>`, for example `grafana`, `sonarr` or `tdarr`.
   Pi-hole's name is `dns`, youtube-manager's is `ytdl`. Jellyfin and Seerr use `https://`.
-- **See what is installed,** and whether a release waits. This and the next command need the release
-  updater:
+- **Check that the containers run,** in `/srv/jelly-stack`. Each shows `Up`, and none `unhealthy`:
+
+  ```bash
+  sudo docker compose ps --all
+  ```
+
+- **See what is installed,** and what the last nightly check reported, on a host that went through
+  the bootstrap:
 
   ```bash
   sudo /usr/local/lib/jelly-stack/update-release.sh --status
   ```
 
-- **Check that it works.** This passes when every container runs, and is healthy where it has a
-  health check:
+- **Check everything,** on such a host. This takes a minute or more. It checks that every existing
+  container runs and is healthy, that the firewall is in place and that nginx accepts its config:
 
   ```bash
   sudo /usr/local/lib/jelly-stack/update-release.sh --health
@@ -100,7 +114,8 @@ To move a host that already runs these services onto sealed releases, follow
 |---|---|
 | No daily line in Discord by 10:00 | [No daily check came](docs/alerts.md#no-daily-check-came) |
 | Compose or Squid refuses to start and names a file or a variable | Fill in that file ([docs/setup.md](docs/setup.md#the-files-to-fill-in)) |
-| An app is denied a site it needs | Add the host to Squid's list, then restart Squid; the list's `.example` says how |
+| A subtitle or indexer site is denied | Add it to that list in `squid/`, then restart Squid; the list's `.example` says how |
+| Any other site is denied | Allow it in `squid/squid.conf` by a release. A tracked file changed on the host makes the host refuse every release |
 | A page gives no answer at the bare address | Open it by its name: nginx answers no other name on plain HTTP |
 | A release is published, and the host reports that it has no seal | Seal it, or stop it ([Stopping a release](docs/releases.md#stopping-a-release)) |
 | The log says the stack needs manual repair | [Manual repair](docs/repair.md#manual-repair) |

@@ -16,6 +16,9 @@ Copy each `.example` to the name in the table, and fill in the real values befor
 | `squid/blackbox_targets.txt` | the hostnames the external probes may reach | Compose refuses to start Squid |
 | `squid/subtitle_domains.txt`, `squid/torrent_domains.txt` | the subtitle and indexer sites Squid lets the apps reach | Squid does not start |
 
+One pair has no example: `nginx/certs/jellyfin.crt` and `jellyfin.key`, the TLS certificate for
+Jellyfin's and Seerr's names. nginx does not start without them, so no page answers.
+
 The repository names no subtitle or indexer site beyond the neutral samples
 `indexers.prowlarr.com` and `.opensubtitles.com`. Each of those two examples explains where its hosts
 come from.

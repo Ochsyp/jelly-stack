@@ -7,9 +7,11 @@ them. The services and their area are in the [README](../README.md#services).
 
 | Docker network | Who is on it | A way out |
 |---|---|---|
-| `jelly_internal` | the apps | none (`internal: true`) |
-| `monitoring` | the monitoring services, and the ones they ask | none (`internal: true`) |
+| `jelly_internal` | the apps, with Squid, nginx, cloudflared and blackbox-exporter | none (`internal: true`) |
+| `monitoring` | the monitoring services, with Squid, nginx, cloudflared and Pi-hole | none (`internal: true`) |
 | `proxy_lan` | Squid, nginx, cloudflared, Pi-hole, qBittorrent, blackbox-exporter, youtube-manager, its worker and its token provider | yes, the only bridge with a route out |
+
+A service can be on more than one network.
 
 ```mermaid
 flowchart LR
@@ -71,7 +73,7 @@ Cloudflare. The LAN-facing ports bind every host interface and are not filtered 
 
 | Step | Who does it |
 |---|---|
-| Measures | Prometheus scrapes the exporters and the blackbox probes, which ask each page as a visitor does |
+| Measures | Prometheus scrapes the exporters and the blackbox probes, which ask each page by its name, as a visitor does, and its container directly |
 | Collects logs | Promtail ships every container and host-script log to Loki |
 | Shows and warns | Grafana provisions the dashboards and alert rules, which notify Discord ([alerts.md](alerts.md)) |
 
