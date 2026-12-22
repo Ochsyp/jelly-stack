@@ -231,6 +231,7 @@ case "$1" in
     ;;
   # The host has every image but those $F/lacking lists; a pull that works adds one.
   image)
+    if [[ -e "$F/image-inspect-fail" ]]; then echo 'Error response from daemon: i/o timeout' >&2; exit 1; fi
     if grep -qxF -- "$3" "$F/lacking" 2>/dev/null; then echo "No such image: $3" >&2; exit 1; fi
     ;;
   pull)

@@ -291,6 +291,23 @@ grep -qx -- '-w 600 8' "$SCRATCH/flock.log" || fail 'the update lock was not wai
 [[ "$(g -C "$STACK" rev-parse HEAD)" == "$V100" ]] || fail 'HEAD moved'
 end
 
+pf_begin 'not tonight: a pulled image was removed while the run waited for the lock'
+change_image grafana example.invalid/grafana:2
+pf_release
+printf 'echo example.invalid/grafana:2 >> %q\n' "$F/lacking" > "$SCRATCH/on-docker-lock"
+run_ur
+expect_rc 75
+expect_warn 'image example.invalid/grafana:2 is gone, or Docker does not answer; v1\.1\.0 is not installed'
+expect_no_error
+[[ "$(g -C "$STACK" rev-parse HEAD)" == "$V100" ]] || fail 'HEAD moved'
+[[ ! -e "$STATE/transaction" ]] || fail 'a transaction was written'
+[[ ! -e "$STATE/failed" ]] || fail 'the release went on the failed list'
+rm -f "$SCRATCH/on-docker-lock"
+: > "$LOG"
+run_ur
+expect_installed
+end
+
 pf_begin 'not tonight: image-backup is running'
 pf_release
 touch "$SCRATCH/backup-lock-held"

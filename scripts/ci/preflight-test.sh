@@ -798,6 +798,14 @@ run_ur --preflight v1.1.0
 expect_passed
 end
 
+pf_begin 'waits: Docker cannot say whether it has an image, and nothing is pulled'
+pf_release
+touch "$F/image-inspect-fail"
+run_ur --preflight v1.1.0
+expect_waits 'Docker cannot say whether image nginx:alpine is here'
+[[ "$(pulls)" == 0 ]] || fail 'an image the host may have was pulled again'
+end
+
 pf_begin 'waits: once a pull used up the time, the other missing images are not tried'
 with_newsvc "$PINNED"
 pf_release

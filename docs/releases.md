@@ -241,7 +241,9 @@ does this for the release it chose. In order:
    every restart and the gate fall inside the 04:55-07:00 mute window. It waits for the stack's
    update lock up to 10 minutes and installs nothing while image-backup runs. Each case is a
    `[WARN]`, exit 75, and the next night tries again.
-2. HEAD and the tracked files must still be what the preflight saw.
+2. HEAD and the tracked files must still be what the preflight saw, and the images still there: the
+   container update can remove one before the install has the lock. A missing image is a `[WARN]`,
+   exit 75, and the next night tries again.
 3. It notes each container's state, health and restart count, the baseline of the gate, and
    writes `/var/lib/jelly-stack/transaction`.
 4. `git checkout --no-overwrite-ignore --detach` to the release. When git refuses before it

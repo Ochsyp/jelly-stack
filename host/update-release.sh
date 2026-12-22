@@ -619,7 +619,7 @@ save_notices() {
 PF_V=''; PF_COMMIT=''; PF_DIR=''; PF_TREE=''; PF_CONF=''; PF_CHILD=''; PF_SLEEP=''; PF_DOCKER_ROOT=''
 PF_RESULT=''; PF_IMAGE=''; PF_REFUSED=0; PF_WAITS=0; PF_EXTRACTED=0; PF_HOST_BAD=0
 PF_PULL_DEADLINE=0
-PF_ARGS=(); PF_HOSTS=(); PF_CARRY=(); PF_UNCARRY=()
+PF_ARGS=(); PF_HOSTS=(); PF_CARRY=(); PF_UNCARRY=(); PF_IMAGES=()
 
 pf_refuse() {
   PF_REFUSED=$(( PF_REFUSED + 1 ))
@@ -1191,6 +1191,15 @@ pf_image_name() {
   [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._/:@-]*$ ]]
 }
 
+# 0 when the host has IMAGE, 1 when Docker says it has not, 2 when Docker gives no clear answer.
+pf_has_image() {
+  local err rc=0
+  err="$(pf_docker "$PF_QUERY_TIMEOUT" image inspect "$1" 2>&1 > /dev/null < /dev/null)" || rc=$?
+  if (( rc == 0 )); then return 0; fi
+  if grep -qi 'no such image' <<< "$err"; then return 1; fi
+  return 2
+}
+
 # Set PF_IMAGE to what SERVICE's check runs in: the image its container runs while the name is
 # unchanged, else the local image of that name, else a pull. A failed pull waits.
 pf_image() {
@@ -1372,9 +1381,9 @@ pf_check_configs() {
 
 # Check 25. The install recreates services without a pull, so every image the release names must
 # be here before it. The first one that cannot be pulled ends the check: the run waits anyway, and
-# the next one goes on from what is here.
+# the next one goes on from what is here. PF_IMAGES keeps the names for the install.
 pf_check_images() {
-  local kind svc image waits="$PF_WAITS"
+  local kind svc image rc waits="$PF_WAITS"
   local -A seen=()
   while IFS=$'\t' read -r kind svc image; do
     [[ "$kind" == P && -z "${seen[$image]:-}" ]] || continue
@@ -1383,8 +1392,14 @@ pf_check_images() {
       pf_refuse "service $svc has no usable image name"
       return 0
     fi
-    if pf_docker "$PF_QUERY_TIMEOUT" image inspect "$image" > /dev/null 2>&1 < /dev/null; then continue; fi
-    pf_pull "$image"
+    PF_IMAGES+=("$image")
+    rc=0
+    pf_has_image "$image" || rc=$?
+    if (( rc == 1 )); then
+      pf_pull "$image"
+    elif (( rc != 0 )); then
+      pf_wait "Docker cannot say whether image $(clean "$image") is here"
+    fi
     if (( PF_WAITS > waits )); then return 0; fi
   done < "$PF_DIR/model"
 }
@@ -1396,7 +1411,7 @@ preflight() {
   local v="$1" commit="$2" installed="$3" installed_commit="$4"
   STEP='PREFLIGHT'
   PF_V="$v"; PF_COMMIT="$commit"; PF_REFUSED=0; PF_WAITS=0; PF_EXTRACTED=0; PF_RESULT=''; PF_CONF=''
-  PF_PULL_DEADLINE=0; PF_CARRY=(); PF_UNCARRY=()
+  PF_PULL_DEADLINE=0; PF_CARRY=(); PF_UNCARRY=(); PF_IMAGES=()
   # Replaced at the end, so a run that stops leaves no older outcome to read as this one's.
   pf_write_result unfinished
   rm -rf -- "$STATE_DIR"/.preflight.*
@@ -1987,7 +2002,7 @@ in_window() {
 # or waits; returns 1 when it refuses before anything changed. A failure after that ends the run
 # in ap_exit.
 apply_release() {
-  local v="$1" commit="$2" was="$3" was_commit="$4" nightly="$5" head changed
+  local v="$1" commit="$2" was="$3" was_commit="$4" nightly="$5" head changed image
   STEP='APPLY'
   AP_RESULT=waits
   if (( nightly )) && ! in_window "$v"; then return 0; fi
@@ -2003,6 +2018,14 @@ apply_release() {
   fi
   # Again: the wait for the lock can take up to 10 minutes.
   if (( nightly )) && ! in_window "$v"; then return 0; fi
+  # Again, too: the preflight pulled without the lock, and the container update, which may have
+  # held it since, removes images nothing uses.
+  for image in "${PF_IMAGES[@]}"; do
+    if ! pf_has_image "$image"; then
+      warn "$COMPONENT: image $(clean "$image") is gone, or Docker does not answer; v$v is not installed"
+      return 0
+    fi
+  done
   head="$(git_r -C "$STACK_DIR" rev-parse HEAD 2>/dev/null)" || head=''
   changed="$(git_r --no-optional-locks -C "$STACK_DIR" status --porcelain --untracked-files=no 2>/dev/null)" || changed=unreadable
   if [[ "$head" != "$was_commit" ]]; then
