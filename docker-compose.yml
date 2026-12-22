@@ -457,7 +457,6 @@ services:
       - monitoring
     dns:
       - 172.18.0.201
-      - 1.1.1.1
     volumes:
       # No cache mount: squid.conf configures no cache_dir. The log mount stays
       # -- Squid cannot write to the container's stdout once it drops privileges.

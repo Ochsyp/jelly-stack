@@ -45,7 +45,7 @@ This is one host's configuration, not a product: expect to adapt it. It relies o
 
 - a Raspberry Pi with a Debian-based system, cron, systemd 244 or later, git, python3, and Docker
   with Compose 2.8.0 or later;
-- `iptables`, `ipset` and `curl`, without which the firewall is not set up;
+- `iptables`, without which the firewall is not set up, and `curl` for the watchdogs;
 - a USB disk for the media library, mounted at `/mnt/media`, and two loop images, for downloads and
   for Jellyfin's configuration (`host/fstab.example`);
 - a domain on Cloudflare with a tunnel, and a Discord webhook;
