@@ -228,10 +228,9 @@ Kept out of git and created on the host:
 
 ### Tdarr's login
 
-Tdarr asks for a login, and its node connects with a key. Both settings live in
-`tdarr/configs/`, not in `docker-compose.yml`. On a new host, copy the two files of
-`examples/tdarr/` there before Tdarr's first start. The user behind `PUID` owns them, with mode
-`0600`. Fill in the empty values:
+The login and the node's key are set in `tdarr/configs/`, not in `docker-compose.yml`. On a new
+host, copy the two files of `examples/tdarr/` there before Tdarr's first start, owned by the user
+behind `PUID` and with mode `0600`. Fill in the empty values:
 
 - `seededAdminPassword` in `Tdarr_Server_Config.json`: the password for the user `admin`. Tdarr
   creates that account at its start and clears the entry. If Tdarr has any account already, it
