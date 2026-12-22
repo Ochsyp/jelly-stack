@@ -59,8 +59,14 @@ There is no installer, and no tested guide for an empty host. The files go in as
    [docs/setup.md](docs/setup.md) lists each file and what refuses to start without it.
 3. Set up Tdarr's login before its first start ([Tdarr's login](docs/setup.md#tdarrs-login)).
 4. Run `scripts/fetch-community-dashboards.sh`, which downloads five Grafana dashboards.
-5. Install the cron file and the systemd units ([docs/host.md](docs/host.md#cron-units-and-fstab)).
-   The firewall is one of them: until its first run completes, it holds nothing back.
+5. Start the services for the first time: `sudo docker compose up -d`, in `/srv/jelly-stack`.
+6. Right after that, install the systemd units and the cron file
+   ([docs/host.md](docs/host.md#cron-units-and-fstab)), and start `update-firewall.service` first. It
+   needs the running containers, and until its first run completes it holds nothing back.
+
+Two cron jobs need a program these steps do not install: the 03:00 job needs
+[image-backup](https://github.com/Ochsyp/image-backup), and the 04:57 job needs the release updater,
+which the [bootstrap](docs/bootstrap.md#24-install-the-updater) installs.
 
 To move a host that already runs these services onto sealed releases, follow
 [docs/bootstrap.md](docs/bootstrap.md).
@@ -69,13 +75,15 @@ To move a host that already runs these services onto sealed releases, follow
 
 - **Open a page:** `http://<service>.<LAN domain>`, for example `grafana`, `sonarr` or `tdarr`.
   Pi-hole's name is `dns`, youtube-manager's is `ytdl`. Jellyfin and Seerr use `https://`.
-- **See what is installed,** and whether a release waits:
+- **See what is installed,** and whether a release waits. This and the next command need the release
+  updater:
 
   ```bash
   sudo /usr/local/lib/jelly-stack/update-release.sh --status
   ```
 
-- **Check that it works.** This passes when every container runs, and is healthy where it has a health check:
+- **Check that it works.** This passes when every container runs, and is healthy where it has a
+  health check:
 
   ```bash
   sudo /usr/local/lib/jelly-stack/update-release.sh --health
