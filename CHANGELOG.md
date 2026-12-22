@@ -12,7 +12,7 @@ names it under `### Migration`.
 
 - The updater writes every step of an install through to the disk, and its record of the step, so
   the repair after a power cut finds both.
-- The updater's four messages about a repair name `docs/repair.md`, which holds the steps.
+- The updater's messages about a repair name `docs/repair.md`, which holds the steps.
 - Every script that logs a command's output skips a blank last line. In the watchdogs such a line
   ended the run with an error.
 
@@ -23,6 +23,8 @@ names it under `### Migration`.
 - Squid's rules for the token provider, which `NO_PROXY` keeps away from Squid, and
   `www.google-analytics.com` in its list of allowed hosts.
 - qBittorrent's second DNS server, Docker's own resolver, which is in charge anyway.
+- The one-time guide that moved the host onto sealed releases, with its helper functions and their
+  tests. `docs/repair.md` keeps what a repair still needs, under "Recording a release by hand".
 
 ### Security
 
@@ -326,9 +328,10 @@ Migration). No host installs it at night by itself.
 ### Migration
 
 The host still runs the files from before the import. It moves to v1.0.0 in one sitting,
-through the bootstrap in [docs/bootstrap.md](docs/bootstrap.md), which covers every change
-listed above. The deploy steps that stood here until then, one block per phase, are in this
-file's history.
+through the bootstrap in
+[docs/bootstrap.md](https://github.com/Ochsyp/jelly-stack/blob/v3.0.1/docs/bootstrap.md), which
+covers every change listed above. The deploy steps that stood here until then, one block per phase,
+are in this file's history.
 
 ### Added
 

@@ -107,12 +107,12 @@ every problem. The Compose and config checks run only when those pass.
 25. Every image the release names is on the host. The preflight pulls what is missing, once the
     other checks passed; an image built on the host is never pulled.
 
-At the bootstrap nothing is installed yet, so checks 10 to 14 and 16 are skipped.
+While no release is recorded, checks 10 to 14 and 16 are skipped.
 
 **The throwaway containers.** The config checks run in containers named `jsu-check-*`, from the images
 the stack runs. They have no network, get the configs read-only and write nothing to Docker's log.
 They are removed afterwards, also after a timeout or a stop signal. No script from the release runs: check 18 uses
-the installed release's checker, and only the bootstrap uses the release's own.
+the installed release's checker, and only a host with none recorded uses the release's own.
 
 The run waits instead of refusing when:
 

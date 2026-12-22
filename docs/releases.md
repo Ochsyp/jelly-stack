@@ -7,8 +7,7 @@ host, how to stop one, and which commands and files belong to that.
 | You want to | Read |
 |---|---|
 | know what the host checks and how it installs or undoes a release | [release-checks.md](release-checks.md) |
-| repair the updater or the stack, change the release key, go back to 2.2.0 | [repair.md](repair.md) |
-| move a host onto this release path, once | [bootstrap.md](bootstrap.md) |
+| repair the updater or the stack, record a release by hand, change the release key, go back to 2.2.0 | [repair.md](repair.md) |
 
 When a log line says `the stack needs manual repair`, start with
 [Manual repair](repair.md#manual-repair).
@@ -47,8 +46,9 @@ flowchart TD
 8. A release that passes is installed. The health gate, a check of the running stack, decides: a
    stack that is not healthy goes back to the previous release.
 
-A host joins once, through the bootstrap in [bootstrap.md](bootstrap.md); after that it changes only
-through sealed releases.
+A host starts with one release
+[recorded by hand](repair.md#recording-a-release-by-hand); after that it changes only through sealed
+releases.
 
 ## What gets installed
 
@@ -144,7 +144,7 @@ says how a pin moves.
 | `sudo /usr/local/lib/jelly-stack/update-release.sh --check` | The nightly check, by hand. Exit 0: `Release check complete`. Exit 75: a release waits, for example for the install window; a `[WARN]`, no completion line |
 | `sudo /usr/local/lib/jelly-stack/update-release.sh --preflight vX.Y.Z` | Test a sealed release against this host; installs nothing. Exit 0 passed, 1 refused, 75 waiting |
 | `sudo /usr/local/lib/jelly-stack/update-release.sh --status` | What is installed, held, skipped or failed, and the last preflight; changes nothing |
-| `sudo /usr/local/lib/jelly-stack/update-release.sh --record vX.Y.Z` | The bootstrap's last step: check the seal and record the version |
+| `sudo /usr/local/lib/jelly-stack/update-release.sh --record vX.Y.Z` | Check the seal and record the version, on a host with [none recorded](repair.md#recording-a-release-by-hand) |
 | `sudo /usr/local/lib/jelly-stack/update-release.sh --apply vX.Y.Z` | Install a sealed release newer than the installed one, a major too, also under the hold file. Outside 04:55-07:00, set a Grafana silence first |
 | `sudo /usr/local/lib/jelly-stack/update-release.sh --rollback` | Go back to the previous release, never below the floor, and put the current one on the failed list. Runs like `--apply` |
 | `sudo /usr/local/lib/jelly-stack/update-release.sh --health` | The health gate on the stack as it runs: every container running, and healthy when it has a health check; changes nothing |

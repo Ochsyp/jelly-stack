@@ -1,10 +1,10 @@
 #!/bin/bash
 # ci/lint of jelly-stack (the standard's ci/ interface): scripts/check-local.sh, which runs every
 # check that needs no container (shell syntax, ShellCheck, yamllint, JSON, cross-file
-# consistency, and the firewall, updater, preflight, install, guards, mount watchdog, bootstrap
-# helper and check-local skip harnesses), twice: in the runner's own locale, which sorts as C
-# does, and under en_US.UTF-8, so that a check that needs C order fails here and not only on a
-# machine with another locale. REQUIRE_TOOLS makes a missing ShellCheck or yamllint fail the run
+# consistency, and the firewall, updater, preflight, install, guards, mount watchdog and
+# check-local skip harnesses), twice: in the runner's own locale, which sorts as C does,
+# and under en_US.UTF-8, so that a check that needs C order fails here and not only on a machine
+# with another locale. REQUIRE_TOOLS makes a missing ShellCheck or yamllint fail the run
 # instead of skipping its check. ShellCheck is the standard's pinned one; yamllint, which also
 # brings the PyYAML that scripts/ci/extract-queries.py needs, is pinned here. Dependabot bumps
 # neither. run-stage runs it from the top of the repository.

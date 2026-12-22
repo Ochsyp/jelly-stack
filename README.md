@@ -5,8 +5,8 @@ A deny-all proxy with an allowlist guards the way out, and a Cloudflare tunnel i
 from the internet. This repository holds the configuration that runs, with the host's firewall,
 updates and alerts, for its owner and for anyone who wants to see how the pieces fit together.
 
-The host joined through the one-time [bootstrap](docs/bootstrap.md). It installs only releases the
-owner sealed, that is, signed with an offline key ([how releases work](docs/releases.md)).
+The host installs only releases the owner sealed, that is, signed with an offline key
+([how releases work](docs/releases.md)).
 
 ## Services
 
@@ -75,13 +75,10 @@ There is no installer, and no tested guide for an empty host. The files go in as
 These steps leave two cron jobs and one unit without their program:
 
 - The 03:00 job needs [image-backup](https://github.com/Ochsyp/image-backup).
-- The 04:57 job and `update-release-recover.service` need the release updater, on a host that has
-  been through the whole [bootstrap](docs/bootstrap.md). Leave that unit out until then: it would
-  fail at every boot.
-
-That runbook moves a host with the older layout: jobs in root's crontab and no `host/` folder. A
-host set up by the steps above does not pass its step 0.4, and has no tested path onto sealed
-releases yet.
+- The 04:57 job and `update-release-recover.service` need the release updater and a recorded
+  release ([Recording a release by hand](docs/repair.md#recording-a-release-by-hand)). Leave that
+  unit out until then: it would fail at every boot. No one has tried those steps on a whole new
+  host yet.
 
 ## Use it
 
@@ -93,8 +90,8 @@ releases yet.
   sudo docker compose ps --all
   ```
 
-- **See what is installed,** and what the last nightly check reported, on a host that went through
-  the bootstrap:
+- **See what is installed,** and what the last nightly check reported, on a host with a
+  recorded release:
 
   ```bash
   sudo /usr/local/lib/jelly-stack/update-release.sh --status
@@ -131,7 +128,7 @@ releases yet.
 |---|---|
 | `ci/` | the CI stages: `lint` (check-local.sh twice), `test` (every config with its own tool), `system` (preflight and watchdog on real Docker) |
 | `cloudflared/` | the example of the tunnel's local config |
-| `docs/` | the pages named below, the bootstrap's helpers and the writing rules |
+| `docs/` | the pages named below and the writing rules |
 | `docker-compose.yml`, `.env.example` | all services, networks and shared defaults; every variable Compose and the scripts read |
 | `examples/` | sanitised seed configs for Jackett and Tdarr, which rewrite their own files |
 | `grafana/` | provisioning: data sources, dashboards, alert rules |
@@ -165,8 +162,7 @@ The files that `.github/standard/MANIFEST` lists come from the
 | [docs/alerts.md](docs/alerts.md) | what pages, quiet hours, tests |
 | [docs/releases.md](docs/releases.md) | how a release reaches the host, how to stop one, commands |
 | [docs/release-checks.md](docs/release-checks.md) | what the host checks, install and rollback in detail |
-| [docs/repair.md](docs/repair.md) | repairs by hand, a new key, HTTPS |
-| [docs/bootstrap.md](docs/bootstrap.md) | moving a host onto the release path, once |
+| [docs/repair.md](docs/repair.md) | repairs by hand, recording a release, a new key, HTTPS |
 | [CONTRIBUTING.md](https://github.com/Ochsyp/jelly-stack/blob/main/CONTRIBUTING.md) | how a change gets in, the checks, releasing |
 | [SECURITY.md](SECURITY.md) | reporting a vulnerability, the trust model |
 | [CHANGELOG.md](CHANGELOG.md) | every change |

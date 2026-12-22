@@ -33,9 +33,9 @@ fi
 
 status=0
 # The updater's checks, its preflight and its install, then the other host scripts: the container
-# update, the mount watchdog, the alert path watchdog and the bootstrap helpers.
+# update and the two watchdogs with a harness.
 harnesses=(update-release-test preflight-test apply-test update-containers-test mount-watchdog-test
-  alert-path-watchdog-test bootstrap-helpers-test)
+  alert-path-watchdog-test)
 for harness in "${harnesses[@]}"; do
   echo "== $harness under $version"
   bash "scripts/ci/$harness.sh" || { echo "FAILED: $harness" >&2; status=1; }
