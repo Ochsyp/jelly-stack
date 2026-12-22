@@ -15,7 +15,7 @@ JSU_EXTRA_TOOLS='python3 env df mktemp cp wc basename dirname tail head'
 fixture_extra() {
   local f
   mkdir -p "$WORK"/host/cron.d "$WORK"/scripts/ci "$WORK"/nginx/conf.d "$WORK"/squid \
-    "$WORK"/prometheus/targets "$WORK"/loki "$WORK"/promtail "$WORK"/cloudflared
+    "$WORK"/prometheus/targets "$WORK"/loki "$WORK"/alloy "$WORK"/cloudflared
   printf 'DOCKERCONFDIR=/srv/jelly-stack\nDOCKERSTORAGEDIR=/mnt\nGRAFANA_HOST=grafana.example.invalid\nTUNNEL_TOKEN=\n' \
     > "$WORK/.env.example"
   cat > "$WORK/.gitignore" <<'EOF'
@@ -42,7 +42,7 @@ EOF
   printf 'global: {}\n' > "$WORK/prometheus/prometheus.yml"
   printf 'modules: {}\n' > "$WORK/prometheus/blackbox_exporter.yml"
   printf 'server: {}\n' > "$WORK/loki/loki-config.yml"
-  printf 'server: {}\n' > "$WORK/promtail/promtail-config.yml"
+  printf '// no component\n' > "$WORK/alloy/config.alloy"
   for f in cloudflared/config.yml prometheus/targets/blackbox-external.yml \
            prometheus/targets/blackbox-internal-lan.yml squid/blackbox_targets.txt \
            squid/subtitle_domains.txt squid/torrent_domains.txt; do
@@ -288,7 +288,7 @@ case "$1" in
       case "$a" in
         -verify-config) tool=loki ;;
         --config.check) tool=blackbox ;;
-        -dry-run) tool=promtail ;;
+        validate) tool=alloy ;;
       esac
       prev="$a"
     done
@@ -301,7 +301,6 @@ case "$1" in
         esac
       done
     fi
-    if [[ "$tool" == promtail && -e "$F/promtail-never-starts" ]]; then exit 124; fi
     # A container that TERM ended, as a restart of Docker ends every container.
     if [[ -e "$F/term-$tool" ]]; then exit 143; fi
     # A tool that rejects its config ends at once, so its container never counts as running.
@@ -309,9 +308,6 @@ case "$1" in
       echo 'config error near planted-secret-value'
       exit 1
     fi
-    # Docker takes a moment to create and start a container; the Promtail check, which looks at
-    # its container while the client runs, must give it that time.
-    if [[ "$tool" == promtail ]]; then "$(cat "$F/real-sleep")" 0.5; fi
     printf '%s\n' "$name" >> "$F/containers"
     # A client that forwards TERM to a PID 1 that ignores it: only KILL ends it.
     if [[ -e "$F/deaf-$tool" ]]; then
@@ -323,13 +319,6 @@ case "$1" in
       touch "$F/started"
       exec "$(cat "$F/real-sleep")" 60
     fi
-    # A promtail dry run that works keeps running. Its client, started with --sig-proxy=false,
-    # ignores TERM as Docker's does, and ends only when its container is removed.
-    if [[ "$tool" == promtail ]]; then
-      trap '' TERM
-      while grep -qxF -- "$name" "$F/containers" 2>/dev/null; do "$(cat "$F/real-sleep")" 0.1; done
-      exit 137
-    fi
     grep -vxF -- "$name" "$F/containers" > "$F/containers.new" || true
     mv -f "$F/containers.new" "$F/containers"
     ;;
@@ -338,22 +327,6 @@ esac
 exit 0
 EOF
 } > "$BIN/docker"
-# sleep: returns at once, as in update-release-lib.sh, except for the preflight's wait for its
-# Promtail check: on a host those seconds give Docker the time to create and start the check
-# container, so here it returns once that container is listed (or after 3 s).
-{
-  printf '#!/bin/bash\nF=%q\nPROMTAIL_WAIT=%q\n' "$F" "$(sed -n 's/^PF_PROMTAIL_SECONDS=//p' "$SCRIPT")"
-  cat <<'EOF'
-echo "$*" >> "$JSU_T/sleep.log"
-if [[ "${1:-}" == "$PROMTAIL_WAIT" ]]; then
-  for _ in $(seq 30); do
-    grep -q -- '-promtail$' "$F/containers" 2>/dev/null && exit 0
-    "$(cat "$F/real-sleep")" 0.1
-  done
-fi
-exit 0
-EOF
-} > "$BIN/sleep"
 # df: free kilobytes from a flag file, by the disk asked for.
 {
   printf '#!/bin/bash\nF=%q\n' "$F"
@@ -426,8 +399,8 @@ write_model() {
   {"type": "bind", "source": "$c/prometheus/targets/blackbox-internal-lan.yml", "target": "/etc/prometheus/targets/blackbox-internal-lan.yml", "read_only": true}]},
  "loki": {"container_name": "loki", "image": "grafana/loki:latest", "volumes": [
   {"type": "bind", "source": "$c/loki/loki-config.yml", "target": "/etc/loki/loki-config.yml", "read_only": true}]},
- "promtail": {"container_name": "promtail", "image": "grafana/promtail:latest", "volumes": [
-  {"type": "bind", "source": "$c/promtail/promtail-config.yml", "target": "/etc/promtail/promtail-config.yml", "read_only": true},
+ "alloy": {"container_name": "alloy", "image": "grafana/alloy:latest", "volumes": [
+  {"type": "bind", "source": "$c/alloy/config.alloy", "target": "/etc/alloy/config.alloy", "read_only": true},
   {"type": "bind", "source": "$R/var/log", "target": "/host-logs", "read_only": true}]},
  "blackbox-exporter": {"container_name": "blackbox-exporter", "image": "prom/blackbox-exporter:latest", "volumes": [
   {"type": "bind", "source": "$c/prometheus/blackbox_exporter.yml", "target": "/etc/blackbox-exporter/config.yml", "read_only": true}]},

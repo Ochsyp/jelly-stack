@@ -339,7 +339,7 @@ CONTAINERS=(
   'bazarr 19 i' 'prowlarr 20 i' 'tdarr 21 i' 'tdarr-node 22 i' 'flaresolverr 23 i'
   'cloudflared 24 ilm' 'squid 25 ilm' 'nginx 26 ilm' 'pihole 27 lm' 'prometheus 28 m'
   'grafana 29 m' 'cadvisor 30 m' 'node-exporter 31 m' 'blackbox-exporter 32 ilm'
-  'pihole-exporter 33 m' 'loki 34 m' 'promtail 35 m'
+  'pihole-exporter 33 m' 'loki 34 m' 'alloy 35 m'
 )
 
 # A healthy stack after a boot: every container up, Squid listening, both OUTPUT chains

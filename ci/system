@@ -5,8 +5,8 @@
 # watchdog with the real docker inspect, mount tables and restart, and the container update with
 # the real Compose and image store. All three run as root, as on the host, and again under
 # en_US.UTF-8: on the Pi cron can hand the host scripts the system locale, and the runner's own
-# sorts as C does. youtube-manager and cAdvisor run once, from their pinned images, and so does
-# Jellyfin's move from root to a normal user and back. sudo env carries LC_ALL whatever sudoers
+# sorts as C does. youtube-manager, cAdvisor and Alloy run once, from their pinned images, and so
+# does Jellyfin's move from root to a normal user and back. sudo env carries LC_ALL whatever sudoers
 # keeps. A time limit runs inside the root shell, so its KILL reaches the script and its children,
 # not only sudo. Every check runs, also after one failed, so one failure cannot hide another. It
 # changes the runner, never this PC: it refuses to run outside GitHub Actions.
@@ -33,6 +33,8 @@ step 'youtube-manager from its pinned image' \
     sudo env "PATH=$PATH" GITHUB_ACTIONS=true timeout -k 30 900 bash scripts/ci/youtube-image-real.sh
 step 'cAdvisor from its pinned image' \
     sudo env "PATH=$PATH" GITHUB_ACTIONS=true timeout -k 30 600 bash scripts/ci/cadvisor-real.sh
+step 'Alloy from its pinned image' \
+    sudo env "PATH=$PATH" GITHUB_ACTIONS=true timeout -k 30 900 bash scripts/ci/alloy-real.sh
 step 'Jellyfin as root, as a normal user, and back' \
     sudo env "PATH=$PATH" GITHUB_ACTIONS=true timeout -k 30 600 bash scripts/ci/jellyfin-user-real.sh
 

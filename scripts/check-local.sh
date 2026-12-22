@@ -10,9 +10,9 @@
 # or Docker, the host scripts' harnesses also run in ci/test's pinned Debian 12 image with mawk,
 # the Pi's awk; under GitHub Actions ci/test runs them instead. CI's ci/lint runs it twice, in the
 # runner's locale and under en_US.UTF-8; ci/test and ci/system run the checks this machine cannot
-# run (nginx, Squid, Promtail, blackbox, LogQL, systemd, Grafana, and on real Docker the
+# run (nginx, Squid, Alloy, blackbox, LogQL, systemd, Grafana, and on real Docker the
 # preflight, the mount watchdog and the container update, those three also under en_US.UTF-8,
-# youtube-manager and cAdvisor from their pinned images, and Jellyfin's user).
+# youtube-manager, cAdvisor and Alloy from their pinned images, and Jellyfin's user).
 # Exits 1 on a failure.
 # -------------------------------------------------------
 
@@ -105,7 +105,7 @@ echo
 if (( ${#SKIPPED[@]} )); then
   echo "Skipped, not installed here: ${SKIPPED[*]}"
 fi
-echo "CI only: nginx -t, squid -k parse, promtail -dry-run, blackbox --config.check, LogQL format_query, systemd-analyze verify, Grafana smoke test, preflight, mount watchdog and container update on real Docker (also under en_US.UTF-8), youtube-manager and cAdvisor from their pinned images, Jellyfin's user."
+echo "CI only: nginx -t, squid -k parse, alloy validate, blackbox --config.check, LogQL format_query, systemd-analyze verify, Grafana smoke test, preflight, mount watchdog and container update on real Docker (also under en_US.UTF-8), youtube-manager, cAdvisor and Alloy from their pinned images, Jellyfin's user."
 if (( FAILURES )); then
   echo "$FAILURES check(s) failed."
   exit 1

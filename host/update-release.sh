@@ -103,12 +103,10 @@ PF_STACK_MIN_KB=$(( 2 * 1024 * 1024 ))
 PF_DOCKER_MIN_KB=$(( 5 * 1024 * 1024 ))
 # The first Compose with `up --pull never`, which the install uses.
 PF_MIN_COMPOSE=2.8.0
-# Seconds a config check, an image pull and a question to Docker may take. Promtail's dry run
-# never exits when it works, so a container still up after PF_PROMTAIL_SECONDS has passed.
+# Seconds a config check, an image pull and a question to Docker may take.
 PF_TOOL_TIMEOUT=120
 PF_PULL_TIMEOUT=900
 PF_QUERY_TIMEOUT=30
-PF_PROMTAIL_SECONDS=15
 # Seconds a timed-out call gets to end on TERM before KILL, so no call can outlast its limit.
 PF_KILL_AFTER=10
 # How many refusals reach the log and Discord; the detail file keeps all of them.
@@ -616,7 +614,7 @@ save_notices() {
 # go only to the root-only detail file, and Compose's model, which holds every secret, only
 # through a pipe.
 
-PF_V=''; PF_COMMIT=''; PF_DIR=''; PF_TREE=''; PF_CONF=''; PF_CHILD=''; PF_SLEEP=''; PF_DOCKER_ROOT=''
+PF_V=''; PF_COMMIT=''; PF_DIR=''; PF_TREE=''; PF_CONF=''; PF_CHILD=''; PF_DOCKER_ROOT=''
 PF_RESULT=''; PF_IMAGE=''; PF_REFUSED=0; PF_WAITS=0; PF_EXTRACTED=0; PF_HOST_BAD=0
 PF_PULL_DEADLINE=0
 PF_ARGS=(); PF_HOSTS=(); PF_CARRY=(); PF_UNCARRY=(); PF_IMAGES=()
@@ -674,7 +672,6 @@ pf_cleanup() {
   # A second stop signal must not cut the clean-up short: it is ignored until the sweep is done.
   trap - EXIT
   trap '' INT TERM HUP
-  if [[ -n "$PF_SLEEP" ]]; then kill "$PF_SLEEP" 2>/dev/null || true; fi
   # Wait for the killed client before the sweep: a Docker client may ignore TERM and create its
   # container after a sweep that came too early. timeout's -k bounds the wait.
   if [[ -n "$PF_CHILD" ]]; then
@@ -1258,17 +1255,16 @@ pf_host() {
   fi
 }
 
-# Run one check in a throwaway container: no network, nothing to Docker's log, which Promtail
+# Run one check in a throwaway container: no network, nothing to Docker's log, which Alloy
 # ships, and no pull. A stop ends the client and never goes to the container's PID 1, which can
-# ignore it; the sweep removes the container. MODE is `exits` for a tool that ends, `stays` for
-# one that runs on when it works. CONFIG is the path the tool reads: without the release's file
-# there, nginx and Squid would pass on the default in their image. Docker's own options come
-# before --, the tool's arguments after it.
+# ignore it; the sweep removes the container. CONFIG is the path the tool reads: without the
+# release's file there, nginx, Squid and Alloy would pass on the default in their image. Docker's
+# own options come before --, the tool's arguments after it.
 pf_tool() {
-  local tool="$1" service="$2" mode="$3" config="$4" rc=0 secs="$PF_TOOL_TIMEOUT"
+  local tool="$1" service="$2" config="$3" rc=0 secs="$PF_TOOL_TIMEOUT"
   local waits="$PF_WAITS" refused="$PF_REFUSED" name="jsu-check-$$-$1"
   local -a opts=()
-  shift 4
+  shift 3
   while [[ "$1" != -- ]]; do
     opts+=("$1")
     shift
@@ -1292,62 +1288,12 @@ pf_tool() {
     PF_HOSTS=()
     return 0
   fi
-  if [[ "$mode" == stays ]]; then
-    pf_stays "$tool" "$name" "${opts[@]}" -- "$@"
-    PF_HOSTS=()
-    return 0
-  fi
   pf_long "$secs" run --rm --name "$name" --network none --pull never --log-driver none --sig-proxy=false \
     --security-opt no-new-privileges "${PF_HOSTS[@]}" "${PF_ARGS[@]}" "${opts[@]}" "$PF_IMAGE" "$@" || rc=$?
   PF_HOSTS=()
-  case "$mode:$rc" in
-    exits:0) ;;
-    *:124|*:137) pf_wait "the $tool check did not finish within $secs seconds" ;;
-    *:125) pf_wait "Docker could not start the $tool check" ;;
-    # HUP, INT or TERM, as a restart of Docker sends: the tool never finished, so nothing is known.
-    *:129|*:130|*:143) pf_wait "the $tool check was stopped by a signal" ;;
-    *) pf_refuse "$tool rejects the release's config; see $STATE_DIR/preflight-detail" ;;
-  esac
-}
-
-# A check whose tool runs until it is stopped, as Promtail's dry run does: it passes when the
-# container still runs after PF_PROMTAIL_SECONDS. The check then removes the container, which
-# ends the client too. It sends the client no signal: a Docker client started with
-# --sig-proxy=false may ignore TERM and wait for its container, so a timeout would only kill it.
-# The overall limit stays as a backstop for a client that hangs.
-pf_stays() {
-  local tool="$1" name="$2" rc=0 state alive=0
-  local -a opts=()
-  shift 2
-  while [[ "$1" != -- ]]; do
-    opts+=("$1")
-    shift
-  done
-  shift
-  timeout -k "$PF_KILL_AFTER" "$PF_TOOL_TIMEOUT" env -i PATH="$PATH" HOME=/root LC_ALL=C docker run --rm \
-    --name "$name" --network none --pull never --log-driver none --sig-proxy=false \
-    --security-opt no-new-privileges "${PF_HOSTS[@]}" "${PF_ARGS[@]}" "${opts[@]}" "$PF_IMAGE" "$@" \
-    >> "$PF_DIR/detail" 2>&1 < /dev/null &
-  PF_CHILD=$!
-  # In the background, so a stop signal is handled at once, not after the sleep.
-  sleep "$PF_PROMTAIL_SECONDS" &
-  PF_SLEEP=$!
-  wait "$PF_SLEEP" || true
-  PF_SLEEP=''
-  # A pass needs the client still attached: one that failed at once, for example on a name a
-  # leftover container still holds, must not pass on that container.
-  if kill -0 "$PF_CHILD" 2>/dev/null; then alive=1; fi
-  state="$(pf_docker "$PF_QUERY_TIMEOUT" inspect -f '{{.State.Running}}' "$name" 2>/dev/null)" || state=""
-  pf_docker "$PF_QUERY_TIMEOUT" rm -f "$name" > /dev/null 2>&1 || true
-  wait "$PF_CHILD" || rc=$?
-  PF_CHILD=''
-  if (( alive )) && [[ "$state" == true ]]; then
-    return 0
-  fi
-  # Otherwise the client's status says why: the tool ended by itself with its own status, or the
-  # container never started, or something killed it, and the client ended at the backstop.
   case "$rc" in
-    124|137) pf_wait "the $tool check did not keep running for $PF_PROMTAIL_SECONDS seconds" ;;
+    0) ;;
+    124|137) pf_wait "the $tool check did not finish within $secs seconds" ;;
     125) pf_wait "Docker could not start the $tool check" ;;
     # HUP, INT or TERM, as a restart of Docker sends: the tool never finished, so nothing is known.
     129|130|143) pf_wait "the $tool check was stopped by a signal" ;;
@@ -1364,24 +1310,18 @@ pf_check_configs() {
                   "$PF_TREE"/nginx/nginx.conf "$PF_TREE"/nginx/conf.d/*.conf 2>/dev/null | sort -u || true); do
     pf_host "$name" nginx.conf
   done
-  pf_tool nginx nginx exits /etc/nginx/nginx.conf --entrypoint nginx -- -t
+  pf_tool nginx nginx /etc/nginx/nginx.conf --entrypoint nginx -- -t
   for name in $(awk '$1 == "acl" && $3 == "src" { for (i = 4; i <= NF; i++) { if ($i ~ /^#/) break; if ($i ~ /^[A-Za-z][A-Za-z0-9_.-]*$/) print $i } }' \
                   "$PF_TREE/squid/squid.conf" 2>/dev/null | sort -u || true); do
     pf_host "$name" squid.conf
   done
-  pf_tool squid squid exits /etc/squid/squid.conf --entrypoint squid -- -k parse -f /etc/squid/squid.conf
-  pf_tool promtool prometheus exits /etc/prometheus/prometheus.yml --entrypoint promtool -- \
+  pf_tool squid squid /etc/squid/squid.conf --entrypoint squid -- -k parse -f /etc/squid/squid.conf
+  pf_tool promtool prometheus /etc/prometheus/prometheus.yml --entrypoint promtool -- \
     check config /etc/prometheus/prometheus.yml
-  pf_tool loki loki exits /etc/loki/loki-config.yml -- -config.file=/etc/loki/loki-config.yml -verify-config
-  pf_tool blackbox blackbox-exporter exits /etc/blackbox-exporter/config.yml -- \
+  pf_tool loki loki /etc/loki/loki-config.yml -- -config.file=/etc/loki/loki-config.yml -verify-config
+  pf_tool blackbox blackbox-exporter /etc/blackbox-exporter/config.yml -- \
     --config.file=/etc/blackbox-exporter/config.yml --config.check
-  # A release may collect its logs with another program; the others are in every release.
-  if awk -F '\t' '$1 == "S" && $2 == "promtail" { f = 1 } END { exit !f }' "$PF_DIR/model"; then
-    pf_tool promtail promtail stays /etc/promtail/promtail-config.yml --tmpfs /positions -- \
-      -config.file=/etc/promtail/promtail-config.yml -dry-run
-  else
-    info "$COMPONENT: v$PF_V has no service promtail; its config check is left out"
-  fi
+  pf_tool alloy alloy /etc/alloy/config.alloy -- validate /etc/alloy/config.alloy
 }
 
 # Check 25. The install recreates services without a pull, so every image the release names must

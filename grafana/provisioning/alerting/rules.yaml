@@ -55,7 +55,7 @@ x-thresholds:
   # `> x` bound, where surviving the comparison implies being above zero.
   # Used by: cron-error, container-error, container-critical, disk-space,
   # mount-missing, disk-forecast, cpu-critical, memory-critical, app-log-error,
-  # promtail-dropped, tunnel-config-changed, alerts-heartbeat.
+  # alloy-dropped, tunnel-config-changed, alerts-heartbeat.
   above_0_over_5m: &above_0_over_5m
     refId: C
     relativeTimeRange:
@@ -268,6 +268,9 @@ deleteRules:
     # Replaced by jelly-stack-disk-busy: load average counts tdarr-node's
     # throttled ffmpeg threads, so it read as overload on a responsive host.
     uid: jelly-stack-load-high
+  - orgId: 1
+    # Replaced by jelly-stack-alloy-dropped, when Alloy took over from Promtail.
+    uid: jelly-stack-promtail-dropped
 
 
 # ==============================================================================
@@ -403,7 +406,7 @@ groups:
             model:
               # Three benign strings are filtered out; each is continuous or
               # recurring enough to hold the window open on its own.
-              # detected_level comes from Promtail's per-container level parsing,
+              # detected_level comes from Alloy's per-container level parsing,
               # not from Loki guessing at the message body. Summed per container,
               # since per-message instances of varying lines never last the `for`.
               expr: 'sum by (container) (count_over_time({job="docker-containers"} != "BAZARR Error (Path does not exist)" != "gce.go:45] Error while reading product_name" != "caller=scheduler_processor.go" | detected_level="error" [2m]))'
@@ -440,7 +443,7 @@ groups:
               to: 0
             datasourceUid: loki
             model:
-              # Covers the containers with a Promtail level block, which maps each
+              # Covers the containers with a level block in Alloy, which maps each
               # format's top level (Fatal, FTL, CRITICAL, F, (C)) to "critical".
               # Loki's own guess for the rest says "fatal" and is left out: Pi-hole
               # logs a harmless git "fatal:" daily. Servarr logs a failed UI API
@@ -1098,13 +1101,13 @@ groups:
           receiver: discord
 
       # ------------------------------------------------------------------
-      # Promtail is dropping log lines                           [warning]
+      # Alloy is dropping log lines                              [warning]
       # ------------------------------------------------------------------
-      # Promtail is losing log lines before they reach Loki. Sustained, it
+      # Alloy is losing log lines before they reach Loki. Sustained, it
       # blinds every log-based rule here in the worst way -- absence of
       # errors looks identical to a healthy stack.
-      - uid: jelly-stack-promtail-dropped
-        title: Promtail is dropping log lines
+      - uid: jelly-stack-alloy-dropped
+        title: Alloy is dropping log lines
         condition: C
         data:
           - refId: A
@@ -1115,7 +1118,7 @@ groups:
             model:
               # Any drop at all in five minutes, not a rate: losing log lines
               # is never normal here.
-              expr: increase(promtail_dropped_entries_total[5m]) > 0
+              expr: increase(loki_write_dropped_entries_total[5m]) > 0
               instant: true
               refId: A
           - *above_0_over_5m
@@ -1125,7 +1128,7 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: "Promtail has dropped log entries in the last 5 minutes -- the logging pipeline may be degraded (check Loki disk space/ingestion limits)"
+          summary: "Alloy has dropped log entries in the last 5 minutes -- the logging pipeline may be degraded (check Loki disk space/ingestion limits)"
         notification_settings:
           receiver: discord
 
@@ -1133,7 +1136,7 @@ groups:
       # Container logs stopped arriving                          [warning]
       # ------------------------------------------------------------------
       # No container has shipped a single line for 15 minutes. Docker
-      # discovery in Promtail has stalled or lost the socket, and every
+      # discovery in Alloy has stalled or lost the socket, and every
       # log-based rule here now reads silence as health.
       - uid: jelly-stack-container-logs-absent
         title: Container logs stopped arriving
@@ -1157,7 +1160,7 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: "No container log line has reached Loki in 15 minutes -- log-based alerts are blind until Promtail ships again"
+          summary: "No container log line has reached Loki in 15 minutes -- log-based alerts are blind until Alloy ships again"
         notification_settings:
           receiver: discord
           mute_time_intervals:

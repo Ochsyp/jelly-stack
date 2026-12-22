@@ -561,7 +561,7 @@ services:
   # =======================================================
   #                      MONITORING
   # =======================================================
-  # Prometheus scrapes, Loki stores logs Promtail ships, Grafana reads both. The exporters below
+  # Prometheus scrapes, Loki stores logs Alloy ships, Grafana reads both. The exporters below
   # are what produce the metrics the alert rules in grafana/provisioning/alerting query.
 
   prometheus:
@@ -658,19 +658,28 @@ services:
       - ${DOCKERCONFDIR}/loki/data:/loki
     <<: *defaults
 
-  promtail:
-    container_name: promtail
+  alloy:
+    container_name: alloy
     # Pinned, because it holds the Docker socket. Dependabot proposes a newer version.
-    image: grafana/promtail:3.6.11@sha256:a761cb834cfaeee29745440d4884d6748f0a08d8f68928db1d707018c1dcfbe9
+    image: grafana/alloy:v1.23.0@sha256:b209f37fad4426ba7ce4bc9911a5b4db3d369502543558845c7d3699fd48fb74
     networks:
       - monitoring
     command:
-      - "-config.file=/etc/promtail/promtail-config.yml"
+      - run
+      - /etc/alloy/config.alloy
+      - "--storage.path=/var/lib/alloy/data"
+      # Prometheus and blackbox-exporter ask from their own containers; the default is localhost.
+      - "--server.http.listen-addr=0.0.0.0:12345"
+      # No usage report to Grafana Labs.
+      - "--disable-reporting"
+    # Alloy gives Loki up to 15 s to take the last lines; Docker's default would kill it after 10 s.
+    stop_grace_period: 30s
     volumes:
-      - ${DOCKERCONFDIR}/promtail/promtail-config.yml:/etc/promtail/promtail-config.yml:ro
-      - ${DOCKERCONFDIR}/promtail/positions:/positions
+      - ${DOCKERCONFDIR}/alloy/config.alloy:/etc/alloy/config.alloy:ro
+      - ${DOCKERCONFDIR}/alloy/data:/var/lib/alloy/data
+      # Where Promtail had stopped reading, for Alloy's first start: alloy/config.alloy.
+      - ${DOCKERCONFDIR}/promtail/positions:/promtail-positions:ro
       - /var/log:/host-logs:ro
-      - /var/lib/docker/containers:/var/lib/docker/containers:ro
       - /var/run/docker.sock:/var/run/docker.sock:ro
       # App config dirs holding log files that are NOT already on container
       # stdout. Apps that log identically to both are deliberately absent --

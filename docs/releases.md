@@ -128,7 +128,7 @@ and digest instead, and only a release of this repository moves them:
 
 - youtube-manager and its token provider, together with the database change or the plugin that
   needs them;
-- cAdvisor, which runs privileged, and Promtail, which holds the Docker socket: a bad image of
+- cAdvisor, which runs privileged, and Alloy, which holds the Docker socket: a bad image of
   either could take over the host.
 
 What the nightly run does with a pinned image:
