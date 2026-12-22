@@ -8,6 +8,16 @@ names it under `### Migration`.
 
 ## [Unreleased]
 
+## [3.1.0] - 2026-12-22
+
+A minor: a host on 3.0.1 installs it by itself between 04:55 and 06:15. Nothing is needed by hand.
+
+- **Away for a few minutes:** Jellyfin, Seerr, youtube-manager and qBittorrent, with their
+  downloads. The install recreates them, and cAdvisor and Promtail. If one is not back after five
+  minutes, the host goes back to 3.0.1 by itself.
+- **Away for up to two minutes:** every other page and the apps' way to the internet, while nginx
+  and Squid restart.
+
 ### Added
 
 - Jellyfin can run as a normal user instead of root. `JELLYFIN_USER` in `.env` names it, and without
@@ -692,7 +702,8 @@ Compared with the files the host runs now:
   whole and no new finding comes from it. Its sample addresses move from private ranges to the
   documentation ranges.
 
-[Unreleased]: https://github.com/Ochsyp/jelly-stack/compare/v3.0.1...HEAD
+[Unreleased]: https://github.com/Ochsyp/jelly-stack/compare/v3.1.0...HEAD
+[3.1.0]: https://github.com/Ochsyp/jelly-stack/compare/v3.0.1...v3.1.0
 [3.0.1]: https://github.com/Ochsyp/jelly-stack/compare/v3.0.0...v3.0.1
 [3.0.0]: https://github.com/Ochsyp/jelly-stack/compare/v2.2.0...v3.0.0
 [2.2.0]: https://github.com/Ochsyp/jelly-stack/compare/v2.1.0...v2.2.0
