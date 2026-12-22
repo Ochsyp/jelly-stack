@@ -134,34 +134,66 @@ step 'nginx -t' nginx_t
 # it; nginx joins that network and one that can publish a port, as on the host. The vhost answers
 # 404 for /metrics, in each spelling nginx folds to it, for every path below it and for a path
 # with a .. segment. It passes every other path on, and the bootstrap helper grafana_rules still
-# reads /metrics from the host. The stub also takes the other apps' names, where nothing listens,
-# so each known name on port 80 answers at once, most with 502. An unknown name, the bare address
-# and Jellyfin's name, which only port 443 has, get no answer at all, for which curl exits 52.
-# The stub's /headers says what arrived: a WebSocket request from the app's own page, or from a
-# client that sends no Origin, keeps its Connection header; any other request arrives without one.
+# reads /metrics from the host. The stub also takes the other apps' names and ports. An unknown
+# name, the bare address and Jellyfin's name, which only port 443 has, get no answer at all, for
+# which curl exits 52.
+# The stub's /headers says what arrived: a WebSocket request keeps its Connection header, any other
+# request arrives without one. Its /socket answers 101 to every request, as Tdarr does without a
+# look at Upgrade or Connection, so only nginx can refuse a foreign page's WebSocket: every vhost
+# answers 403 to it, and lets the app's own page and a client that sends no Origin through.
 nginx_vhosts() {
     local mon=jelly-stack_monitoring lan=nginx-vhosts-ci rc=0 path code body name exit
-    local want connection upgrade origin
-    local -a names aliases sent
+    local want connection upgrade key origin scheme
+    local -a names vhosts aliases sent
     certs || return 1
     mapfile -t names < <(awk '$1 == "listen" { http = ($2 == "80;") }
         $1 == "server_name" && http { sub(/\.\*;$/, "", $2); print $2 }' nginx/conf.d/*.conf)
     (( ${#names[@]} == 10 )) || { echo "nginx/conf.d has ${#names[@]} names on port 80, expected 10"; return 1; }
+    mapfile -t vhosts < <(awk '$1 == "listen" { scheme = ($2 ~ /^443/) ? "https" : "http" }
+        $1 == "server_name" { sub(/\.\*;$/, "", $2); print scheme, $2 }' nginx/conf.d/*.conf)
+    (( ${#vhosts[@]} == 12 )) || { echo "nginx/conf.d has ${#vhosts[@]} vhosts, expected 12"; return 1; }
     mapfile -t aliases < <(sed -n 's/^ *set [$]upstream_host \(.*\);$/--network-alias=\1/p' nginx/conf.d/*.conf)
-    cat > "$tmp/grafana-stub.conf" <<'EOF_STUB' || return 1
-server {
-    listen 3000;
+    {
+        echo 'server {'
+        sed -nE 's/^ *proxy_pass http:.*:([0-9]+);$/    listen \1;/p
+            s/^ *proxy_pass https:.*:([0-9]+);$/    listen \1 ssl;/p' nginx/conf.d/*.conf | sort -u
+        cat <<'EOF_STUB'
+    ssl_certificate /etc/nginx/certs/jellyfin.crt;
+    ssl_certificate_key /etc/nginx/certs/jellyfin.key;
+    location = /socket { return 101 "accepted"; }
     location = /metrics { return 200 "grafana_alerting_rule_group_rules{state=\"active\"} 28\n"; }
     location = /headers { return 200 "connection=$http_connection upgrade=$http_upgrade origin=$http_origin"; }
     location / { return 200 "grafana $request_uri"; }
 }
 EOF_STUB
+    } > "$tmp/grafana-stub.conf" || return 1
+    # SCHEME HOST HEADER...: the status nginx answers a request for /socket with. Not curl, which
+    # does not take a 101 it did not ask for.
+    socket_status() {
+        python3 -I - "$@" <<'EOF_SOCKET'
+import socket
+import ssl
+import sys
+
+scheme, host, *headers = sys.argv[1:]
+conn = socket.create_connection(("127.0.0.1", 18443 if scheme == "https" else 18080), 10)
+if scheme == "https":
+    context = ssl.create_default_context()
+    context.check_hostname = False
+    context.verify_mode = ssl.CERT_NONE
+    conn = context.wrap_socket(conn, server_hostname=host)
+conn.sendall("\r\n".join(["GET /socket HTTP/1.1", f"Host: {host}", *headers, "", ""]).encode())
+answer = conn.recv(4096).split()
+print(answer[1].decode() if len(answer) > 1 else "none")
+EOF_SOCKET
+    }
     docker network create --internal "$mon" > /dev/null &&
         docker network create "$lan" > /dev/null &&
         docker run -d --name grafana --network "$mon" "${aliases[@]}" \
-            -v "$tmp/grafana-stub.conf:/etc/nginx/conf.d/default.conf:ro" nginx:1.31.8-alpine > /dev/null &&
+            -v "$tmp/grafana-stub.conf:/etc/nginx/conf.d/default.conf:ro" \
+            -v "$tmp/certs:/etc/nginx/certs:ro" nginx:1.31.8-alpine > /dev/null &&
         docker run -d --name nginx-vhost-ci --network "$lan" \
-            -p 127.0.0.1:18080:80 \
+            -p 127.0.0.1:18080:80 -p 127.0.0.1:18443:443 \
             -v "$PWD/nginx/nginx.conf:/etc/nginx/nginx.conf:ro" \
             -v "$PWD/nginx/conf.d:/etc/nginx/conf.d:ro" \
             -v "$tmp/certs:/etc/nginx/certs:ro" \
@@ -192,38 +224,67 @@ EOF_STUB
             exit=$?
             [[ $exit == 52 ]] || { echo "$name answered $code (curl exit $exit), expected no answer"; rc=1; }
         done
-        # The Connection header that must arrive, then the Connection, Upgrade and Origin sent.
+        # 403, or the Connection header that must arrive; then the Connection, Upgrade and Origin sent.
         while IFS='|' read -r want connection upgrade origin; do
             sent=(-H 'Host: grafana.ci')
             [[ -z $connection ]] || sent+=(-H "Connection: $connection")
             [[ -z $upgrade ]] || sent+=(-H "Upgrade: $upgrade")
             [[ -z $origin ]] || sent+=(-H "Origin: $origin")
+            if [[ $want == 403 ]]; then
+                code=$(curl -sS -m 10 -o /dev/null -w '%{http_code}' "${sent[@]}" http://127.0.0.1:18080/headers)
+                [[ $code == 403 ]] || { echo "sent '$connection|$upgrade|$origin', expected 403, got $code"; rc=1; }
+                continue
+            fi
             body=$(curl -sS -m 10 "${sent[@]}" http://127.0.0.1:18080/headers)
             [[ $body == "connection=$want upgrade=$upgrade origin=$origin" ]] ||
                 { echo "sent '$connection|$upgrade|$origin', expected Connection '$want', the app got: $body"; rc=1; }
         done <<'EOF_CASES'
 |||
 |keep-alive||http://grafana.ci
-|close||
+|keep-alive||http://other.example
+|close||file://
 upgrade|Upgrade|websocket|http://grafana.ci
 upgrade|Upgrade|websocket|https://grafana.ci
+upgrade|Upgrade|websocket|http://GRAFANA.ci
 upgrade|keep-alive, Upgrade|WebSocket|
-|Upgrade|websocket|http://other.example
-|Upgrade|websocket|http://grafana.ci.example
-|Upgrade|websocket|http://othergrafana.ci
-|Upgrade|websocket|http://other.example/grafana.ci
-|Upgrade|websocket|http://grafana.ci:8080
-|Upgrade|websocket|file://
-|Upgrade|websocket|null
 |Upgrade|h2c|
+403|Upgrade|websocket|http://other.example
+403|Upgrade|websocket|http://grafana.ci.example
+403|Upgrade|websocket|http://othergrafana.ci
+403|Upgrade|websocket|http://other.example/grafana.ci
+403|Upgrade|websocket|http://grafana.ci:8080
+403|Upgrade|websocket|file://
+403|Upgrade|websocket|null
+403|Upgrade|h2c|http://other.example
 EOF_CASES
+        # Every vhost: the status, then the Upgrade, Connection, Sec-WebSocket-Key and Origin sent.
+        for name in "${vhosts[@]}"; do
+            scheme=${name% *} name=${name#* }.ci
+            while IFS='|' read -r want upgrade connection key origin; do
+                sent=()
+                [[ -z $upgrade ]] || sent+=("Upgrade: $upgrade")
+                [[ -z $connection ]] || sent+=("Connection: $connection")
+                [[ -z $key ]] || sent+=("Sec-WebSocket-Key: $key" 'Sec-WebSocket-Version: 13')
+                [[ -z $origin ]] || sent+=("Origin: ${origin/OWN/$scheme://$name}")
+                code=$(socket_status "$scheme" "$name" "${sent[@]}")
+                [[ $code == "$want" ]] ||
+                    { echo "$name: sent '$upgrade|$connection|$key|$origin', expected $want, got $code"; rc=1; }
+            done <<'EOF_SOCKETS'
+101|websocket|Upgrade|dGhlIHNhbXBsZSBub25jZQ==|OWN
+101|websocket|Upgrade|dGhlIHNhbXBsZSBub25jZQ==|
+403|websocket|Upgrade|dGhlIHNhbXBsZSBub25jZQ==|http://other.example
+403|websocket||dGhlIHNhbXBsZSBub25jZQ==|http://other.example
+403|websocket|close|dGhlIHNhbXBsZSBub25jZQ==|http://other.example
+403|||dGhlIHNhbXBsZSBub25jZQ==|http://other.example
+EOF_SOCKETS
+        done
         (( rc == 0 )) || docker logs nginx-vhost-ci 2>&1 | tail -n 20
     fi
     docker rm -f nginx-vhost-ci grafana > /dev/null 2>&1
     docker network rm "$mon" "$lan" > /dev/null 2>&1
     return "$rc"
 }
-step "nginx: Grafana's /metrics is 404, only known names get an answer, WebSockets pass" nginx_vhosts
+step "nginx: Grafana's /metrics is 404, only known names get an answer, a foreign page's WebSocket gets 403" nginx_vhosts
 
 # The bootstrap helpers against a real Prometheus without a published port, on an internal network
 # under the host's name for it: prom_ready waits for it, prom_query and snap_targets read a

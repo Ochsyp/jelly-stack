@@ -720,6 +720,12 @@ for rule in 'location = /metrics' 'location ^~ /metrics/' \
       nginx/conf.d/grafana.conf)" "return 404;"
 done
 
+# A page of any site can open a WebSocket to an app here, and an app may accept it whatever nginx
+# passes on. So each vhost refuses it itself; nginx.conf sets the variable.
+expect_equal "nginx/conf.d: vhosts that do not refuse a foreign page's WebSocket" \
+  "$(for f in $(grep -l '^ *proxy_pass ' nginx/conf.d/*.conf); do
+      grep -qxF '    if ($foreign_websocket) { return 403; }' "$f" || echo "$f"; done | paste -sd,)" ""
+
 # Prometheus scrapes Grafana by its Compose service name, on the container port nginx proxies to.
 GRAFANA_PORT="$(sed -n 's/.*proxy_pass http:\/\/$upstream_host:\([0-9]*\);.*/\1/p' nginx/conf.d/grafana.conf)"
 expect_equal "prometheus/prometheus.yml grafana job target" \
