@@ -15,7 +15,7 @@ then **Report a vulnerability**. Do not open a public issue.
 The host installs a release only when the maintainer has sealed it, as "Sealed releases" below
 says. Its list of allowed signers is `/etc/jelly-stack/allowed_signers`, a file only root writes
 and never takes from the repository. Besides the checks listed there, the host checks that the
-release's `VERSION` matches. [docs/releases.md](docs/releases.md) has every check.
+release's `VERSION` matches. [docs/release-checks.md](docs/release-checks.md) has every check.
 
 <!-- standard:begin sealed-releases -->
 ## Sealed releases
@@ -61,11 +61,13 @@ How the seal protects the hosts:
 
 ## Known exposure
 
-The repository is public and holds no secret; the trust stays with the seal. The host can read
-it over HTTPS and needs no key. A host that still reads it over SSH holds a read-only deploy key
-for this one repository, which exposes nothing a public clone does not. Delete that key on GitHub
-once the host reads over HTTPS ([docs/releases.md](docs/releases.md), "Switching the host to
-HTTPS"), and at once if the host or its image is lost.
+The repository is public and holds no secret; the trust stays with the seal.
+
+- **Over HTTPS** the host can read it and needs no key.
+- **Over SSH** a host holds a read-only deploy key for this one repository, which exposes nothing a
+  public clone does not. Delete that key on GitHub once the host reads over HTTPS
+  ([docs/repair.md](docs/repair.md#switching-the-host-to-https)), and at once if the host or its
+  image is lost.
 
 ## Data that stays private
 
@@ -80,22 +82,25 @@ HTTPS"), and at once if the host or its image is lost.
 
 ## What this repository's own checks cover
 
-- `ci/test` checks nginx, Squid, Prometheus, blackbox_exporter, Loki, Promtail and Grafana
+- **`ci/test`** checks nginx, Squid, Prometheus, blackbox_exporter, Loki, Promtail and Grafana
   provisioning, plus the PromQL and LogQL inside the alert rules. Those tools run at image tags
   bumped by hand to match the Pi; Compose and systemd-analyze are the runner's own.
-- `scripts/check-consistency.sh` checks the cron jobs in `host/cron.d/` for the form cron reads.
-  It also checks that every script they or a unit run is tracked with its executable bit.
+- **`scripts/check-consistency.sh`** checks:
+  - the cron jobs in `host/cron.d/`, for the form cron reads;
+  - that every script they or a unit run is tracked with its executable bit;
+  - that every updater option and every `/etc/jelly-stack` and `/var/lib/jelly-stack` file the docs
+    name exists in the updater.
+
   `host/fstab.example` is not checked.
-- `scripts/ci/update-release-test.sh` runs the release updater against a throwaway repository
-  with test keys. A good seal passes. Unsigned, foreign, renamed, moved or misplaced tags are
-  refused, also when the caller's environment or the checkout's config names another verifier.
-  CI runs it on the runner and inside Debian 12, for the git, ssh-keygen and mawk the Pi runs; a
-  stub stands in for the ssh client. The updater itself checks each release's cron file before it
-  installs it, as `scripts/check-consistency.sh` does here.
-- `scripts/check-consistency.sh` also checks that every updater option and every
-  `/etc/jelly-stack` and `/var/lib/jelly-stack` file the docs name exists in the updater.
-  `scripts/ci/bootstrap-helpers-test.sh` tests the bootstrap's helpers, including the one that
+- **`scripts/ci/update-release-test.sh`** runs the release updater against a throwaway repository with
+  test keys. A good seal passes. Unsigned, foreign, renamed, moved or misplaced tags are refused,
+  also when the caller's environment or the checkout's config names another verifier. CI runs it on
+  the runner and inside Debian 12, for the git, ssh-keygen and mawk the Pi runs; a stub stands in for
+  the ssh client.
+- **`scripts/ci/bootstrap-helpers-test.sh`** tests the bootstrap's helpers, including the one that
   hides secrets in what the owner copies out of the host.
+- **The updater itself** checks each release's cron file before it installs it, as
+  `scripts/check-consistency.sh` does here.
 
 <!-- standard:begin automated-checks -->
 ## Automated checks

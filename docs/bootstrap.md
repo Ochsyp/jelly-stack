@@ -1,3 +1,4 @@
+<!-- doc-check: runbook -->
 # The bootstrap: moving the host onto the release path
 
 This runbook moves a host, once and in place, from the files it ran before the import to a
@@ -24,6 +25,40 @@ Values only this host knows stay in your own host note, never in this repository
 - the import snapshot's blob ids;
 - the checks for the VPN that carries its egress;
 - its earlier by-hand steps.
+
+## The way through
+
+```mermaid
+flowchart TD
+  A["Parts 0 to 3: prepare, check the seal,<br>adopt the checkout"] --> B["Part 4: review what<br>the checkout would change"]
+  B --> C{"A finding?"}
+  C -->|yes| D["Step 4.8: decide"]
+  D -->|nothing to do, or<br>accept the loss| E
+  D -->|keep it: put it into<br>a new release first| A
+  C -->|no| E["Parts 5 and 6: host files,<br>preflight, backup"]
+  E --> F["Part 7: apply the release<br>in one sitting"]
+  F --> G{"Every check passed?"}
+  G -->|no| H["Fix the cause, or Rollback"]
+  G -->|yes| I["Part 8: the next morning"]
+  I --> J["Part 9: clean up"]
+```
+
+Copy this list into your host note and tick off each part:
+
+- [ ] [Part 0](#part-0-before-you-start): time, last backup, tools, the host's state, secrets.
+- [ ] [Part 1](#part-1-trust-and-access): the trust anchor and access to the repository.
+- [ ] [Part 2](#part-2-fetch-and-verify): the clone, the seal, the helpers, the updater.
+- [ ] [Part 3](#part-3-adopt-the-index): `/srv/jelly-stack` becomes a checkout; no file changes.
+- [ ] [Part 4](#part-4-review-what-the-checkout-would-change-read-only): what the checkout would
+  change, read-only.
+- [ ] [Part 5](#part-5-host-requirements): `.env`, the host-only files, the preflight.
+- [ ] [Part 6](#part-6-back-up-what-the-checkout-replaces): a root-only copy of what is replaced.
+- [ ] [Part 7](#part-7-apply-the-release-one-sitting-after-0715-and-ending-by-0230): the release goes
+  in, in one sitting.
+- [ ] [Part 8](#part-8-the-next-morning-after-0700): the first night's checks.
+- [ ] [Part 9](#part-9-clean-up-after-part-8-passed): the old copies go.
+
+The [Rollback](#rollback) brings the old files and services back and says what stays, and [Afterwards](#afterwards) says what stays to do.
 
 ## How to use this runbook
 
@@ -314,8 +349,8 @@ Settings, Deploy keys, **Add deploy key**:
 - **Allow write access** left unticked.
 
 The key reads this one repository and cannot push. After the bootstrap, a host of a public
-repository moves to HTTPS and drops the key, as [releases.md](releases.md), "Switching the host
-to HTTPS", says.
+repository moves to HTTPS and drops the key, as
+[repair.md](repair.md#switching-the-host-to-https) says.
 
 ### 1.3 GitHub's host key
 
@@ -1828,4 +1863,4 @@ holds `/root/jelly-bootstrap`, so after restoring one you can run the steps abov
   `sudo flock -w 600 /var/lock/jelly-stack-docker.lock docker restart squid` (or `prometheus`)
   and check its log.
 - **image-backup** stays as it is, updated by hand, until its component is switched on
-  ([releases.md](releases.md), "Switching on image-backup").
+  ([Switching on image-backup](releases.md#switching-on-image-backup)).
