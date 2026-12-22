@@ -221,9 +221,9 @@ they moved to the documentation ranges.
 ## What stays out of the repository
 
 Keep the stack's domain names, the subtitle, indexer and tracker sites, secrets, addresses and
-disk IDs out of the repository. They belong in `.env` or in the host-only files that
-[docs/setup.md](docs/setup.md) lists, each of which has a committed `.example`. The only sites the Squid list examples name are the
-neutral samples `indexers.prowlarr.com` and `.opensubtitles.com`.
+disk IDs out of the repository. They belong in `.env` or in the host-only files of
+[docs/setup.md, The files to fill in](docs/setup.md#the-files-to-fill-in), each of which has a
+committed `.example`. The only sites the Squid list examples name are the neutral samples `indexers.prowlarr.com` and `.opensubtitles.com`.
 
 Commit no third-party file, whatever its licence. Download it on the host instead, pinned to a
 version and checked against a SHA-256 sum, as `scripts/fetch-community-dashboards.sh` does for

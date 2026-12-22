@@ -82,23 +82,23 @@ The repository is public and holds no secret; the trust stays with the seal.
 
 ## What this repository's own checks cover
 
-| Check | What it covers |
-|---|---|
-| `ci/test` | nginx, Squid, Prometheus, blackbox_exporter, Loki, Promtail and Grafana provisioning, plus the PromQL and LogQL inside the alert rules |
-| `scripts/check-consistency.sh` | the cron jobs in `host/cron.d/`, the scripts they and the units run, and the updater options and files the docs name |
-| `scripts/ci/update-release-test.sh` | the release updater, against a throwaway repository with test keys |
-| `scripts/ci/bootstrap-helpers-test.sh` | the bootstrap's helpers, including the one that hides secrets in what the owner copies out of the host |
+- **`ci/test`** checks nginx, Squid, Prometheus, blackbox_exporter, Loki, Promtail and Grafana
+  provisioning, plus the PromQL and LogQL inside the alert rules. Those tools run at image tags
+  bumped by hand to match the Pi; Compose and systemd-analyze are the runner's own.
+- **`scripts/check-consistency.sh`** checks:
+  - the cron jobs in `host/cron.d/`, for the form cron reads;
+  - that every script they or a unit run is tracked with its executable bit;
+  - that every updater option and every `/etc/jelly-stack` and `/var/lib/jelly-stack` file the docs
+    name exists in the updater.
 
-- **`ci/test`** runs its tools at image tags bumped by hand to match the Pi; Compose and
-  systemd-analyze are the runner's own.
-- **`scripts/check-consistency.sh`** checks the cron jobs for the form cron reads, and that every
-  script they or a unit run is tracked with its executable bit. It also checks that every updater
-  option and every `/etc/jelly-stack` and `/var/lib/jelly-stack` file the docs name exists in the
-  updater. `host/fstab.example` is not checked.
-- **`scripts/ci/update-release-test.sh`** lets a good seal pass. Unsigned, foreign, renamed, moved or
-  misplaced tags are refused, also when the caller's environment or the checkout's config names
-  another verifier. CI runs it on the runner and inside Debian 12, for the git, ssh-keygen and mawk
-  the Pi runs; a stub stands in for the ssh client.
+  `host/fstab.example` is not checked.
+- **`scripts/ci/update-release-test.sh`** runs the release updater against a throwaway repository with
+  test keys. A good seal passes. Unsigned, foreign, renamed, moved or misplaced tags are refused,
+  also when the caller's environment or the checkout's config names another verifier. CI runs it on
+  the runner and inside Debian 12, for the git, ssh-keygen and mawk the Pi runs; a stub stands in for
+  the ssh client.
+- **`scripts/ci/bootstrap-helpers-test.sh`** tests the bootstrap's helpers, including the one that
+  hides secrets in what the owner copies out of the host.
 - **The updater itself** checks each release's cron file before it installs it, as
   `scripts/check-consistency.sh` does here.
 

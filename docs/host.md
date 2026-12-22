@@ -45,7 +45,13 @@ configuration.
 
 - **Cron:** copy the file to that name, owned by root with mode `0644`.
 - **Units:** copy each to `/etc/systemd/system`, owned by root with mode `0644`. Then run
-  `sudo systemctl daemon-reload`, and `sudo systemctl enable` with the unit's name.
+  `sudo systemctl daemon-reload`, and `sudo systemctl enable` with the unit's name. That makes a
+  unit run at the next boot; it does not start it.
+- **The firewall now:** while the containers run, start it by hand with
+  `sudo systemctl start update-firewall.service`. Until its first run completes, the firewall holds
+  nothing back.
+- **Without the release updater,** leave out `update-release-recover.service`. It runs the updater,
+  so it fails at every boot on a host that did not go through the [bootstrap](bootstrap.md).
 
 A host that still runs the jobs from root's crontab uses the same lines without the `root` field.
 

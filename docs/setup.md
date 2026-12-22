@@ -16,12 +16,25 @@ Copy each `.example` to the name in the table, and fill in the real values befor
 | `squid/blackbox_targets.txt` | the hostnames the external probes may reach | Compose refuses to start Squid |
 | `squid/subtitle_domains.txt`, `squid/torrent_domains.txt` | the subtitle and indexer sites Squid lets the apps reach | Squid does not start |
 
-One pair has no example: `nginx/certs/jellyfin.crt` and `jellyfin.key`, the TLS certificate for
-Jellyfin's and Seerr's names. nginx does not start without them, so no page answers.
-
 The repository names no subtitle or indexer site beyond the neutral samples
 `indexers.prowlarr.com` and `.opensubtitles.com`. Each of those two examples explains where its hosts
 come from.
+
+## Before the first start
+
+These have no `.example`, and must exist before the first `docker compose up` too:
+
+- **`nginx/certs/jellyfin.crt` and `jellyfin.key`:** the TLS certificate for Jellyfin's and Seerr's
+  names. nginx does not start without them, so no page answers.
+- **`cloudflared/CREDENTIALS.json`:** the tunnel's credentials. While the file is missing, Docker
+  makes a folder in its place.
+- **The folder for the backup image,** which holds every secret below. While it is missing, Docker
+  creates it with mode `0755`, so that every user on the host can list it. With the media disk
+  mounted, make it readable for root only:
+
+  ```bash
+  sudo install -d -o root -g root -m 0700 /mnt/media/.image-backup
+  ```
 
 ## The other secrets
 

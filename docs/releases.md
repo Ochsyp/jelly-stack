@@ -21,7 +21,8 @@ flowchart TD
   B --> C["Owner checks the draft<br>and publishes it"]
   C --> D["Owner seals it with<br>the offline key"]
   D --> E{"04:57 on the host:<br>is the seal good?"}
-  E -->|no| F["Error, nothing is installed"]
+  E -->|no seal| N["Not installed: a warning for<br>two nights, then an error"]
+  E -->|a bad seal| F["Error, nothing is installed"]
   E -->|yes| G{"Major release?"}
   G -->|yes| H["Reported; waits<br>for --apply by hand"]
   G -->|no| L{"Preflight: does it<br>fit the host?"}
@@ -38,7 +39,8 @@ flowchart TD
 4. The owner seals it with the standard's seal tool: an annotated tag `seal/vX.Y.Z` on the same
    commit, signed with the offline release key, with the message `jelly-stack vX.Y.Z`.
 5. At 04:57 the host's updater finds the newest sealed release and checks its seal. A seal that
-   fails a check is an `[ERROR]`, and nothing is installed.
+   fails a check is an `[ERROR]`, and nothing is installed. A release without a seal is not
+   installed either: that is a `[WARN]` for two nights, then an `[ERROR]`.
 6. A major is only reported. It waits until the owner installs it with `--apply`.
 7. A patch or minor release is tested against the host first, the preflight. One it refuses is not
    installed, and the next night tests it again.
@@ -109,6 +111,13 @@ What to do depends on how far the release got. In each case, then ship X.Y.(Z+1)
 
 **Installed:** `sudo /usr/local/lib/jelly-stack/update-release.sh --rollback` goes back to the
 previous release and puts this one on the failed list, so it is not installed again.
+
+- The stack need not be healthy, but the containers Squid's config names must run
+  ([Rollback](release-checks.md#rollback)). The previous release must pass the seal check and the
+  preflight again.
+- Right after a major it refuses, because it never goes below the last major installed by hand. For
+  3.0.0, see [The way back to 2.2.0](repair.md#the-way-back-to-220).
+- It goes back one release only, and not while an install is unfinished or needs a repair.
 
 A release on the skip list or the failed list stays there until you delete its line.
 

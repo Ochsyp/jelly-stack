@@ -6,7 +6,7 @@ These are the steps that are done by hand, when something failed or a key or add
 |---|---|
 | `the stack needs manual repair` in the log | [Manual repair](#manual-repair) |
 | `the installed updater ... differs from` in the log | [Repairing the updater](#repairing-the-updater) |
-| The previous release back, while all is healthy | `--rollback`, see [Stopping a release](releases.md#stopping-a-release) |
+| The previous release back, after an install that finished | `--rollback`, see [Stopping a release](releases.md#stopping-a-release) |
 | 2.2.0 back, after 3.0.0 was installed | [The way back to 2.2.0](#the-way-back-to-220) |
 | A new release key, or the old one may have leaked | [A new release key](#a-new-release-key) |
 | A host that reads the repository over SSH moved to HTTPS | [Switching the host to HTTPS](#switching-the-host-to-https) |
