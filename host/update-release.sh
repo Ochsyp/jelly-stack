@@ -1375,8 +1375,13 @@ pf_check_configs() {
   pf_tool loki loki exits /etc/loki/loki-config.yml -- -config.file=/etc/loki/loki-config.yml -verify-config
   pf_tool blackbox blackbox-exporter exits /etc/blackbox-exporter/config.yml -- \
     --config.file=/etc/blackbox-exporter/config.yml --config.check
-  pf_tool promtail promtail stays /etc/promtail/promtail-config.yml --tmpfs /positions -- \
-    -config.file=/etc/promtail/promtail-config.yml -dry-run
+  # A release may collect its logs with another program; the others are in every release.
+  if awk -F '\t' '$1 == "S" && $2 == "promtail" { f = 1 } END { exit !f }' "$PF_DIR/model"; then
+    pf_tool promtail promtail stays /etc/promtail/promtail-config.yml --tmpfs /positions -- \
+      -config.file=/etc/promtail/promtail-config.yml -dry-run
+  else
+    info "$COMPONENT: v$PF_V has no service promtail; its config check is left out"
+  fi
 }
 
 # Check 25. The install recreates services without a pull, so every image the release names must
