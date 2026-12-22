@@ -72,9 +72,9 @@ No script or container may change the owner or mode of `/mnt/media`.
 
 ### Who can reach the image
 
-The image holds `.env` and every host key, and Jellyfin runs as root, which reads past the
-folder's mode. So every service that mounts the whole media disk lays an empty read-only tmpfs
-over the folder:
+The image holds `.env` and every host key, and root in a container reads past the folder's
+mode. So every service that mounts the whole media disk lays an empty read-only tmpfs over the
+folder:
 
 - Jellyfin, Tdarr and its node at `/media`;
 - Radarr, Sonarr and Bazarr at `/data/media`.
