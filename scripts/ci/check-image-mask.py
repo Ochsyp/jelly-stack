@@ -7,8 +7,8 @@
 # anything in it, or binds /mnt/media, /mnt or / without an empty read-only tmpfs at the folder's
 # place in the container, and when no service binds the media disk at all, so a model this check
 # no longer reads cannot pass. cAdvisor and node-exporter mount / unmasked on purpose; see
-# docs/host.md. scripts/check-consistency.sh checks that FOLDER matches .env.example and the cron job
-# in host/cron.d/jelly-stack.
+# docs/host.md. scripts/check-consistency.sh checks that FOLDER matches .env.example and the
+# cron job in host/cron.d/jelly-stack.
 # -------------------------------------------------------
 
 import json
