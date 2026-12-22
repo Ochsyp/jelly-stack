@@ -202,6 +202,8 @@ CI runs three stages of this repository's own, beside the standard's checks:
 - **`ci/system`** runs the preflight, the mount watchdog and the container update on real Docker
   as root, in the runner's locale and under en_US.UTF-8, on amd64. It also starts youtube-manager,
   its worker and the token provider from their pinned images, and cAdvisor, whose metrics it checks.
+  Jellyfin moves from root to a normal user and back, as [docs/setup.md](docs/setup.md#jellyfins-user)
+  says.
 
 `ci/test` and `ci/system` install files as root and start containers, so they refuse to run
 outside GitHub Actions. All three also run every Monday (`CI_WEEKLY=yes`).

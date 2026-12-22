@@ -8,6 +8,11 @@ names it under `### Migration`.
 
 ## [Unreleased]
 
+### Added
+
+- Jellyfin can run as a normal user instead of root. `JELLYFIN_USER` in `.env` names it, and without
+  that line nothing changes. `docs/setup.md` has the steps, under "Jellyfin's user".
+
 ### Changed
 
 - youtube-manager 1.2.9. A finished download shows up in Jellyfin 12 by itself again. A download

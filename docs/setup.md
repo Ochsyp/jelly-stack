@@ -1,7 +1,8 @@
 # Secrets and files only the host has
 
 The repository names no domain, site, key or password. This page lists what you create on the host
-instead, and how Tdarr's login is set up. git ignores all of it.
+instead, how Tdarr's login is set up, and how Jellyfin stops running as root. git ignores all of
+it.
 
 ## The files to fill in
 
@@ -72,3 +73,30 @@ To check it, ask without a login. This prints `401`, and the page shows the node
 ```bash
 curl -s -o /dev/null -w '%{http_code}\n' http://tdarr.<LAN domain>/api/v2/get-nodes
 ```
+
+## Jellyfin's user
+
+Without `JELLYFIN_USER` in `.env`, Jellyfin runs as root in its container, with the whole media disk
+writable. As a normal user, a hole in Jellyfin or a plugin gets only that user's rights. Take `PUID`
+and `PGID` as UID and GID. That user must be able to read the media and the files in
+`jellyfin/jellyfin-cert/`, and to write the library folders if Jellyfin saves subtitles or deletes
+films there.
+
+**On a new host,** add the line before Jellyfin's first start, and give the empty folder that owner:
+`sudo chown UID:GID /mnt/jellyfin-config`.
+
+**On a host where Jellyfin already ran as root.** It is away for about a minute, at step 3:
+
+1. Add `JELLYFIN_USER=UID:GID` to `.env`.
+2. `sudo docker exec -u 0 jellyfin chown -R UID:GID /config /cache` prints nothing. Jellyfin runs on
+   meanwhile.
+3. At once, in `/srv/jelly-stack`: `sudo docker compose up -d jellyfin`.
+4. `sudo docker exec -u 0 jellyfin find /config /cache ! -user UID` prints nothing. A file it names was
+   written by root during step 2: repeat step 2, then `sudo docker restart jellyfin`.
+5. The new container can have another address: `sudo docker restart nginx squid`, then
+   `sudo /srv/jelly-stack/host/update-firewall.sh`.
+6. `sudo docker exec jellyfin id -u` prints UID. Sign in, play a film, and play one that Jellyfin must
+   convert.
+
+**The way back:** delete the line in `.env`, then steps 3 and 5. Root reads and writes every file, so
+no owner changes back. Before you set the line again, start at step 1.

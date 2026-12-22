@@ -157,7 +157,7 @@ The files that `.github/standard/MANIFEST` lists come from the
 | Page | What it says |
 |---|---|
 | [docs/architecture.md](docs/architecture.md) | networks, the way out, the way in, monitoring |
-| [docs/setup.md](docs/setup.md) | secrets, files only the host has, Tdarr's login |
+| [docs/setup.md](docs/setup.md) | secrets, files only the host has, Tdarr's login, Jellyfin's user |
 | [docs/host.md](docs/host.md) | folders, nightly jobs, units, the backup image |
 | [docs/alerts.md](docs/alerts.md) | what pages, quiet hours, tests |
 | [docs/releases.md](docs/releases.md) | how a release reaches the host, how to stop one, commands |
