@@ -39,7 +39,7 @@ end() { if (( CASE_OK )); then echo "PASS  $CASE"; else sed 's/^/      log: /' "
 printf '%s\n' "$*" >> "$S/docker.log"
 case "$1 ${2:-}" in
   'compose '*)
-    if [[ " $* " == *' config '*' --images '* ]]; then
+    if [[ " $* " == *' config --images '* ]]; then
       if [[ -e "$S/list-fails" ]]; then echo 'a variable is missing' >&2; exit 1; fi
       cat "$S/compose-images"
     fi

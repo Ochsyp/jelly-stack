@@ -30,16 +30,24 @@ database at its first start. Its pages are away for a few minutes, and the insta
 4. Add a short video on the page. It must arrive in full quality and play in Jellyfin.
 
 Until that download is proven, keep the old code in `youtube-manager/` and the old image
-`jelly-stack/youtube-manager:latest`: 2.2.0 needs both. After it you may remove them, but never
-`youtube-manager/data/`, which holds the database. **Then 2.2.0 is no simple way back any more.**
+`jelly-stack/youtube-manager:latest`: 2.2.0 needs both. Then you may remove them, in this order:
+
+1. Pack the old code without `data/` into an archive outside `/srv/jelly-stack`, and check that
+   the archive opens. No registry and no git history has this code.
+2. Delete the old code, but never `youtube-manager/data/`, which holds the database.
+3. Remove the old image.
+
+**After that, 2.2.0 is no simple way back any more**
+([releases, The way back to 2.2.0](docs/releases.md#the-way-back-to-220)).
 
 ### Added
 
 - `YTM_ALLOWED_HOSTS` in `.env`: the names youtube-manager's page answers to. Any other gets 400.
 - The nightly container update removes old images that were pinned by digest, which Docker's own
-  prune can leave behind.
+  prune can leave behind ([releases, Pinned images](docs/releases.md#pinned-images)).
 - `scripts/check-image-pin.sh` checks youtube-manager's pin before it moves: the seal, the
-  release's own digest and what the registry serves.
+  release's own digest and what the registry serves
+  ([CONTRIBUTING](https://github.com/Ochsyp/jelly-stack/blob/main/CONTRIBUTING.md#pinned-images)).
 - The preflight pulls every image a release names and the host lacks. Before, a release that
   changed the image of most services failed and rolled back. It works from the next release on
   ([releases, The preflight](docs/releases.md#the-preflight)).

@@ -107,13 +107,9 @@ services:
 
   youtube-manager:
     container_name: youtube-manager
-    build: ${DOCKERCONFDIR}/youtube-manager
-    # Named explicitly, and identically to youtube-worker below: both build the same context, so
-    # without a shared tag Compose produces two images from one Dockerfile and builds it twice.
-    # The tag exists only on this host, so pull_policy keeps anything from looking for it in a
-    # registry -- update-containers.sh additionally passes --ignore-buildable to `compose pull`.
-    image: jelly-stack/youtube-manager:latest
-    pull_policy: build
+    # Pinned, unlike the other services: a new release can migrate the database, so it comes with
+    # a release of this repository. CONTRIBUTING.md, Pinned images, says how to move the pin.
+    image: ghcr.io/ochsyp/youtube-manager:1.2.8@sha256:13ac5a7d2df5be4f324830ec2832a5b03e3bc7caef87a3d900bd01dc66015f61
     networks:
       - proxy_lan
       - jelly_internal
@@ -124,11 +120,14 @@ services:
       - HTTP_PROXY=${HTTP_PROXY}
       - HTTPS_PROXY=${HTTPS_PROXY}
       - NO_PROXY=${NO_PROXY}
+      # The page answers 400 to any other name but its container's, and the health check below asks
+      # 127.0.0.1, so it would not notice.
+      - YTM_ALLOWED_HOSTS=${YTM_ALLOWED_HOSTS:?YTM_ALLOWED_HOSTS is missing from .env}
+    # Never mount over /app: the code is in the image.
     volumes:
       - ${DOCKERCONFDIR}/youtube-manager/data:/app/data
       - ${DOCKERSTORAGEDIR}/media/Videos:/media
       - ${DOCKERSTORAGEDIR}/downloads/youtube:/downloads
-      - ${DOCKERCONFDIR}/youtube-manager:/app:delegated
     # --noproxy so the check never depends on NO_PROXY still listing localhost; /health answers
     # without touching SQLite, so a locked database cannot make the container look dead.
     healthcheck:
@@ -141,10 +140,8 @@ services:
 
   youtube-worker:
     container_name: youtube-worker
-    build: ${DOCKERCONFDIR}/youtube-manager
-    # Same image and pull policy as youtube-manager on purpose -- see the note there.
-    image: jelly-stack/youtube-manager:latest
-    pull_policy: build
+    # The same image as youtube-manager: both work on one database.
+    image: ghcr.io/ochsyp/youtube-manager:1.2.8@sha256:13ac5a7d2df5be4f324830ec2832a5b03e3bc7caef87a3d900bd01dc66015f61
     networks:
       - proxy_lan
       - jelly_internal
@@ -155,8 +152,6 @@ services:
       - HTTP_PROXY=${HTTP_PROXY}
       - HTTPS_PROXY=${HTTPS_PROXY}
       - NO_PROXY=${NO_PROXY}
-      - MEDIA_PATH=/media
-      - DOWNLOAD_PATH=/downloads
       - JELLYFIN_URL=${JELLYFIN_URL}
       - JELLYFIN_TOKEN=${JELLYFIN_TOKEN}
       - POT_PROVIDER_URL=http://bgutil-provider:4416
@@ -164,10 +159,8 @@ services:
       - ${DOCKERCONFDIR}/youtube-manager/data:/app/data
       - ${DOCKERSTORAGEDIR}/media/Videos:/media
       - ${DOCKERSTORAGEDIR}/downloads/youtube:/downloads
-      - ${DOCKERCONFDIR}/youtube-manager:/app:delegated
     command:
-      - python
-      - worker.py
+      - worker
     depends_on:
       - bgutil-provider
     # The worker serves no HTTP, so it touches /tmp/worker-heartbeat from each long-running loop
@@ -189,7 +182,8 @@ services:
   # downloads come out well below the requested quality. Runs entirely locally.
   bgutil-provider:
     container_name: bgutil-provider
-    image: brainicism/bgutil-ytdlp-pot-provider:latest
+    # The release of the plugin in youtube-manager's image, which refuses another major version.
+    image: brainicism/bgutil-ytdlp-pot-provider:2.0.2@sha256:d7d34108b76e52c7d3b575fe9e797e4bf41c1b2a08f80c5292eff6f851ce8472
     networks:
       - proxy_lan
       - jelly_internal

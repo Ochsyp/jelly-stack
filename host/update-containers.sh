@@ -3,10 +3,11 @@
 # -------------------------------------------------------
 # Container stack update
 #
-# Pulls images, rebuilds and restarts the stack, then repairs the two things that a recreated
-# container breaks: the firewall rules that name container addresses, and Squid's ACLs, which
-# resolve container names only at config-parse time. Runs from cron inside the muted nightly
-# window. The closing "Jelly Stack update complete." line is what the staleness alert watches.
+# Pulls images, recreates the containers whose image changed and removes old images, then repairs
+# the two things that a recreated container breaks: the firewall rules that name container
+# addresses, and Squid's ACLs, which resolve container names only at config-parse time. Runs from
+# cron inside the muted nightly window. The closing "Jelly Stack update complete." line is what the
+# staleness alert watches.
 # -------------------------------------------------------
 
 # -E (errtrace) is required, not optional: without it the ERR trap below is not
@@ -99,19 +100,54 @@ fi
 # Change to the Jelly Stack directory
 cd /srv/jelly-stack
 
-# Update the stack: pull images, rebuild and restart containers, then prune unused images. The
-# stack is not trusted until the firewall rules are rewritten for any recreated containers.
-# --ignore-buildable skips the two youtube services: they carry an explicit `image:` so both
-# share one build, but that tag exists only locally, and pull would fail trying to fetch it
-# from a registry.
+# An image pinned by digest has no tag here, and where Docker keeps its images in containerd,
+# `docker image prune` never removes one. So remove every untagged digest of a repository that the
+# Compose file pins, except the ones it pins now. Never by force: Docker refuses an image that a
+# container uses. A failure is a [WARN] and returns 0, because the firewall and Squid steps below
+# must still run.
+remove_old_pins() {
+  local images image repo tag digest out
+  local -A pinned=() repos=()
+  STEP='OLD-PINS'
+  if ! images="$(docker compose --profile '*' config --images 2>/dev/null)"; then
+    warn '[OLD-PINS] Compose cannot list the images, so old pinned images stay tonight.'
+    return 0
+  fi
+  while IFS= read -r image; do
+    [[ "$image" =~ ^([^@]+)@(sha256:[0-9a-f]{64})$ ]] || continue
+    repo="${BASH_REMATCH[1]}"
+    pinned["${BASH_REMATCH[2]}"]=1
+    # The tag follows the last slash; a colon before that is a registry's port.
+    if [[ "${repo##*/}" == *:* ]]; then repo="${repo%:*}"; fi
+    repos["$repo"]=1
+  done <<< "$images"
+  for repo in "${!repos[@]}"; do
+    if ! images="$(docker image ls --digests --no-trunc --format '{{.Tag}} {{.Digest}}' "$repo" 2>&1)"; then
+      warn "[OLD-PINS] Docker cannot list the images of $repo: ${images%%$'\n'*}"
+      continue
+    fi
+    while IFS=' ' read -r tag digest; do
+      [[ "$tag" == '<none>' && "$digest" == sha256:* && -z "${pinned[$digest]:-}" ]] || continue
+      if out="$(docker image rm "$repo@$digest" 2>&1)"; then
+        info "[OLD-PINS] Removed $repo@$digest"
+      else
+        warn "[OLD-PINS] $repo@$digest stays: ${out%%$'\n'*}"
+      fi
+    done <<< "$images"
+  done
+}
+
+# Update the stack: pull images, recreate containers, then remove unused images. The stack is not
+# trusted until the firewall rules are rewritten for any recreated containers.
 info 'Pulling latest Docker images...'
-retry 3 PULL docker compose pull --ignore-buildable
+retry 3 PULL docker compose pull
 
 info 'Starting updated services...'
-run_logged UP docker compose up -d --build
+run_logged UP docker compose up -d
 
 info 'Removing unused Docker images...'
 run_logged PRUNE docker image prune -f
+remove_old_pins
 
 # Jellyfin loads a plugin install or update only at startup, and nothing else restarts it unless
 # its image changed. Restarted only when /System/Info reports HasPendingRestart, so a quiet night

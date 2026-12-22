@@ -321,7 +321,7 @@ sed -e "s|\"/var/log/|\"$R/var/log/|; s|^cd /srv/jelly-stack\$|cd \"$STACK\"|; s
 printf 'bash %q > /dev/null\n' "$SCRATCH/update-containers.sh" > "$SCRATCH/on-docker-lock"
 run_ur
 expect_rc 75
-expect_warn "image $new_pin is gone, or Docker does not answer; v1\.1\.0 is not installed"
+expect_warn "image ${new_pin%%bbb*}b+\.\.\. is gone, or Docker does not answer; v1\.1\.0 is not installed"
 expect_no_error
 grep -q 'Jelly Stack update complete' "$R/var/log/update-containers.log" 2>/dev/null || fail 'the container update did not run to its end'
 [[ "$(cat "$F/pins")" == "$old_pin" ]] || fail "the host keeps the pins: $(tr '\n' ' ' < "$F/pins")"

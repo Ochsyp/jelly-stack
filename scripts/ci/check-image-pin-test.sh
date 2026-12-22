@@ -35,8 +35,8 @@ g() { git -c init.defaultBranch=main -C "$S/ytm" "$@"; }
 for key in release other; do ssh-keygen -q -t ed25519 -N '' -C "$key" -f "$S/keys/$key" || exit 1; done
 printf 'maintainer namespaces="git" %s\n' "$(cut -d' ' -f1,2 "$S/keys/release.pub")" > "$S/keys/allowed_signers"
 
-# curl: serves $S/web/<the address without https://>, and fails as curl -f does for any other. The
-# registry's manifests need the token its token address gave.
+# curl: serves $S/web/<the address without https:// and its query>, and fails as curl -f does for
+# any other. The registry's manifests need the token its token address gave.
 {
   printf '#!/bin/bash\nS=%q\n' "$S"
   cat <<'EOF'
@@ -48,6 +48,8 @@ for a in "$@"; do
 done
 url="${!#}"
 printf '%s\n' "$url" >> "$S/curl.log"
+url="${url%%\?*}"
+if [[ "$out" == - ]]; then out=/dev/stdout; fi
 if [[ "$url" != https://* || ! -f "$S/web/${url#https://}" ]]; then echo 'curl: (22) The requested URL returned error: 404' >&2; exit 22; fi
 if [[ "$url" == */manifests/* && -z "$token" ]]; then echo 'curl: (22) The requested URL returned error: 401' >&2; exit 22; fi
 cat "$S/web/${url#https://}" > "$out"
@@ -95,7 +97,7 @@ begin() {
   seal "$COMMIT" release 'youtube-manager v1.2.3'
   printf 'later\n' > "$S/ytm/later" && g add -A && g commit -q -m later
   mkdir -p "$S/web/ghcr.io"
-  printf '{"token": "made-up-token"}\n' > "$S/web/ghcr.io/token?scope=repository:ochsyp/youtube-manager:pull"
+  printf '{"token": "made-up-token"}\n' > "$S/web/ghcr.io/token"
   printf '{"manifests": [{"platform": {"architecture": "amd64", "os": "linux"}}, {"platform": {"architecture": "arm64", "os": "linux"}}]}\n' > "$S/index"
   serve_index
   publish "$COMMIT" "$DIGEST"
@@ -182,11 +184,11 @@ expect_fails 'arm64'
 
 begin 'a registry that serves something else under the digest'
 printf '\n' >> "$S/web/ghcr.io/v2/ochsyp/youtube-manager/manifests/$DIGEST"
-expect_fails 'registry'
+expect_fails 'something else under the digest'
 
 begin 'a registry that does not have the digest'
 rm -- "$S/web/ghcr.io/v2/ochsyp/youtube-manager/manifests/$DIGEST"
-expect_fails 'registry'
+expect_fails 'does not serve the digest'
 
 begin 'a provider the release does not name'
 compose "$PIN" "$PIN" "${PROVIDER/2.0.2/2.0.1}"
