@@ -139,6 +139,12 @@ case "$1" in
     ;;
   compose)
     if [[ "$2" == version ]]; then cat "$F/compose-version"; exit 0; fi
+    # What the container update asks, in the stack's folder.
+    if [[ "$*" == *' config --images' ]]; then
+      marker="$(sed -n 's/^# model: //p' "$STACK/docker-compose.yml" | head -n 1)"
+      sed -n 's/.*"image": "\([^"]*\)".*/\1/p' "$F/model${marker:+-$marker}.json"
+      exit 0
+    fi
     dir=''; prev=''
     for a in "$@"; do
       if [[ "$prev" == --project-directory ]]; then dir="$a"; fi
@@ -229,8 +235,22 @@ case "$1" in
       '{{.Image}}') echo "sha256:running-$name" ;;
     esac
     ;;
-  # The host has every image but those $F/lacking lists; a pull that works adds one.
+  # The host has every image but those $F/lacking lists; a pull that works adds one. $F/pins names
+  # the ones it holds by digest, which image ls lists and image rm removes.
   image)
+    if [[ "$2" == ls ]]; then
+      while IFS= read -r pin; do
+        repo="${pin%@*}"
+        if [[ "${repo%:*}" == "${!#}" ]]; then echo "<none> ${pin#*@}"; fi
+      done < "$F/pins"
+      exit 0
+    fi
+    if [[ "$2" == rm ]]; then
+      grep -F -- "@${3#*@}" "$F/pins" >> "$F/lacking" || { echo "No such image: $3" >&2; exit 1; }
+      grep -vF -- "@${3#*@}" "$F/pins" > "$F/pins.new" || true
+      mv -f "$F/pins.new" "$F/pins"
+      exit 0
+    fi
     if [[ -e "$F/image-inspect-fail" ]]; then echo 'Error response from daemon: i/o timeout' >&2; exit 1; fi
     if grep -qxF -- "$3" "$F/lacking" 2>/dev/null; then echo "No such image: $3" >&2; exit 1; fi
     ;;
@@ -238,6 +258,7 @@ case "$1" in
     if [[ -e "$F/pull-hang" ]]; then exec "$(cat "$F/real-sleep")" 60; fi
     if [[ -e "$F/pull-slow" ]]; then "$(cat "$F/real-sleep")" 2; fi
     [[ ! -e "$F/pull-fail" ]] || { echo 'pull failed' >&2; exit 1; }
+    if [[ "$2" == *@sha256:* ]]; then echo "$2" >> "$F/pins"; fi
     if [[ -e "$F/lacking" ]]; then
       grep -vxF -- "$2" "$F/lacking" > "$F/lacking.new" || true
       mv -f "$F/lacking.new" "$F/lacking"

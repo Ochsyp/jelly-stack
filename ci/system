@@ -1,14 +1,14 @@
 #!/bin/bash
 # ci/system of jelly-stack (the standard's ci/ interface), on GitHub's Ubuntu runner with sudo and
-# Docker (CI_SYSTEM_ARCH=amd64): the preflight with the real Compose, systemd-analyze and service
-# images, which the stub in scripts/ci/preflight-test.sh cannot vouch for, and the mount watchdog
-# with the real docker inspect, mount tables and restart, which its harness checks against a
-# stub. Both run as root, because they read what Compose binds on the host, and both run again
-# under en_US.UTF-8: on the Pi cron can hand the host scripts the system locale, and the runner's
-# own sorts as C does. sudo env carries LC_ALL whatever sudoers keeps. The watchdog's time limit
-# runs inside the root shell, so its KILL reaches the script and its children, not only sudo. Every check runs, also
-# after one failed, so one failure cannot hide another. It changes the runner, never this PC: it
-# refuses to run outside GitHub Actions.
+# Docker (CI_SYSTEM_ARCH=amd64). It runs what the harnesses in scripts/ci check only against a
+# stub: the preflight with the real Compose, systemd-analyze and service images, the mount
+# watchdog with the real docker inspect, mount tables and restart, and the container update with
+# the real Compose and image store. All three run as root, as on the host, and again under
+# en_US.UTF-8: on the Pi cron can hand the host scripts the system locale, and the runner's own
+# sorts as C does. youtube-manager runs once, from its pinned image. sudo env carries LC_ALL
+# whatever sudoers keeps. A time limit runs inside the root shell, so its KILL reaches the script
+# and its children, not only sudo. Every check runs, also after one failed, so one failure cannot
+# hide another. It changes the runner, never this PC: it refuses to run outside GitHub Actions.
 set -uo pipefail
 if [[ ${GITHUB_ACTIONS:-} != true ]]; then
     echo 'ci/system: runs on a GitHub runner only; it installs units and starts containers as root' >&2
@@ -26,6 +26,10 @@ step 'preflight on real Docker' \
     sudo env "PATH=$PATH" bash scripts/ci/preflight-real.sh
 step 'mount watchdog on real Docker' \
     sudo env "PATH=$PATH" timeout -k 30 300 bash scripts/ci/mount-watchdog-real.sh
+step 'container update on real Docker' \
+    sudo env "PATH=$PATH" GITHUB_ACTIONS=true timeout -k 30 600 bash scripts/ci/update-containers-real.sh
+step 'youtube-manager from its pinned image' \
+    sudo env "PATH=$PATH" GITHUB_ACTIONS=true timeout -k 30 900 bash scripts/ci/youtube-image-real.sh
 
 # Without the locale bash only warns and carries on in C, so the runs below would pass untested.
 # The probe shows that sort, run as root through sudo env, collates as en_US does.
@@ -35,6 +39,8 @@ if grep -qixE 'en_US\.utf-?8' < <(locale -a) &&
         sudo env "LC_ALL=en_US.UTF-8" "PATH=$PATH" bash scripts/ci/preflight-real.sh
     step 'mount watchdog on real Docker under en_US.UTF-8' \
         sudo env "LC_ALL=en_US.UTF-8" "PATH=$PATH" timeout -k 30 300 bash scripts/ci/mount-watchdog-real.sh
+    step 'container update on real Docker under en_US.UTF-8' \
+        sudo env "LC_ALL=en_US.UTF-8" "PATH=$PATH" GITHUB_ACTIONS=true timeout -k 30 600 bash scripts/ci/update-containers-real.sh
 else
     echo 'ci/system: en_US.UTF-8 is not installed, or sort under it does not collate as en_US' >&2
     status=1

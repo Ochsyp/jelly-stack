@@ -1027,6 +1027,55 @@ printf '%s\n' 'services:' '  youtube-worker:' '    stop_grace_period: "60s"' > "
 selftest "stop_grace_of reads a quoted value" 60s "$(stop_grace_of "$SCRATCH/compose-quoted.yml" youtube-worker)"
 expect_equal "docker-compose.yml youtube-worker stop_grace_period" "$(stop_grace_of docker-compose.yml youtube-worker)" 60s
 
+# The images this repository pins: youtube-manager, which both of its services run, and the
+# PO-token provider, which must be the release of the image's plugin. Print a problem for each
+# service ($2 and on) of Compose file $1 whose image is no version with a digest, and one when they
+# name different images.
+pin_problems() {
+  local file="$1" svc image first=''
+  shift
+  for svc in "$@"; do
+    image="$(awk -v svc="  $svc:" '$0 == svc { f = 1; next } /^[^ #]/ || /^  [^ #]/ { f = 0 }
+      f && /^    image:/ { print $2 }' "$file")"
+    [[ "$image" =~ ^[^:@[:space:]]+:[0-9]+\.[0-9]+\.[0-9]+@sha256:[0-9a-f]{64}$ ]] \
+      || echo "$file $svc: image '$image' is not NAME:X.Y.Z@sha256:DIGEST"
+    [[ -n "$first" ]] || first="$image"
+    [[ "$image" == "$first" ]] || echo "$file $svc: image '$image' differs from $1's '$first'"
+  done
+}
+
+# Print each line of Compose file $1 that builds an image, or mounts something over /app itself,
+# which would hide the code in the image.
+own_code_problems() {
+  awk -v file="$1" '/^[ ]*#/ { next }
+    /(^|[ {,])(build|pull_policy):/ { print file ":" NR ": builds an image on the host" }
+    /^ *- [^ ]+:\/app\/?(:[^ ]*)?["\047]?$/ || /(^|[ {,])target: ["\047]?\/app\/?["\047]?[ ,}]*$/ {
+      print file ":" NR ": mounts over /app" }' "$1"
+}
+
+DIGEST="$(printf 'a%.0s' {1..64})"
+printf '%s\n' 'services:' '  web:' "    image: r.example.invalid/app:1.2.3@sha256:$DIGEST" '    volumes:' '      - ./data:/app/data' \
+  '  worker:' "    image: r.example.invalid/app:1.2.3@sha256:$DIGEST" '  tag:' '    image: r.example.invalid/app:1.2.3' \
+  '  latest:' "    image: r.example.invalid/app:latest@sha256:$DIGEST" '  newer:' "    image: r.example.invalid/app:1.2.4@sha256:$DIGEST" \
+  '  none:' '    command: x' > "$SCRATCH/pins.yml"
+selftest "one pin in two services" "" "$(pin_problems "$SCRATCH/pins.yml" web worker)"
+selftest "images without a version or a digest" 3 \
+  "$(for svc in tag latest none; do pin_problems "$SCRATCH/pins.yml" "$svc"; done | wc -l | tr -d ' ')"
+selftest "two services with different pins" 1 "$(pin_problems "$SCRATCH/pins.yml" web newer | wc -l | tr -d ' ')"
+selftest "a Compose file that runs the image's own code" "" "$(own_code_problems "$SCRATCH/pins.yml")"
+printf '%s\n' 'services:' '  a:' '    build: ./a' '    pull_policy: build' '    # build: a comment' '    volumes:' \
+  '      - ./a:/app' '      - ${DIR}/a:/app:delegated' '      - ./a/data:/app/data' '      - type: bind' '        target: /app' \
+  '        target: /app/config' '  b: { build: ./b }' > "$SCRATCH/own-code.yml"
+selftest "builds and mounts over /app" "3 4 7 8 11 13" \
+  "$(own_code_problems "$SCRATCH/own-code.yml" | cut -d: -f2 | paste -sd' ' -)"
+
+CHECKS=$(( CHECKS + 3 ))
+while read -r problem; do
+  [[ -z "$problem" ]] || fail "$problem"
+done < <(pin_problems docker-compose.yml youtube-manager youtube-worker
+         pin_problems docker-compose.yml bgutil-provider
+         own_code_problems docker-compose.yml)
+
 CHECKS=$(( CHECKS + 1 ))
 while read -r problem; do
   [[ -z "$problem" ]] || fail "$problem"
