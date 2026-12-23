@@ -175,7 +175,7 @@
       "id": 2,
       "type": "stat",
       "title": "Container Log Errors (1h)",
-      "description": "Lines Promtail tagged at error level -- the same signal the container-error alert counts. A substring match on \"error\" would count nginx access-log URLs that carry var-level=error, so this panel would inflate itself while open.",
+      "description": "Lines Alloy tagged at error level -- the same signal the container-error alert counts. A substring match on \"error\" would count nginx access-log URLs that carry var-level=error, so this panel would inflate itself while open.",
       "datasource": {
         "type": "loki",
         "uid": "loki"

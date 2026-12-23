@@ -48,6 +48,9 @@
 /squid/log/
 /prometheus/data/
 /loki/data/
+/alloy/data/*
+!/alloy/data/.gitkeep
+# Promtail's, which Alloy reads once.
 /promtail/positions/
 
 # Grafana's community dashboards. The repository carries no third-party files:

@@ -69,7 +69,7 @@ STEP='init'
 trap 'error "squid-watchdog failed during ${STEP} (line $LINENO)."' ERR
 
 # Fold a command's stdout and stderr into the logfile through info(), which keeps
-# the level tag first. Raw output would reach Promtail untagged and land at level
+# the level tag first. Raw output would reach Alloy untagged and land at level
 # "unknown"; Compose writes its progress to stderr, so everything goes to INFO.
 run_logged() {
   local tag="$1"; shift

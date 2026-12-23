@@ -71,7 +71,7 @@ log() {
 }
 
 # Level tags, not severities: success() is an INFO line coloured green, and
-# error() is the only one that writes the [ERROR] text Promtail turns into the
+# error() is the only one that writes the [ERROR] text Alloy turns into the
 # level jelly-stack-cron-error alerts on.
 info()    { log "INFO"  "$BLUE"   "$*"; }
 success() { log "INFO"  "$GREEN"  "$*"; }
@@ -84,8 +84,8 @@ STEP='init'
 
 # Run "$@" with its output relabelled under `tag`, which also becomes STEP.
 # Fold stdout and stderr into the logfile, or a command's error text goes to
-# cron's stdout instead of the log Promtail ships; info() keeps the level tag
-# first, which is what Promtail reads as the level. The bulk iptables calls are
+# cron's stdout instead of the log Alloy ships; info() keeps the level tag
+# first, which is what Alloy reads as the level. The bulk iptables calls are
 # not wrapped: their `-C` checks fail by design.
 run_logged() {
   local tag="$1"; shift
@@ -326,7 +326,7 @@ discover() {
   container_ip BLACKBOXEXPORTER_PROXY blackbox-exporter jelly-stack_proxy_lan
   container_ip BLACKBOXEXPORTER_MON blackbox-exporter jelly-stack_monitoring
   container_ip LOKI_MON loki jelly-stack_monitoring
-  container_ip PROMTAIL_MON promtail jelly-stack_monitoring
+  container_ip ALLOY_MON alloy jelly-stack_monitoring
 }
 
 # =======================================================
@@ -452,9 +452,9 @@ define_rules() {
     add_rule -s "$SRC" -d "$GRAFANA_MON" -p tcp --dport 3000 -j ACCEPT
   done
 
-  # Promtail's push to Loki.
-  add_rule -s "$PROMTAIL_MON" -d "$LOKI_MON" -p tcp --dport 3100 -j ACCEPT
-  add_rule -d "$PROMTAIL_MON" -s "$LOKI_MON" -j ACCEPT
+  # Alloy's push to Loki.
+  add_rule -s "$ALLOY_MON" -d "$LOKI_MON" -p tcp --dport 3100 -j ACCEPT
+  add_rule -d "$ALLOY_MON" -s "$LOKI_MON" -j ACCEPT
 
   # Prometheus scraping cloudflared's tunnel-health metrics.
   add_rule -s "$PROMETHEUS_MON" -d "$CLOUDFLARED_MON" -p tcp --dport 20241 -j ACCEPT

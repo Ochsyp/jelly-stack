@@ -8,6 +8,38 @@ names it under `### Migration`.
 
 ## [Unreleased]
 
+### Migration
+
+Start only when `sudo /usr/local/lib/jelly-stack/update-release.sh --status` shows v3.1.0 as
+installed: an older updater refuses a release without Promtail.
+
+1. Install the release while Promtail still runs. Alloy goes on where Promtail has read to. Never
+   stop Promtail before: a failed install could then not go back by itself, because the firewall
+   script of 3.1.0 needs the address of a running Promtail.
+2. Once the install has ended well, stop Promtail with `sudo docker stop promtail`. Until then, a
+   new line of a host script can arrive twice.
+3. In Grafana's Logs dashboard, new lines must arrive from a container and from a host script.
+4. After a week without trouble, remove the old container and its image:
+
+   ```bash
+   sudo docker rm promtail
+   sudo docker image rm \
+     grafana/promtail@sha256:a761cb834cfaeee29745440d4884d6748f0a08d8f68928db1d707018c1dcfbe9
+   ```
+
+When the install fails, it goes back by itself and Promtail goes on. Before you try again, delete
+`alloy/data/loki.source.file.files` in the stack's folder. Otherwise Alloy sends again what Promtail
+sent in between.
+
+### Changed
+
+- Grafana Alloy collects the logs instead of Promtail, which gets no fixes any more. The labels, the
+  levels and the redaction of secrets stay the same. Lines of the host scripts now lose their colour
+  codes too, and blank ones are dropped. Alloy sends no usage report.
+- The alert "Alloy is dropping log lines" replaces the one about Promtail.
+- The preflight checks Alloy's config with `alloy validate` instead of a Promtail that ran for 15
+  seconds.
+
 ### Fixed
 
 - CI's test of Jellyfin's user no longer fails by chance. Compose makes the networks in any order,

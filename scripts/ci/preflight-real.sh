@@ -29,7 +29,7 @@ fixture_extra() {
   sed -i '/update-release\.sh$/d' "$WORK/host/cron.d/jelly-stack"
   sed -i "s|/usr/local/lib/jelly-stack/update-release\.sh|$INSTALLED|" "$WORK/host/update-release-recover.service"
   sed -i "s|^FOLDER = .*|FOLDER = \"$R/mnt/media/.image-backup\"|" "$WORK/scripts/ci/check-image-mask.py"
-  sed -i -E '/^ +image: (nginx:|ubuntu\/squid:|prom\/prometheus:|grafana\/(loki|promtail):|prom\/blackbox-exporter:)/!s|^( +image: ).*|\1prom/blackbox-exporter:latest|' \
+  sed -i -E '/^ +image: (nginx:|ubuntu\/squid:|prom\/prometheus:|grafana\/(loki|alloy):|prom\/blackbox-exporter:)/!s|^( +image: ).*|\1prom/blackbox-exporter:latest|' \
     "$WORK/docker-compose.yml"
   g -C "$WORK" add -A
 }
@@ -38,11 +38,6 @@ fixture_extra() {
 source "$(dirname "${BASH_SOURCE[0]}")/update-release-lib.sh"
 
 SECRET=planted-secret-value
-
-# The real sleep, as a host has it: the Promtail check waits its 15 s for Docker to start the
-# check container. The test bed's sleep returns at once, so the check would look before Docker
-# had created it.
-printf '#!/bin/bash\nexec %q "$@"\n' "$(PATH=/usr/bin:/bin command -v sleep)" > "$BIN/sleep"
 
 # A failed case also shows the preflight's tool output, which the log only points to, with the
 # planted secret hidden.
@@ -58,7 +53,7 @@ if (( EUID != 0 )) || ! docker info > /dev/null 2>&1; then
   exit 1
 fi
 if ! docker compose --env-file "$ROOT/.env.example" -f "$ROOT/docker-compose.yml" --project-directory "$ROOT" \
-     pull -q nginx squid prometheus loki blackbox-exporter promtail; then
+     pull -q nginx squid prometheus loki blackbox-exporter alloy; then
   echo 'FAIL  setup: could not pull the images the checks run in'
   exit 1
 fi
@@ -204,11 +199,12 @@ run_ur --preflight v1.1.0
 expect_refused blackbox
 end
 
-real_begin 'Promtail refuses an unknown field'
-printf 'not_a_field: 1\n' >> "$WORK/promtail/promtail-config.yml"
+# A pattern that does not compile, inside a component: the check must read that deep.
+real_begin 'Alloy refuses a broken pattern'
+printf 'loki.process "ci" {\n  forward_to = []\n  stage.regex {\n    expression = `(`\n  }\n}\n' >> "$WORK/alloy/config.alloy"
 real_release
 run_ur --preflight v1.1.0
-expect_refused promtail
+expect_refused alloy
 end
 
 real_begin 'Compose refuses a broken file'

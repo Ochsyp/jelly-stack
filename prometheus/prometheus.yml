@@ -33,10 +33,10 @@ scrape_configs:
       - targets:
           - loki:3100
 
-  - job_name: promtail
+  - job_name: alloy
     static_configs:
       - targets:
-          - promtail:9080
+          - alloy:12345
 
   # Grafana's own metrics, for its count of alert sends that failed.
   - job_name: grafana
@@ -84,7 +84,7 @@ scrape_configs:
           - http://youtube-manager:8080
           - http://bgutil-provider:4416/ping
           - http://loki:3100/ready
-          - http://promtail:9080/ready
+          - http://alloy:12345/-/ready
 
       # A __param_* label overrides the job-level `params` for that target only,
       # which keeps Jackett in this job: the home dashboard and the stale-scrape

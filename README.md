@@ -17,10 +17,10 @@ The host installs only releases the owner sealed, that is, signed with an offlin
 | YouTube | youtube-manager and youtube-worker (from [youtube-manager](https://github.com/Ochsyp/youtube-manager)'s image), plus the bgutil-provider PO-token sidecar |
 | Transcoding | Tdarr server and node |
 | Network and access | Cloudflare tunnel, Squid egress proxy, nginx reverse proxy, Pi-hole DNS |
-| Monitoring | Prometheus, blackbox, node and Pi-hole exporters, cAdvisor, Loki, Promtail, Grafana |
+| Monitoring | Prometheus, blackbox, node and Pi-hole exporters, cAdvisor, Alloy, Loki, Grafana |
 
 - Most images track `:latest` and are pulled again every night. youtube-manager, its token
-  provider, cAdvisor and Promtail are pinned ([Pinned images](docs/releases.md#pinned-images)).
+  provider, cAdvisor and Alloy are pinned ([Pinned images](docs/releases.md#pinned-images)).
 - Jellyfin's Theme Songs plugin downloads nothing on purpose: its URL template is left empty,
   because the stack allows no outside host for theme songs. A `theme.mp3` placed in a show's
   folder still plays.
@@ -127,13 +127,13 @@ These steps leave two cron jobs and one unit without their program:
 | Folder | What it holds |
 |---|---|
 | `ci/` | the CI stages: `lint` (check-local.sh twice), `test` (every config with its own tool), `system` (preflight and watchdog on real Docker) |
+| `alloy/`, `loki/` | log collection and storage |
 | `cloudflared/` | the example of the tunnel's local config |
 | `docs/` | the pages named below and the writing rules |
 | `docker-compose.yml`, `.env.example` | all services, networks and shared defaults; every variable Compose and the scripts read |
 | `examples/` | sanitised seed configs for Jackett and Tdarr, which rewrite their own files |
 | `grafana/` | provisioning: data sources, dashboards, alert rules |
 | `host/` | the update scripts, the release updater, the watchdogs, cron jobs, systemd units and a reference copy of `/etc/fstab` |
-| `loki/`, `promtail/` | log storage and collection |
 | `nginx/` | the reverse proxy |
 | `prometheus/` | scrape and probe config, with the probe targets' examples |
 | `scripts/` | `check-local.sh`, the consistency checks, the dashboard fetch, and the test harnesses in `ci/` |
