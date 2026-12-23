@@ -73,6 +73,15 @@ echo "JELLYFIN_USER=$OWNER" >> "$S/env"
 docker exec -u 0 jellyfin chown -R "$OWNER" /config /cache || fail 'the chown of step 2'
 start 'as a normal user' "${OWNER%:*}"
 left="$(others "${OWNER%:*}")"
+# Root's Jellyfin runs on during the chown and can write a file after it. Step 4 then says to repeat
+# step 2 and restart. Jellyfin is no longer root by now, so one more time must do.
+if [[ -n "$left" ]]; then
+  echo "      written by root during step 2: $left"
+  docker exec -u 0 jellyfin chown -R "$OWNER" /config /cache || fail 'the repeated chown'
+  docker restart jellyfin > /dev/null || fail 'Jellyfin restarts'
+  start 'after the repeated step 2' "${OWNER%:*}"
+  left="$(others "${OWNER%:*}")"
+fi
 if [[ -z "$left" ]]; then pass "every file is the normal user's"; else fail "files of another user: $left"; fi
 if docker exec jellyfin touch /config/written-ci /cache/written-ci; then pass 'it writes /config and /cache'; else fail 'it cannot write /config or /cache'; fi
 
