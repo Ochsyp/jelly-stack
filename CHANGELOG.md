@@ -13,12 +13,13 @@ names it under `### Migration`.
 Start only when `sudo /usr/local/lib/jelly-stack/update-release.sh --status` shows v3.1.0 as
 installed: an older updater refuses a release without Promtail.
 
-1. Right before the install, stop Promtail with `sudo docker stop promtail`. It saves how far it has
-   read, and Alloy goes on from there. The install leaves the old container alone, so without this
-   step both programs send every line.
-2. Install the release. In Grafana's Logs dashboard, new lines must arrive from a container and from
-   a host script.
-3. After a week without trouble, remove the old container and its image:
+1. Install the release while Promtail still runs. Alloy goes on where Promtail has read to. Never
+   stop Promtail before: a failed install could then not go back by itself, because the firewall
+   script of 3.1.0 needs the address of a running Promtail.
+2. Once the install has ended well, stop Promtail with `sudo docker stop promtail`. Until then, a
+   new line of a host script can arrive twice.
+3. In Grafana's Logs dashboard, new lines must arrive from a container and from a host script.
+4. After a week without trouble, remove the old container and its image:
 
    ```bash
    sudo docker rm promtail
@@ -26,9 +27,9 @@ installed: an older updater refuses a release without Promtail.
      grafana/promtail@sha256:a761cb834cfaeee29745440d4884d6748f0a08d8f68928db1d707018c1dcfbe9
    ```
 
-When the install fails, it goes back by itself, but Promtail stays stopped: start it with
-`sudo docker start promtail`. Before you try again, delete `alloy/data/loki.source.file.files` in
-the stack's folder. Otherwise Alloy sends again what Promtail sent in between.
+When the install fails, it goes back by itself and Promtail goes on. Before you try again, delete
+`alloy/data/loki.source.file.files` in the stack's folder. Otherwise Alloy sends again what Promtail
+sent in between.
 
 ### Changed
 

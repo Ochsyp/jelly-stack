@@ -49,8 +49,8 @@ lines write "$S" || { fail 'the made-up lines are written'; finish; }
 mkdir -p "$S/stack/alloy/data" "$S/stack/promtail/positions" "$S/stack/loki/data"
 cp "$ROOT/alloy/config.alloy" "$S/stack/alloy/"
 cp "$ROOT/loki/loki-config.yml" "$S/stack/loki/"
-# Loki's image runs as this user.
-chown 10001 "$S/stack/loki/data"
+# docker-compose.yml runs Loki as PUID:PGID.
+chown "$(sed -n 's/^PUID=//p' "$ROOT/.env.example"):$(sed -n 's/^PGID=//p' "$ROOT/.env.example")" "$S/stack/loki/data"
 sed -e "s|^DOCKERCONFDIR=.*|DOCKERCONFDIR=$S/stack|" -e "s|^DOCKERSTORAGEDIR=.*|DOCKERSTORAGEDIR=$S/mnt|" \
   "$ROOT/.env.example" > "$S/env"
 # Loki keeps its address on the network but gives its container name to the made-up one. Its version
