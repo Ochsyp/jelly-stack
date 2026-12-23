@@ -24,7 +24,7 @@ OWNER=1000:1000
 FAILURES=0
 pass() { echo "PASS  $1"; }
 fail() { echo "FAIL  $1"; FAILURES=$(( FAILURES + 1 )); }
-stack() { docker compose -p jellyfin-ci --project-directory "$ROOT" -f "$ROOT/docker-compose.yml" --env-file "$S/env" "$@"; }
+stack() { docker compose -p jellyfin-ci --project-directory "$ROOT" -f "$ROOT/docker-compose.yml" -f "$S/networks.yml" --env-file "$S/env" "$@"; }
 # -v: the image keeps /cache in a volume without a name.
 cleanup() {
   stack down -v -t 5 > /dev/null 2>&1
@@ -45,6 +45,9 @@ finish() {
 mkdir -p "$S/mnt/jellyfin-config" "$S/mnt/media" "$S/stack/jellyfin/jellyfin-cert"
 sed -e "s|^DOCKERCONFDIR=.*|DOCKERCONFDIR=$S/stack|" -e "s|^DOCKERSTORAGEDIR=.*|DOCKERSTORAGEDIR=$S/mnt|" \
   "$ROOT/.env.example" > "$S/env"
+# Compose makes the networks in any order. Without a subnet of its own, monitoring can be given
+# proxy_lan's before proxy_lan is made, and Docker then refuses proxy_lan.
+printf 'networks: {monitoring: {ipam: {config: [{subnet: 192.0.2.0/24}]}}}\n' > "$S/networks.yml"
 
 # start CASE UID: (re)create Jellyfin from $S/env. Within two minutes it must be healthy, as UID.
 start() {
