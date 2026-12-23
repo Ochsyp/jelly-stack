@@ -35,6 +35,8 @@ step 'cAdvisor from its pinned image' \
     sudo env "PATH=$PATH" GITHUB_ACTIONS=true timeout -k 30 600 bash scripts/ci/cadvisor-real.sh
 step 'Alloy from its pinned image' \
     sudo env "PATH=$PATH" GITHUB_ACTIONS=true timeout -k 30 900 bash scripts/ci/alloy-real.sh
+step 'Alloy after Promtail' \
+    sudo env "PATH=$PATH" GITHUB_ACTIONS=true timeout -k 30 900 bash scripts/ci/alloy-takeover.sh
 step 'Jellyfin as root, as a normal user, and back' \
     sudo env "PATH=$PATH" GITHUB_ACTIONS=true timeout -k 30 600 bash scripts/ci/jellyfin-user-real.sh
 
