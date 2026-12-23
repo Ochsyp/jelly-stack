@@ -44,20 +44,25 @@ If one prints something else, first follow
 1. Install the release while Promtail still runs. Alloy goes on where Promtail has read to. Never
    stop Promtail before: a failed install could then not go back by itself, because the firewall
    script of 3.1.0 needs the address of a running Promtail.
-2. Once the install has ended well, stop Promtail with `sudo docker stop promtail`. Until then, a
-   new line of a host script can arrive twice.
-3. In Grafana's Logs dashboard, new lines must arrive from a container and from a host script.
-4. After a week without trouble, remove the old container and its image:
+2. Once the install has ended well, stop Promtail and remove its container. Until then, a new line
+   of a host script can arrive twice, and a container that only stands still fails `--health`:
 
    ```bash
-   sudo docker rm promtail
+   sudo docker stop promtail && sudo docker rm promtail
+   ```
+
+3. In Grafana's Logs dashboard, new lines must arrive from a container and from a host script.
+4. After a week without trouble, remove its image too:
+
+   ```bash
    sudo docker image rm \
      grafana/promtail@sha256:a761cb834cfaeee29745440d4884d6748f0a08d8f68928db1d707018c1dcfbe9
    ```
 
 When the install fails, it goes back by itself and Promtail goes on. Before you try again, delete
 `alloy/data/loki.source.file.files` in the stack's folder. Otherwise Alloy sends again what Promtail
-sent in between.
+sent in between. After an install that ended well, `--rollback` alone stops above 3.1.0: see
+[The way back to 3.1.0](docs/repair.md#the-way-back-to-310).
 
 ### Changed
 
