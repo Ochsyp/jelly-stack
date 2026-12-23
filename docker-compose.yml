@@ -85,10 +85,6 @@ services:
       - jelly_internal
     environment:
       - TZ=${TZ}
-      # Seerr's own settings reach Jellyfin at https://jellyfin:8920, behind a certificate that
-      # Node refuses. This turns the check off for every HTTPS call of Seerr, also those to the
-      # internet, not only for Jellyfin.
-      - NODE_TLS_REJECT_UNAUTHORIZED=0
       # Defaults to debug, which emits a "Download Sync" pair every minute
       # carrying no useful signal.
       - LOG_LEVEL=info

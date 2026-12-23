@@ -13,6 +13,30 @@ names it under `### Migration`.
 Start only when `sudo /usr/local/lib/jelly-stack/update-release.sh --status` shows v3.1.0 as
 installed: an older updater refuses a release without Promtail.
 
+**Before the install,** Seerr must reach Jellyfin by its plain port. Otherwise nobody can sign in to
+Seerr after it. Both commands only read:
+
+1. This prints `200`, so Jellyfin answers there without a redirect:
+
+   ```bash
+   sudo docker exec seerr node -e "
+     fetch('http://jellyfin:8096/System/Info/Public', {redirect: 'manual'})
+       .then(r => console.log(r.status))"
+   ```
+
+2. This prints `false jellyfin 8096`, the address Seerr has saved:
+
+   ```bash
+   sudo docker exec seerr node -e "
+     const j = require('/app/config/settings.json').jellyfin;
+     console.log(j.useSsl, j.ip, j.port)"
+   ```
+
+If one prints something else, first follow
+[Seerr's way to Jellyfin](docs/setup.md#seerrs-way-to-jellyfin), in its order.
+
+**The install, and the change from Promtail to Alloy:**
+
 1. Install the release while Promtail still runs. Alloy goes on where Promtail has read to. Never
    stop Promtail before: a failed install could then not go back by itself, because the firewall
    script of 3.1.0 needs the address of a running Promtail.
@@ -46,6 +70,11 @@ sent in between.
   and `monitoring` could take the address range of `proxy_lan`; the test gives it one of its own.
 - The same test repeats the change of owner once, as `docs/setup.md` says, when Jellyfin still wrote
   a file as root meanwhile.
+
+### Security
+
+- Seerr checks certificates again. The check was off for all its HTTPS calls, also those to the
+  internet, because Jellyfin's certificate is not made for the name `jellyfin`.
 
 ## [3.1.0] - 2026-12-22
 
