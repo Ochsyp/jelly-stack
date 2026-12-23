@@ -51,6 +51,8 @@ If one prints something else, first follow
    sudo docker stop promtail && sudo docker rm promtail
    ```
 
+   The alert "Container has vanished" then names Promtail, and clears by itself within six hours.
+
 3. In Grafana's Logs dashboard, new lines must arrive from a container and from a host script.
 4. After a week without trouble, remove its image too:
 

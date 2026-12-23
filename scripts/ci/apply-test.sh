@@ -721,7 +721,12 @@ pf_release 2.0.0
 run_ur --apply v2.0.0
 expect_rc 0
 sed -i '/^grafana /d' "$F/ps"
-sed -i 's/^floor=.*/floor=1.1.0/' "$STATE/jelly-stack.state"
+# A patch the nightly run installs makes 2.0.0 the previous release.
+pf_release 2.0.1
+run_ur
+[[ "$(state_value version)" == 2.0.1 ]] || fail 'the patch was not installed'
+# The command of docs/repair.md, "The way back to 3.1.0".
+sed -i -E 's/^(floor|previous_version)=.*/\1=1.1.0/' "$STATE/jelly-stack.state"
 : > "$LOG"
 : > "$F/docker.log"
 run_ur --rollback
@@ -729,7 +734,7 @@ expect_rc 0
 [[ "$(state_value version)" == 1.1.0 ]] || fail "the state records v$(state_value version)"
 expect_log 'service alloy is not in v1.1.0; it is left running'
 [[ "$(ups_of grafana)" == 1 ]] || fail 'the removed container was not created again'
-expect_log 'jelly-stack: rolled back to v1.1.0 (was v2.0.0)'
+expect_log 'jelly-stack: rolled back to v1.1.0 (was v2.0.1)'
 end
 
 pf_begin '--rollback returns to the previous release and fails the current one'
