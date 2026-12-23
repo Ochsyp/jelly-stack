@@ -715,15 +715,20 @@ pf_release
 run_ur
 expect_installed
 sed -i '/^# model: /d' "$WORK/docker-compose.yml"
+# As Promtail in 4.0.0: the major drops a service, and its container is removed by hand.
+drop_service grafana
 pf_release 2.0.0
 run_ur --apply v2.0.0
 expect_rc 0
+sed -i '/^grafana /d' "$F/ps"
 sed -i 's/^floor=.*/floor=1.1.0/' "$STATE/jelly-stack.state"
 : > "$LOG"
+: > "$F/docker.log"
 run_ur --rollback
 expect_rc 0
 [[ "$(state_value version)" == 1.1.0 ]] || fail "the state records v$(state_value version)"
 expect_log 'service alloy is not in v1.1.0; it is left running'
+[[ "$(ups_of grafana)" == 1 ]] || fail 'the removed container was not created again'
 expect_log 'jelly-stack: rolled back to v1.1.0 (was v2.0.0)'
 end
 

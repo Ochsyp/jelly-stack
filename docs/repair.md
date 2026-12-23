@@ -117,11 +117,19 @@ back by itself, while Promtail still runs. Later, by hand:
 1. `sudo sed -i 's/^floor=.*/floor=3.1.0/' /var/lib/jelly-stack/jelly-stack.state` prints nothing.
    4.0.0 is a major, so `--rollback` stops above 3.1.0 without this.
 2. `sudo /usr/local/lib/jelly-stack/update-release.sh --rollback` ends with
-   `rolled back to v3.1.0 (was v4.0.0)`. It creates Promtail's container again, and pulls its image
-   if that is gone. Outside 04:55-07:00, set a Grafana silence first.
+   `rolled back to v3.1.0 (was v4.0.0)`. It creates and starts Promtail again, also when you removed
+   its container, and pulls its image if that is gone. Set a Grafana silence first.
 3. The rollback leaves Alloy running, so every new line arrives twice: `sudo docker rm -f alloy`.
 
-Promtail goes on where it had stopped, so some lines from the time of 4.0.0 can be in Loki twice.
+**Promtail goes on reading where it was stopped.** `promtail/positions` in the stack's folder says
+how far it had read each file and each container, and neither the install nor removing the container
+touches it. So no line is lost, but it reads everything from the time of 4.0.0 again:
+
+- Lines of the host scripts and of app logs in files are in Loki twice, the second time with the time
+  of the rollback. An old error in them can alert once more, so keep the silence for 20 minutes.
+- Lines of containers keep their own time. Loki refuses those older than seven days, which it has
+  from Alloy.
+
 Before you install 4.0.0 again, delete `alloy/data/loki.source.file.files` in the stack's folder.
 
 ## The way back to 2.2.0
