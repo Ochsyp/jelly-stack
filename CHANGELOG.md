@@ -8,6 +8,11 @@ names it under `### Migration`.
 
 ## [Unreleased]
 
+### Changed
+
+- The repository's privacy check knows two more of the stack's own fixed container addresses, for
+  Squid and cloudflared.
+
 ## [4.0.0] - 2026-12-23
 
 A major release: the nightly run only reports it, and you install it by hand with the steps below.
