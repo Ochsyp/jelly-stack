@@ -29,6 +29,14 @@ These have no `.example`, and must exist before the first `docker compose up` to
   names. nginx does not start without them, so no page answers.
 - **`cloudflared/CREDENTIALS.json`:** the tunnel's credentials. While the file is missing, Docker
   makes a folder in its place.
+- **`/mnt/jellyfin-config`, owned by Jellyfin's user.** While it belongs to root, Jellyfin cannot write
+  its configuration and does not start. With the folder mounted, give it the UID and GID of
+  `JELLYFIN_USER` ([Jellyfin's user](#jellyfins-user)):
+
+  ```bash
+  sudo chown UID:GID /mnt/jellyfin-config
+  ```
+
 - **The folder for the backup image,** which holds every secret below. While it is missing, Docker
   creates it with mode `0755`, so that every user on the host can list it. With the media disk
   mounted, make it readable for root only:
@@ -112,8 +120,8 @@ UID and GID. That user must be able to:
   A loose key beside it stays root's, because Jellyfin does not use it;
 - write the library folders, if Jellyfin saves subtitles or deletes films there.
 
-**On a new host,** give the empty folder that owner before Jellyfin's first start:
-`sudo chown UID:GID /mnt/jellyfin-config`.
+**On a new host,** give the empty folder that owner
+([Before the first start](#before-the-first-start)).
 
 **On a host where Jellyfin already ran as root.** It is away for about a minute, at step 3:
 
