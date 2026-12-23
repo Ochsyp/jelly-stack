@@ -65,8 +65,8 @@ There is no installer, and no tested guide for an empty host. The files go in as
 3. Set up Tdarr's login before its first start ([Tdarr's login](docs/setup.md#tdarrs-login)).
 4. Run `scripts/fetch-community-dashboards.sh`, which downloads five Grafana dashboards.
 5. Start the services for the first time: `sudo docker compose up -d`, in `/srv/jelly-stack`.
-6. Right after that, install the systemd units and the cron file, and start the firewall by hand
-   ([docs/host.md](docs/host.md#cron-units-and-fstab)).
+6. Right after that, install the systemd units, start the firewall by hand at once, and then install
+   the cron file ([docs/host.md](docs/host.md#cron-units-and-fstab)).
 7. In Pi-hole, point each `<service>.<LAN domain>` at the host, and let your devices use Pi-hole as
    their DNS server.
 
