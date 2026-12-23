@@ -28,9 +28,11 @@ excluded by `.gitignore` and never leaves the host.
 | Boot and Docker restart | `update-firewall.service` writes the `DOCKER-USER` rules |
 | Boot | `update-release-recover.service` finishes or undoes an install a power cut stopped |
 
-**One lock.** All cron jobs that touch Docker share `/var/lock/jelly-stack-docker.lock`. The 05:07
-and 06:00 jobs wait up to 30 minutes for it and log an `[ERROR]` when they give up. Every run of the
-firewall script, including the boot unit's, also serialises on `/run/jelly-stack-firewall.lock`.
+**One lock.** The cron jobs that change something in Docker share
+`/var/lock/jelly-stack-docker.lock`; the alert path watchdog only asks Docker and does without. The
+05:07 and 06:00 jobs wait up to 30 minutes for it and log an `[ERROR]` when they give up. Every run
+of the firewall script, including the boot unit's, also serialises on
+`/run/jelly-stack-firewall.lock`.
 
 ## Cron, units and fstab
 
@@ -41,7 +43,7 @@ configuration.
 |---|---|
 | `host/cron.d/jelly-stack` | installed as `/etc/cron.d/jelly-stack`. It runs the scripts from `/srv/jelly-stack/host/` |
 | `host/update-firewall.service`, `host/update-release-recover.service`, `host/docker-waits-for-mounts.service` | installed as systemd units |
-| `host/fstab.example` | nowhere: a reference copy. Compare it with `/etc/fstab` before changing either |
+| `host/fstab.example` | nowhere: a reference copy. Compare it with `/etc/fstab` before changing either; no check reads it |
 
 - **Cron:** copy the file to that name, owned by root with mode `0644`.
 - **Units:** copy each to `/etc/systemd/system`, owned by root with mode `0644`. Then run

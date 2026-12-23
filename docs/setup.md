@@ -17,10 +17,6 @@ Copy each `.example` to the name in the table, and fill in the real values befor
 | `squid/blackbox_targets.txt` | the hostnames the external probes may reach | Compose refuses to start Squid |
 | `squid/subtitle_domains.txt`, `squid/torrent_domains.txt` | the subtitle and indexer sites Squid lets the apps reach | Squid does not start |
 
-The repository names no subtitle or indexer site beyond the neutral samples
-`indexers.prowlarr.com` and `.opensubtitles.com`. Each of those two examples explains where its hosts
-come from.
-
 ## Before the first start
 
 These have no `.example`, and must exist before the first `docker compose up` too:
@@ -45,10 +41,30 @@ These have no `.example`, and must exist before the first `docker compose up` to
   sudo install -d -o root -g root -m 0700 /mnt/media/.image-backup
   ```
 
+- **The folders four services write to,** each owned by the user its service runs as. Docker creates
+  a missing folder as root, and these services do not start when they cannot write. Put the values
+  of `.env` in place of `PUID` and `PGID`; the other numbers are fixed in the images:
+
+  ```bash
+  cd /srv/jelly-stack
+  sudo install -d -o PUID -g PGID loki/data
+  sudo install -d -o 65534 -g 65534 prometheus/data
+  sudo install -d -o 1000 -g 1000 seerr/config seerr/data
+  sudo chown 472:0 grafana
+  ```
+
+**When the first start fails with `Pool overlaps`,** Docker has given the network `monitoring` the
+range of `proxy_lan`, because only the others have a range of their own. In `/srv/jelly-stack`:
+
+1. `sudo docker compose down` removes the networks and containers made so far.
+2. `sudo docker compose up --no-start qbittorrent` makes `proxy_lan` first.
+3. `sudo docker compose up -d` starts everything.
+
 ## The other secrets
 
-- `cloudflared/CREDENTIALS.json`: tunnel credentials.
-- `nginx/certs/` and `jellyfin/jellyfin-cert/`: TLS certificates and keys.
+Beside `.env`, the tunnel's credentials and nginx's certificate:
+
+- `jellyfin/jellyfin-cert/`: Jellyfin's own TLS certificate and key.
 - Each app's own configuration and database: Jackett, Tdarr, Seerr, qBittorrent, the *arr apps
   (Radarr, Sonarr, Bazarr, Prowlarr), Pi-hole and Grafana.
 - `/mnt/media/.image-backup/`: image-backup's image of the system disk and its weekly copies, which
@@ -132,9 +148,8 @@ UID and GID. That user must be able to:
 3. At once, in `/srv/jelly-stack`: `sudo docker compose up -d jellyfin`.
 4. `sudo docker exec -u 0 jellyfin find /config /cache ! -user UID` prints nothing. A file it names was
    written by root during step 2: repeat step 2, then `sudo docker restart jellyfin`.
-5. The new container can have another address: `sudo docker restart nginx squid`.
-6. `sudo docker exec jellyfin id -u` prints UID. Sign in, play a film, and play one that Jellyfin must
-   convert.
+5. `sudo docker exec jellyfin id -u` prints UID. Sign in, play a film, and play one that Jellyfin
+   must convert.
 
-**The way back:** set `JELLYFIN_USER=0:0`, which is root, then steps 3 and 5. Root reads and writes
-every file, so no owner changes back. To leave root again, start at step 1.
+**The way back:** set `JELLYFIN_USER=0:0`, which is root, then step 3. Root reads and writes every
+file, so no owner changes back. To leave root again, start at step 1.

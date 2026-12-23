@@ -12,10 +12,10 @@ then **Report a vulnerability**. Do not open a public issue.
 
 ## Trust model
 
-The host installs a release only when the maintainer has sealed it, as "Sealed releases" below
-says. Its list of allowed signers is `/etc/jelly-stack/allowed_signers`, a file only root writes
-and never takes from the repository. Besides the checks listed there, the host checks that the
-release's `VERSION` matches. [docs/release-checks.md](docs/release-checks.md) has every check.
+"Sealed releases" below says which releases the host installs. Here, the list of allowed signers is
+`/etc/jelly-stack/allowed_signers`, which the host never takes from the repository. The host also
+checks that the release's `VERSION` matches; [docs/release-checks.md](docs/release-checks.md) has
+every check.
 
 <!-- standard:begin sealed-releases -->
 ## Sealed releases
@@ -79,23 +79,14 @@ their names elsewhere, so protect it with two-factor login.
   `.env.example` lists the variable names.
 - `examples/` holds sanitised seed configs. Never copy a live host config over them:
   the apps write API keys and session cookies back into their files.
-- If a secret is ever committed, rotate it first: the Cloudflare tunnel token, the Jellyfin
-  API key, the Pi-hole password or the Discord webhook. Then remove it from history, since
-  deleting the file leaves it in earlier commits.
+- The secrets to rotate after a leak are the Cloudflare tunnel token, the Jellyfin API key, the
+  Pi-hole password and the Discord webhook.
 
 ## What this repository's own checks cover
 
-- **`ci/test`** checks nginx, Squid, Prometheus, blackbox_exporter, Loki, Alloy and Grafana
-  provisioning, plus the PromQL and LogQL inside the alert rules. Alloy runs from the image
-  `docker-compose.yml` pins, the others at tags bumped by hand to match the Pi; Compose and
-  systemd-analyze are the runner's own.
-- **`scripts/check-consistency.sh`** checks:
-  - the cron jobs in `host/cron.d/`, for the form cron reads;
-  - that every script they or a unit run is tracked with its executable bit;
-  - that every updater option and every `/etc/jelly-stack` and `/var/lib/jelly-stack` file the docs
-    name exists in the updater.
+[CONTRIBUTING.md](https://github.com/Ochsyp/jelly-stack/blob/main/CONTRIBUTING.md#checks), Checks,
+says what CI covers. Two checks guard what the host installs:
 
-  `host/fstab.example` is not checked.
 - **`scripts/ci/update-release-test.sh`** runs the release updater against a throwaway repository with
   test keys. A good seal passes. Unsigned, foreign, renamed, moved or misplaced tags are refused,
   also when the caller's environment or the checkout's config names another verifier. CI runs it on

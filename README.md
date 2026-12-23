@@ -65,10 +65,8 @@ There is no installer, and no tested guide for an empty host. The files go in as
 3. Set up Tdarr's login before its first start ([Tdarr's login](docs/setup.md#tdarrs-login)).
 4. Run `scripts/fetch-community-dashboards.sh`, which downloads five Grafana dashboards.
 5. Start the services for the first time: `sudo docker compose up -d`, in `/srv/jelly-stack`.
-6. Right after that, install the systemd units and the cron file
-   ([docs/host.md](docs/host.md#cron-units-and-fstab)). Start the firewall first, with
-   `sudo systemctl start update-firewall.service`. It needs the stack's networks, which step 5
-   makes, and until its first run it holds nothing back.
+6. Right after that, install the systemd units and the cron file, and start the firewall by hand
+   ([docs/host.md](docs/host.md#cron-units-and-fstab)).
 7. In Pi-hole, point each `<service>.<LAN domain>` at the host, and let your devices use Pi-hole as
    their DNS server.
 
@@ -76,9 +74,8 @@ These steps leave two cron jobs and one unit without their program:
 
 - The 03:00 job needs [image-backup](https://github.com/Ochsyp/image-backup).
 - The 04:57 job and `update-release-recover.service` need the release updater and a recorded
-  release ([Recording a release by hand](docs/repair.md#recording-a-release-by-hand)). Leave that
-  unit out until then: it would fail at every boot. No one has tried those steps on a whole new
-  host yet.
+  release ([Recording a release by hand](docs/repair.md#recording-a-release-by-hand)). No one has
+  tried those steps on a whole new host yet.
 
 ## Use it
 
@@ -126,7 +123,7 @@ These steps leave two cron jobs and one unit without their program:
 
 | Folder | What it holds |
 |---|---|
-| `ci/` | the CI stages: `lint` (check-local.sh twice), `test` (every config with its own tool), `system` (preflight and watchdog on real Docker) |
+| `ci/` | the CI stages: `lint` (check-local.sh twice), `test` (every config with its own tool), `system` (host scripts, firewall and pinned images on real Docker) |
 | `alloy/`, `loki/` | log collection and storage |
 | `cloudflared/` | the example of the tunnel's local config |
 | `docs/` | the pages named below and the writing rules |
@@ -182,5 +179,4 @@ Grafana's five community dashboards stay with their authors, under their terms:
 
 `scripts/fetch-community-dashboards.sh` downloads them on the host into
 `grafana/provisioning/dashboards/community/`, each pinned to a version and checked against a
-SHA-256 sum. It points the data source input of the cAdvisor, Blackbox and Pi-hole dashboards at the
-provisioned Prometheus; the other two pick it through their own data source variable.
+SHA-256 sum.

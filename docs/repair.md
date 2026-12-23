@@ -7,8 +7,7 @@ These are the steps that are done by hand, when something failed or a key or add
 | `the stack needs manual repair` in the log | [Manual repair](#manual-repair) |
 | `the installed updater ... differs from` in the log | [Repairing the updater](#repairing-the-updater) |
 | The previous release back, after an install that finished | `--rollback`, see [Stopping a release](releases.md#stopping-a-release) |
-| 3.1.0 back, after 4.0.0 was installed | [The way back to 3.1.0](#the-way-back-to-310) |
-| 2.2.0 back, after 3.0.0 was installed | [The way back to 2.2.0](#the-way-back-to-220) |
+| 3.1.0 back, after 4.0.0 or later was installed | [The way back to 3.1.0](#the-way-back-to-310) |
 | `no version recorded` or `is not a git checkout root can use` in the log, or a host without sealed releases | [Recording a release by hand](#recording-a-release-by-hand) |
 | A new release key, or the old one may have leaked | [A new release key](#a-new-release-key) |
 | A host that reads the repository over SSH moved to HTTPS | [Switching the host to HTTPS](#switching-the-host-to-https) |
@@ -24,11 +23,11 @@ you need first, since the next install deletes that folder:
 - `carry/`: the host-only files it carried across;
 - `uncarry/`: the host copies it moved aside.
 
-When Squid or nginx is down because a container it needs is stopped (see
+When Squid is down because a container that its config names is stopped (see
 [Rollback](release-checks.md#rollback)):
 
 1. `sudo docker start tdarr`, or the name of that container, prints the name.
-2. `sudo docker restart nginx squid` prints both names.
+2. `sudo docker restart squid` prints `squid`.
 3. `sudo /srv/jelly-stack/host/update-firewall.sh` records the addresses that Squid read now. It
    prints no `[ERROR]`.
 
@@ -116,7 +115,7 @@ back by itself, while Promtail still runs. Later, by hand:
 
 1. `sudo sed -i -E 's/^(floor|previous_version)=.*/\1=3.1.0/' /var/lib/jelly-stack/jelly-stack.state`
    prints nothing. 4.0.0 is a major, so `--rollback` stops above 3.1.0 without this. After a later
-   patch, such as 4.0.1, it would only go back to 4.0.0.
+   release, such as 4.1.0, it would only go back to the one before that.
 2. `sudo /usr/local/lib/jelly-stack/update-release.sh --rollback` ends with
    `rolled back to v3.1.0` and the release it was before. It creates and starts Promtail again, also
    when you removed its container, and pulls its image if that is gone. Set a Grafana silence first.
@@ -134,33 +133,6 @@ touches it. So no line is lost, but it reads everything from the time of 4.0.0 a
 
 Before you install 4.0.0 or later again, delete `alloy/data/loki.source.file.files` in the stack's
 folder.
-
-## The way back to 2.2.0
-
-3.0.0 moved youtube-manager from code on the host to a pinned image, and its first start migrated
-the database. 2.2.0 needs what the host had before: the code in `/srv/jelly-stack/youtube-manager`
-and the image `jelly-stack/youtube-manager:latest`. No registry and no git history has either.
-
-**An install of 3.0.0 that fails** goes back by itself, since both are still there. 2.2.0 runs on
-the migrated database.
-
-**Later, by hand, while both are there:**
-
-1. `sudo sed -i 's/^floor=.*/floor=2.2.0/' /var/lib/jelly-stack/jelly-stack.state` prints nothing.
-   3.0.0 is a major, so `--rollback` stops above 2.2.0 without this.
-2. `sudo /usr/local/lib/jelly-stack/update-release.sh --rollback` ends with
-   `rolled back to v2.2.0 (was v3.0.0)`.
-
-**Once the old code or the old image is removed, 2.2.0 is no simple way back.** `--rollback` then
-cannot start youtube-manager, and puts 3.0.0 back. To go back all the same, first restore the code
-from the archive you made before you removed it. Then build the image from it by hand, under its
-old name. So remove neither before a first download with 3.0.0 has arrived in full quality.
-
-If the database itself is wrong, stop both containers and restore
-`youtube-manager/data/backups/youtube-pre-v3-from-v0-<UTC time>.db`, the copy from before the
-migration, as
-[youtube-manager's backup guide](https://github.com/Ochsyp/youtube-manager/blob/main/docs/backups.md#restore)
-says. Downloads made since then are missing from its history; their files stay.
 
 ## A new release key
 
