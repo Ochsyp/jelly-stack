@@ -84,14 +84,18 @@ Take the steps in this order:
    This then prints `200`; with `307` the tick is still in force:
 
    ```bash
-   sudo docker exec seerr node -e "fetch('http://jellyfin:8096/System/Info/Public',{redirect:'manual'}).then(r=>console.log(r.status))"
+   sudo docker exec seerr node -e "
+     fetch('http://jellyfin:8096/System/Info/Public', {redirect: 'manual'})
+       .then(r => console.log(r.status))"
    ```
 
 2. In Seerr, Settings, Jellyfin: take the tick out of "Use SSL", enter `jellyfin` and port `8096`,
    and save. This then prints `false jellyfin 8096`:
 
    ```bash
-   sudo docker exec seerr node -e "const j=require('/app/config/settings.json').jellyfin;console.log(j.useSsl,j.ip,j.port)"
+   sudo docker exec seerr node -e "
+     const j = require('/app/config/settings.json').jellyfin;
+     console.log(j.useSsl, j.ip, j.port)"
    ```
 
 Visitors still reach Jellyfin over HTTPS only: nginx and the tunnel use its other port, and `8096`

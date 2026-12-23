@@ -5,7 +5,7 @@ auth_enabled: false
 
 server:
   http_listen_port: 3100
-  # Loki logs an INFO line for every query it serves, Promtail ships those back
+  # Loki logs an INFO line for every query it serves, Alloy ships those back
   # into Loki, and the alert queries reading them generate more. Warnings and
   # errors are unaffected.
   log_level: warn
@@ -45,7 +45,7 @@ limits_config:
   # 30 days, and inert on its own: nothing here deletes anything unless the
   # compactor below has retention_enabled.
   retention_period: 720h
-  # Fallback for lines the promtail pipeline doesn't classify explicitly, and
+  # Fallback for lines Alloy's pipeline doesn't classify explicitly, and
   # what makes detected_level a queryable LogQL field rather than just colour
   # in the UI.
   discover_log_levels: true

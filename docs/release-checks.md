@@ -103,7 +103,7 @@ every problem. The Compose and config checks run only when those pass.
 21. `promtool check config`.
 22. Loki's `-verify-config`.
 23. blackbox's `--config.check`.
-24. Promtail's `-dry-run`, when the release has a service `promtail`.
+24. `alloy validate`, which also compiles every pattern.
 25. Every image the release names is on the host. The preflight pulls what is missing, once the
     other checks passed; an image built on the host is never pulled.
 

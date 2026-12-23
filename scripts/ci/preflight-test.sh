@@ -122,7 +122,7 @@ expect_passed
 n="$(grep -c '^run ' "$F/docker.log")"
 [[ "$n" == 6 ]] || fail "$n throwaway containers ran, not 6"
 [[ "$(grep -c '^run .*--name jsu-check-.*--network none' "$F/docker.log")" == 6 ]] || fail 'a container ran with a network or another name'
-[[ "$(grep -c '^run .*--log-driver none' "$F/docker.log")" == 6 ]] || fail 'a container logged to Docker, which Promtail ships'
+[[ "$(grep -c '^run .*--log-driver none' "$F/docker.log")" == 6 ]] || fail 'a container logged to Docker, which Alloy ships'
 [[ "$(grep -c '^run .*--pull never' "$F/docker.log")" == 6 ]] || fail 'a container could pull'
 ! grep '^run ' "$F/docker.log" | grep -E 'docker\.sock|/host-logs|source=[^,]*/squid/log' > /dev/null || fail 'a container got a live data mount'
 end
@@ -420,7 +420,7 @@ end
 #                         CONFIGS
 # =======================================================
 
-for tool in nginx squid promtool loki blackbox promtail; do
+for tool in nginx squid promtool loki blackbox alloy; do
   pf_begin "refused 19-24: $tool rejects its config"
   pf_release
   touch "$F/fail-$tool"
@@ -625,7 +625,7 @@ expect_passed
 [[ "$(grep -c '^run .*--sig-proxy=false' "$F/docker.log")" == 6 ]] || fail 'a check runs with the signal proxy on'
 end
 
-for tool_conf in nginx:nginx/nginx.conf squid:squid/squid.conf; do
+for tool_conf in nginx:nginx/nginx.conf squid:squid/squid.conf alloy:alloy/config.alloy; do
   pf_begin "refused: ${tool_conf%%:*}'s main config is on the host but not in the release"
   pf_release
   printf 'a file only the host has\n' > "$STACK/${tool_conf#*:}.host"
@@ -644,34 +644,6 @@ run_ur --preflight v1.1.0
 expect_passed
 docker_log_has "source=$STACK/nginx/conf.host,target=/etc/nginx/conf.d,readonly" || fail 'the host-only config folder was not mounted'
 docker_log_has "source=$STACK/nginx/certs,target=/etc/nginx/certs,readonly" || fail 'the certificates were not mounted'
-end
-
-# A Docker client started with --sig-proxy=false ignores TERM, so the check must not rely on a
-# signal to end it: the dry run passes, and its container is removed.
-pf_begin 'a Promtail dry run whose client ignores TERM passes, and its container goes'
-pf_release
-run_ur --preflight v1.1.0
-expect_passed
-grep -qE '^rm -f jsu-check-[0-9]+-promtail$' "$F/docker.log" || fail 'the Promtail check container was not removed'
-end
-
-pf_begin 'waits: a Promtail that never started is no pass'
-pf_release
-touch "$F/promtail-never-starts"
-run_ur --preflight v1.1.0
-expect_waits 'promtail check did not keep running for 15 seconds'
-end
-
-pf_begin 'passes: the release has no service promtail, so nothing of it is checked'
-"$REAL_PYTHON" -c 'import json, sys
-m = json.load(open(sys.argv[1])); del m["services"]["promtail"]; json.dump(m, open(sys.argv[1], "w"))' "$F/model.json"
-g -C "$WORK" rm -rq promtail
-pf_release
-run_ur --preflight v1.1.0
-expect_passed
-expect_log 'v1.1.0 has no service promtail; its config check is left out'
-! docker_log_has 'promtail' || fail 'Docker was asked about Promtail'
-[[ "$(grep -c '^run ' "$F/docker.log")" == 5 ]] || fail 'the other five config checks did not run'
 end
 
 pf_begin 'every Compose call on the model enables every profile'

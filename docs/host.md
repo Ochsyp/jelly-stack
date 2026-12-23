@@ -57,7 +57,7 @@ configuration.
 A host that still runs the jobs from root's crontab uses the same lines without the `root` field.
 
 `scripts/check-consistency.sh` checks the cron file's form, that every script cron or a unit
-runs is tracked with its executable bit, and that every host log has a Promtail target.
+runs is tracked with its executable bit, and that every host log has an Alloy target.
 
 ## The backup image
 
@@ -87,6 +87,6 @@ Two checks hold this:
 - `scripts/check-consistency.sh` fails when the cron job in `host/cron.d/jelly-stack` writes the
   image anywhere else.
 
-cAdvisor, which runs privileged with the host's `/` mounted, and Promtail, which holds the Docker
+cAdvisor, which runs privileged with the host's `/` mounted, and Alloy, which holds the Docker
 socket, can still reach the image as root, as they can every host file. node-exporter mounts `/`
 too, but runs as `nobody`, which the folder's mode keeps out.

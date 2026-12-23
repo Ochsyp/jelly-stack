@@ -3,7 +3,7 @@
 # ci/test of jelly-stack (the standard's ci/ interface): every config the Pi loads, checked with
 # the tool that consumes it, promtool's unit tests of the daily check and the failed-sends
 # panel, nginx in front of a stub Grafana, the Grafana provisioning smoke test, and the host
-# scripts' harnesses once more inside Debian 12, with the Pi's mawk. Promtail runs from
+# scripts' harnesses once more inside Debian 12, with the Pi's mawk. Alloy runs from
 # docker-compose.yml's pin. The other images are at tags that matched the Pi when last bumped by
 # hand; the Pi re-pulls :latest nightly, so bump them with it. Compose and systemd-analyze are the
 # runner's own. Every check runs, also after one failed. It needs Docker and sudo, and installs
@@ -97,21 +97,14 @@ step 'blackbox config check' docker run --rm -v "$PWD/prometheus:/p:ro" \
 step 'loki -verify-config' docker run --rm -v "$PWD/loki:/etc/loki:ro" grafana/loki:3.7.9 \
     -config.file=/etc/loki/loki-config.yml -verify-config
 
-# -check-syntax only unmarshals the YAML; -dry-run also compiles every pipeline stage and then
-# keeps running, so a container still up after 15s passed.
-promtail_dry_run() {
-    local image running
-    image=$(awk '$1 == "image:" && $2 ~ /^grafana\/promtail:/ { print $2 }' docker-compose.yml)
-    docker run -d --name promtail-ci --tmpfs /positions -v "$PWD/promtail:/etc/promtail:ro" \
-        "${image:?docker-compose.yml names no Promtail image}" -config.file=/etc/promtail/promtail-config.yml -dry-run > /dev/null ||
-        return 1
-    sleep 15
-    running=$(docker inspect -f '{{.State.Running}}' promtail-ci)
-    docker logs promtail-ci 2>&1 | tail -n 20
-    docker rm -f promtail-ci > /dev/null
-    [[ $running == true ]]
+# Compiles every pattern and template too. scripts/ci/alloy-real.sh sends lines through the file.
+alloy_validate() {
+    local image
+    image=$(awk '$1 == "image:" && $2 ~ /^grafana\/alloy:/ { print $2 }' docker-compose.yml)
+    docker run --rm -v "$PWD/alloy:/etc/alloy:ro" "${image:?docker-compose.yml names no Alloy image}" \
+        validate /etc/alloy/config.alloy
 }
-step 'promtail pipelines compile (-dry-run)' promtail_dry_run
+step 'alloy validate' alloy_validate
 
 # Throwaway certificates stand in for the host's, which never leave it. No container's name gets a
 # stub address: nginx must load its config, and so start, while any app behind it is down.
@@ -297,7 +290,7 @@ step 'squid -k parse' docker run --rm "${squid_opts[@]}" \
 
 # The container update's own command rotates the logs of a running Squid: the old lines move to
 # access.log.0, a new request lands in access.log, and the image still forwards it to Docker's
-# log, which Promtail ships. Squid denies both requests, which come from outside its network.
+# log, which Alloy ships. Squid denies both requests, which come from outside its network.
 squid_rotates() {
     local rc=0
     ask() { curl -s -o /dev/null -w '%{http_code}' -m 5 -x http://127.0.0.1:13128 "http://$1/"; }
