@@ -24,6 +24,7 @@ const step = Object.fromEntries(flow.flowPlugins.filter((p) => p.pluginName === 
   fs.writeFileSync(file, p.inputsDB.code);
   return [p.id, file];
 }));
+const { tooShort } = require(step.check).parts || {};
 const { chooseSound, encoder, pictureFaults, pictureFilters, plainSubtitles } = require(step.decide).parts;
 
 const sound = (index, language, channels, more = {}) => ({
@@ -60,6 +61,11 @@ test('sound: commentary and descriptions only when the language has nothing else
   assert.deepEqual(chosen(sound(1, 'eng', 6, { title: 'Commentary by the director' }), sound(2, 'eng', 2)).tracks, [2]);
   assert.deepEqual(chosen(sound(1, 'ger', 6, { disposition: { visual_impaired: 1 } }), sound(2, 'deu', 2)).tracks, [2]);
   assert.deepEqual(chosen(sound(1, 'eng', 2, { title: 'Audio Description' })).tracks, [1]);
+});
+test('sound: commentary in English does not push out the sound of the film', () => {
+  const r = chosen(sound(1, 'jpn', 2), sound(2, 'eng', 2, { title: 'Commentary' }));
+  assert.deepEqual(r.tracks, [1]);
+  assert.match(r.notes, /only commentary or descriptions, left out: eng/);
 });
 test('sound: neither English nor German keeps what there is and reports it', () => {
   const r = chosen(sound(1, 'jpn', 2), sound(2, 'kor', 6));
@@ -105,11 +111,20 @@ test('picture: encoded only for its key frames it stays near the size of the sou
   for (const nvidia of [false, true]) {
     const near = encoder(nvidia, ['key frames'], 3000000);
     assert.equal(near[near.indexOf('-b:v') + 1], '3750000');
+    const fast = encoder(nvidia, ['key frames'], 7500000);
+    assert.equal(fast[fast.indexOf('-b:v') + 1], '8000000', 'never above the maximum');
     assert.ok(!near.includes('-crf') && !near.includes('-cq'));
     for (const reasons of [['codec'], ['key frames', 'data rate'], ['size', 'key frames']]) {
       assert.ok(encoder(nvidia, reasons, 3000000).some((a) => a === '-crf' || a === '-cq'), reasons.join());
     }
   }
+});
+
+test('check: each sound track is as long as its own source, whatever the others are', () => {
+  const source = [{ index: 1, duration: '900' }, { index: 2, tags: { DURATION: '00:16:40.000000000' } }, { index: 3 }];
+  assert.ok(!tooShort(source, 1, { duration: '899' }));
+  assert.ok(tooShort(source, 2, { duration: '899' }));
+  assert.ok(!tooShort(source, 3, { duration: '5' }), 'a source that does not say its length');
 });
 
 test('styled subtitles become plain, without drawings and doubles', () => {
@@ -124,9 +139,9 @@ test('styled subtitles become plain, without drawings and doubles', () => {
 
 // Two libraries and an app. Like Sonarr's own scan: a video it knows that is gone takes along every subtitle
 // file registered to it that is still there; after that it registers what it finds.
-const world = async (name, { app = 'sonarr' } = {}) => {
+const world = async (name, { app = 'sonarr', show = 'Some Show' } = {}) => {
   const media = path.join(scratch, name);
-  const folder = path.join(media, 'Series', 'Some Show', 'Season 01');
+  const folder = path.join(media, 'Series', show, 'Season 01');
   fs.mkdirSync(folder, { recursive: true });
   fs.mkdirSync(path.join(media, 'Movies', 'Some Film'), { recursive: true });
   const write = (file, text) => fs.writeFileSync(path.join(folder, file), text);
@@ -154,7 +169,7 @@ const world = async (name, { app = 'sonarr' } = {}) => {
       if (q.headers['x-api-key'] !== KEY) return send(401, {});
       if (q.url === '/api/v3/series') return send(200, [{ id: 3, path: '/other/Another' }, { id: 7, path: '/data/media/Series/Some Show/' }]);
       if (q.method === 'POST') { w.scan(); if (w.afterScan) w.afterScan(); return send(201, { id: 55 }); }
-      return send(200, { status: 'completed' });
+      return send(200, { status: w.busy ? 'started' : 'completed' });
     });
   });
   await new Promise((done) => { server.listen(0, '127.0.0.1', done); });
@@ -204,6 +219,71 @@ test('subtitle files survive the new name of the video', async () => {
   assert.ok(w.asked.some((q) => q.includes('"RescanSeries","seriesId":7')));
   w.scan();
   assert.deepEqual(w.deleted, [], 'also at the next scan');
+});
+
+test('the app finds a show that sits one folder deeper', async () => {
+  const w = await world('deeper', { show: 'Anime/Some Show' });
+  const a = w.job();
+  await aside(a);
+  w.replace();
+  await back(a);
+  w.scan();
+  w.complete();
+  assert.ok(w.asked.some((q) => q.includes('"seriesId":7')));
+});
+
+test('a folder the app does not know is reported', async () => {
+  const w = await world('unknown', { show: 'Strange Show' });
+  const a = w.job();
+  await aside(a);
+  w.replace();
+  await back(a);
+  w.complete();
+  assert.match(w.logs.join(), /REPORT: sonarr does not know this folder/);
+});
+
+test('a job does not wait for the app because of files another job left', async () => {
+  const w = await world('no waiting');
+  await aside(w.job());
+  w.replace();
+  w.status = 500;
+  w.age();
+  const from = Date.now();
+  await back({ ...w.film(), waitForApp: 20000 });
+  assert.ok(Date.now() - from < 5000);
+  assert.ok(!fs.existsSync(path.join(w.folder, 'Show - 1.en.srt')));
+});
+
+test('two jobs at the same files: both end well', async () => {
+  const w = await world('two jobs');
+  const a = w.job();
+  await aside(a);
+  w.replace();
+  const other = w.args('Series', path.join(w.folder, 'Show - 1.mp4'));
+  w.busy = true;
+  setTimeout(() => { w.busy = false; }, 600); // both ask by then, and the other job hears it first
+  a.waitForApp = 5000;
+  other.waitForApp = 5000;
+  await Promise.all([back(other), new Promise((r) => { setTimeout(r, 300); }).then(() => back(a))]);
+  w.complete();
+});
+
+test('a disk that is full while a subtitle file is written leaves no cut file', async () => {
+  const w = await world('full disk');
+  const a = w.job();
+  await aside(a);
+  w.replace();
+  const { copyFileSync } = fs;
+  fs.copyFileSync = (from, to) => { fs.writeFileSync(to, 'eng'); throw Object.assign(new Error('full'), { code: 'ENOSPC' }); };
+  try {
+    await assert.rejects(back(a), /stay aside/);
+  } finally {
+    fs.copyFileSync = copyFileSync;
+  }
+  assert.deepEqual(fs.readdirSync(w.folder).sort(), ['Show - 1.mp4', 'Show - 10.en.srt']);
+  w.age();
+  await back(w.film());
+  w.complete();
 });
 
 test('a library without an app needs none', async () => {

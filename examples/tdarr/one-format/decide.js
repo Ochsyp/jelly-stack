@@ -42,16 +42,17 @@ const chooseSound = (streams, notes) => {
     notes.push('the source has no sound');
     return [];
   }
-  const languages = [...new Set(all.map(language))];
+  // Commentary alone is not the sound of the film, so it never stands in for it.
+  const normal = all.filter((s) => !isSpecial(s));
+  const pool = normal.length ? normal : all;
+  const languages = [...new Set(pool.map(language))];
+  const only = [...new Set(all.map(language))].filter((l) => ['eng', 'ger'].includes(l) && !languages.includes(l));
+  if (only.length) notes.push(`only commentary or descriptions, left out: ${only.join(', ')}`);
   const wanted = languages.filter((l) => ['eng', 'ger', 'und'].includes(l));
   if (!wanted.length) notes.push(`no English or German sound, kept: ${languages.join(', ')}`);
   else if (wanted.join() === 'und') notes.push('the sound has no language mark');
-  const best = (wanted.length ? wanted : languages).map((l) => {
-    const mine = all.filter((s) => language(s) === l);
-    const normal = mine.filter((s) => !isSpecial(s));
-    return (normal.length ? normal : mine).sort((a, b) => b.channels - a.channels
-      || (Number(b.bit_rate) || 0) - (Number(a.bit_rate) || 0) || a.index - b.index)[0];
-  });
+  const best = (wanted.length ? wanted : languages).map((l) => pool.filter((s) => language(s) === l)
+    .sort((a, b) => b.channels - a.channels || (Number(b.bit_rate) || 0) - (Number(a.bit_rate) || 0) || a.index - b.index)[0]);
   // Some players take the first track, others the default one, so they are the same.
   return best.sort((a, b) => flag(b, 'default') - flag(a, 'default') || a.index - b.index);
 };
@@ -101,7 +102,8 @@ const pictureFilters = (faults) => {
 // The encoder and how good it has to be. A picture whose only fault is its key frames cannot get better,
 // so it gets an average data rate near its own; with a fixed quality NVIDIA cards made it twice as large.
 const encoder = (nvidia, reasons, rate) => {
-  const near = reasons.join() === 'key frames' ? ['-b:v', String(Math.round(rate * GROW_FOR_KEY_FRAMES))] : null;
+  const near = reasons.join() === 'key frames'
+    ? ['-b:v', String(Math.min(MAX_VIDEO_RATE, Math.round(rate * GROW_FOR_KEY_FRAMES)))] : null;
   return nvidia
     ? ['-c:v:0', 'h264_nvenc', '-preset', 'p5', '-rc', 'vbr', ...(near || ['-cq', '23', '-b:v', '0']),
       '-spatial-aq', '1', '-temporal-aq', '1', '-bf', '3', '-forced-idr', '1']
@@ -247,7 +249,12 @@ module.exports = async (args) => {
       '-metadata', `comment=${MARK}`, '-movflags', '+faststart', '-max_muxing_queue_size', '9999'],
   };
   args.variables.user.expected = JSON.stringify({
-    levels, subtitles: kept.length, encoded: reasons.length > 0, maxKeyGap: reasons.length ? KEY_FRAME_EVERY + 1 : MAX_COPY_KEY_GAP,
+    levels,
+    from: sound.map((s) => s.index),
+    subtitles: kept.length,
+    encoded: reasons.length > 0,
+    // A key frame needs a frame to stand on, so a hole in the recording makes a gap longer.
+    maxKeyGap: reasons.length ? 2 * KEY_FRAME_EVERY : MAX_COPY_KEY_GAP,
     smallerThan: reasons.join() === 'data rate' ? sourceBytes : 0,
   });
   report();

@@ -16,7 +16,7 @@ names it under `### Migration`.
   - HDR10, HLG and Dolby Vision become normal colours. A picture that fits already is copied, unless
     its key frames lie more than 12 seconds apart, which makes jumping in the video slow.
   - Of the sound it keeps the best English and the best German track, both at -16 LUFS. A file with
-    neither keeps the sound it has.
+    neither keeps the sound it has. Commentary does not count as the sound of a film.
   - Text subtitles inside the file stay. The `.srt` files beside it survive the new name of the
     video: Sonarr and Radarr delete them otherwise. A job that is killed half way loses none; the
     next job puts them back.

@@ -12,6 +12,12 @@ const seconds = (stream) => {
   return Number(stream.duration) || (h * 3600 + m * 60 + s) || 0;
 };
 
+// Is this track clearly shorter than the one it was made from? Some sources do not say how long theirs is.
+const tooShort = (source, index, track) => {
+  const before = seconds(source.find((s) => s.index === index));
+  return Number(track.duration) < before - Math.max(5, before * 0.05);
+};
+
 module.exports = async (args) => {
   const result = args.inputFileObj;
   const source = args.originalLibraryFile;
@@ -37,10 +43,8 @@ module.exports = async (args) => {
   const length = Number(source.ffProbeData.format.duration);
   const now = Number(result.ffProbeData.format.duration);
   need(Math.abs(length - now) <= LENGTH_WITHIN(length), `${now} seconds long instead of ${length}`);
-  const longest = Math.max(0, ...source.ffProbeData.streams.filter((s) => s.codec_type === 'audio').map(seconds));
-  if (longest) {
-    need(sound.every((s) => Number(s.duration) >= longest - Math.max(5, longest * 0.05)), 'a sound track ends too early');
-  }
+  need(!sound.some((s, i) => i in expected.from && tooShort(source.ffProbeData.streams, expected.from[i], s)),
+    'a sound track ends too early');
 
   if (video) {
     const work = path.join(args.workDir, 'check');
@@ -71,3 +75,5 @@ module.exports = async (args) => {
   args.jobLog('The result is good');
   return { outputFileObj: result, outputNumber: 1, variables: args.variables };
 };
+
+module.exports.parts = { tooShort };

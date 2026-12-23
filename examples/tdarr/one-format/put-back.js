@@ -1,6 +1,7 @@
 // Asks Sonarr or Radarr to look at the folder again, waits for that, and puts the subtitle files back.
 // It also does this for files an interrupted job left behind, so it stands at the start of the flow too.
 // While the app does not answer, the files stay where they are: put back too early, the app deletes them.
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 
@@ -31,20 +32,21 @@ const ask = async (app, shared, what, body) => {
   throw error;
 };
 
-const rescan = async (args, note) => {
+// Only the files of this job are worth waiting for an app that does not answer; others get one try.
+const rescan = async (args, note, patient) => {
   const { app } = note;
   const shared = args.userVariables.global || {};
   const until = Date.now() + (args.waitForApp || WAIT_FOR_APP);
-  const own = note.folder.split(path.sep)[0];
+  const folders = note.folder.split(path.sep); // the title's folder is one of these, not always the first
   const kind = app === 'sonarr' ? 'series' : 'movie';
   let command;
   for (;;) {
     try {
       if (!command) {
         const all = await ask(app, shared, kind);
-        const mine = all.find((x) => String(x.path).split(/[\\/]/).filter(Boolean).pop() === own);
+        const mine = all.find((x) => folders.includes(String(x.path).split(/[\\/]/).filter(Boolean).pop()));
         if (!mine) {
-          args.jobLog(`${app} does not know this folder, so it deletes nothing in it`);
+          args.jobLog(`REPORT: ${app} does not know this folder, so nobody asked it to look: ${note.folder}`);
           return;
         }
         command = await ask(app, shared, 'command', app === 'sonarr'
@@ -60,7 +62,7 @@ const rescan = async (args, note) => {
         throw new Error(`${app} could not look at the folder`);
       }
     } catch (e) {
-      if (e.final || Date.now() > until) throw e;
+      if (e.final || !patient || Date.now() > until) throw e;
       args.jobLog(`${e.message}, trying again`);
       await sleep(Math.min(15000, args.waitForApp || 15000));
     }
@@ -70,31 +72,32 @@ const rescan = async (args, note) => {
 };
 
 // Never overwrites: a file that came in the meantime stays, and ours gets a name of its own beside it.
+// It is written under a name for the moment first, so that nothing leaves half a file under the real one.
 const putBack = (args, from, folder, name, stem) => {
   if (!fs.existsSync(from)) return;
+  const part = path.join(folder, `.${crypto.randomBytes(6).toString('hex')}.part`);
   const names = [name, `${stem}.earlier${name.slice(stem.length)}`];
   for (let i = 2; i < 20; i += 1) names.push(`${stem}.earlier${i}${name.slice(stem.length)}`);
-  for (const n of names) {
-    const to = path.join(folder, n);
-    try {
-      fs.copyFileSync(from, to, fs.constants.COPYFILE_EXCL);
-      const { atime, mtime } = fs.statSync(from);
-      fs.utimesSync(to, atime, mtime);
-      if (n !== name) args.jobLog(`REPORT: a new subtitle file came meanwhile, the earlier one is now ${n}`);
-      fs.unlinkSync(from);
-      return;
-    } catch (e) {
-      if (e.code !== 'EEXIST') throw e;
-      if (fs.readFileSync(from).equals(fs.readFileSync(to))) {
-        fs.unlinkSync(from);
-        return;
-      }
+  try {
+    fs.copyFileSync(from, part);
+    const { atime, mtime } = fs.statSync(from);
+    fs.utimesSync(part, atime, mtime);
+    const free = names.find((n) => !fs.existsSync(path.join(folder, n))
+      || fs.readFileSync(path.join(folder, n)).equals(fs.readFileSync(part)));
+    if (!free) throw new Error('No free name for a subtitle file');
+    if (!fs.existsSync(path.join(folder, free))) {
+      fs.renameSync(part, path.join(folder, free));
+      if (free !== name) args.jobLog(`REPORT: a new subtitle file came meanwhile, the earlier one is now ${free}`);
     }
+    fs.rmSync(from, { force: true });
+  } catch (e) {
+    if (e.code !== 'ENOENT' || fs.existsSync(from)) throw e; // otherwise another job has put it back
+  } finally {
+    fs.rmSync(part, { force: true });
   }
-  throw new Error('No free name for a subtitle file');
 };
 
-const finish = async (args, library, place) => {
+const finish = async (args, library, place, mine) => {
   const noteFile = path.join(place, 'note.json');
   const note = JSON.parse(fs.readFileSync(noteFile, 'utf8'));
   const folder = path.join(library, note.folder);
@@ -109,7 +112,7 @@ const finish = async (args, library, place) => {
   if (fs.existsSync(at(`${note.original}.partial.old`))) {
     args.jobLog(`REPORT: the source is still there beside the result: ${note.original}.partial.old`);
   }
-  if (!fs.existsSync(at(note.original)) && note.app !== 'none') await rescan(args, note);
+  if (!fs.existsSync(at(note.original)) && note.app !== 'none') await rescan(args, note, mine);
   if (fs.existsSync(folder)) {
     note.files.forEach((f) => putBack(args, path.join(place, f.as), folder, f.name, path.parse(note.original).name));
     args.jobLog(`${note.files.length} subtitle files are back`);
@@ -159,12 +162,14 @@ module.exports = async (args) => {
           .map((f) => lastChange(path.join(library, note.folder, f))));
         if (!mine && !same && Date.now() - alive < staleAfter) continue;
         if (!mine) args.jobLog('Found subtitle files that an interrupted job left behind');
-        await finish(args, library, place);
+        await finish(args, library, place, mine);
       } catch (e) {
-        if (mine) {
+        if (e.code === 'ENOENT' && !fs.existsSync(path.join(place, 'note.json'))) {
+          args.jobLog('Another job was quicker and has put these files back');
+        } else if (mine) {
           user.asideFailed = 'yes';
           failure = e;
-        } else if (e.code !== 'ENOENT') { // the other machine was quicker
+        } else {
           args.jobLog(`REPORT: left-behind subtitle files stay aside for now: ${e.message}`);
         }
       }
