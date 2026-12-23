@@ -8,6 +8,50 @@ names it under `### Migration`.
 
 ## [Unreleased]
 
+## [4.1.0] - 2026-12-23
+
+A minor: a host on 4.0.0 installs it by itself between 04:55 and 06:15, or you install it by day
+with `sudo /usr/local/lib/jelly-stack/update-release.sh --apply v4.1.0`. The firewall gets a short,
+fixed list of rules.
+
+- **Away for up to two minutes:** the tunnel and the apps' way to the internet. The install creates
+  Squid and cloudflared again, with their new fixed addresses. Every other container runs on.
+
+### Migration
+
+Nothing is needed before the install. The health gate does not try the ways out to the internet, so
+try them after it:
+
+1. Open a page through the tunnel.
+2. Start a download that has peers.
+3. Open a website on a device at home that uses Pi-hole.
+4. Let one app look for updates or search an indexer.
+
+**The way back:** `sudo /usr/local/lib/jelly-stack/update-release.sh --rollback` brings back 4.0.0
+with its firewall rules. It must reach GitHub. If the new rules cut off the way there, first load
+the ones of 4.0.0 from the host's own copy. That also restarts Seerr, and the 05:07 container update
+writes the new rules again, so run the rollback on the same day:
+
+```bash
+sudo git -C /srv/jelly-stack show v4.0.0:host/update-firewall.sh |
+  sudo tee /root/firewall-4.0.0.sh > /dev/null
+sudo bash /root/firewall-4.0.0.sh
+```
+
+**When the power fails during the install,** the host finishes or undoes it at its next start. The
+updater of 4.0.0 runs this install, and one case it cannot undo alone: a stop after the new files
+are there and before the new rules are. The log then says `the stack needs manual repair`, and the
+tunnel and the apps have no internet. An install that fails while it creates the two containers can
+end the same way. Then:
+
+1. `cat /srv/jelly-stack/VERSION` prints `4.0.0`. If not, stop and follow
+   [Manual repair](docs/repair.md#manual-repair).
+2. `sudo /srv/jelly-stack/host/update-firewall.sh` writes the rules of 4.0.0. It prints no
+   `[ERROR]`.
+3. `sudo /usr/local/lib/jelly-stack/update-release.sh --health` ends with `the health gate passed`.
+4. `sudo mv /var/lib/jelly-stack/transaction /var/lib/jelly-stack/transaction.repaired` prints
+   nothing. The next nightly run installs 4.1.0 again.
+
 ### Changed
 
 - The repository's privacy check knows two more of the stack's own fixed container addresses, for
@@ -819,7 +863,8 @@ Compared with the files the host runs now:
   whole and no new finding comes from it. Its sample addresses move from private ranges to the
   documentation ranges.
 
-[Unreleased]: https://github.com/Ochsyp/jelly-stack/compare/v4.0.0...HEAD
+[Unreleased]: https://github.com/Ochsyp/jelly-stack/compare/v4.1.0...HEAD
+[4.1.0]: https://github.com/Ochsyp/jelly-stack/compare/v4.0.0...v4.1.0
 [4.0.0]: https://github.com/Ochsyp/jelly-stack/compare/v3.1.0...v4.0.0
 [3.1.0]: https://github.com/Ochsyp/jelly-stack/compare/v3.0.1...v3.1.0
 [3.0.1]: https://github.com/Ochsyp/jelly-stack/compare/v3.0.0...v3.0.1
