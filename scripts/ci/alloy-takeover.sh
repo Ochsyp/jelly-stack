@@ -37,6 +37,8 @@ docker run -d --name promtail --network alloy-ci_monitoring \
   grafana/promtail:3.6.11@sha256:a761cb834cfaeee29745440d4884d6748f0a08d8f68928db1d707018c1dcfbe9 \
   -config.file=/etc/promtail/promtail-config.yml > /dev/null || { fail 'Promtail starts'; finish; }
 expect 'Promtail: Loki holds what alloy-real.sh expects of Alloy' ''
+memory() { echo "      memory of $1: $(docker stats --no-stream --format '{{.MemUsage}}' "$1")"; }
+memory promtail
 docker stop -t 30 promtail > /dev/null || fail 'Promtail stops'
 if grep -qF '/host-logs/update-release.log' "$S/stack/promtail/positions/positions.yaml"; then
   pass "Promtail saved its positions"
@@ -49,4 +51,5 @@ printf '%s\n' "$NEW" >> "$S/host-logs/cron-canary.log"
 start 'after Promtail'
 sleep 30
 expect 'Alloy goes on where Promtail stopped, and sends nothing twice' "      not expected: ('warn', '$NEW')"
+memory alloy
 finish
