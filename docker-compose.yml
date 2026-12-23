@@ -46,9 +46,9 @@ services:
   jellyfin:
     container_name: jellyfin
     image: jellyfin/jellyfin:latest
-    # Root, until .env names a normal user in JELLYFIN_USER. Its files need that owner first:
-    # docs/setup.md, Jellyfin's user.
-    user: ${JELLYFIN_USER:-0:0}
+    # A must in .env, so that Jellyfin never runs as root without anyone's choice. Its files need
+    # that owner first: docs/setup.md, Jellyfin's user.
+    user: ${JELLYFIN_USER:?JELLYFIN_USER is missing from .env}
     networks:
       - jelly_internal
     environment:
@@ -63,8 +63,8 @@ services:
       # image-backup keeps the nightly image of the system disk, and its weekly copies, in
       # .image-backup on the media disk, with .env and every host key inside. This empty
       # read-only tmpfs takes that folder's place in the container. The folder is root-only
-      # on the host, but root in a container reads past its mode, as Jellyfin does without
-      # JELLYFIN_USER; then this mount is the only protection. Every service that mounts the
+      # on the host, but root in a container reads past its mode, as Jellyfin does when
+      # JELLYFIN_USER is 0:0; then this mount is the only protection. Every service that mounts the
       # whole media disk carries the same mount; CI's scripts/ci/check-image-mask.py fails
       # without it.
       - type: tmpfs

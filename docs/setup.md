@@ -11,7 +11,7 @@ Copy each `.example` to the name in the table, and fill in the real values befor
 
 | File | What it holds | While it is missing |
 |---|---|---|
-| `.env` | tunnel token, Jellyfin API key, Pi-hole password, Discord webhook, host names and paths. `root:root` with mode `0600`, which the alert path watchdog checks | Compose refuses to start without `GRAFANA_HOST` or `YTM_ALLOWED_HOSTS` |
+| `.env` | tunnel token, Jellyfin API key, Pi-hole password, Discord webhook, host names and paths. `root:root` with mode `0600`, which the alert path watchdog checks | Compose refuses to start without `GRAFANA_HOST`, `JELLYFIN_USER` or `YTM_ALLOWED_HOSTS` |
 | `cloudflared/config.yml` | the tunnel and its public hostnames | Compose refuses to start cloudflared |
 | `prometheus/targets/blackbox-internal-lan.yml`, `blackbox-external.yml` | the addresses the probes ask | Compose refuses to start Prometheus |
 | `squid/blackbox_targets.txt` | the hostnames the external probes may reach | Compose refuses to start Squid |
@@ -103,18 +103,18 @@ is not published.
 
 ## Jellyfin's user
 
-Without `JELLYFIN_USER` in `.env`, Jellyfin runs as root in its container, with the whole media disk
-writable. As a normal user, a hole in Jellyfin or a plugin gets only that user's rights. Take `PUID`
-and `PGID` as UID and GID. That user must be able to read the media and the files in
+`JELLYFIN_USER` in `.env` says who Jellyfin runs as. As a normal user, a hole in Jellyfin or a plugin
+gets only that user's rights; as root it could write the whole media disk. Take `PUID` and `PGID` as
+UID and GID. That user must be able to read the media and the files in
 `jellyfin/jellyfin-cert/`, and to write the library folders if Jellyfin saves subtitles or deletes
 films there.
 
-**On a new host,** add the line before Jellyfin's first start, and give the empty folder that owner:
+**On a new host,** give the empty folder that owner before Jellyfin's first start:
 `sudo chown UID:GID /mnt/jellyfin-config`.
 
 **On a host where Jellyfin already ran as root.** It is away for about a minute, at step 3:
 
-1. Add `JELLYFIN_USER=UID:GID` to `.env`.
+1. Set `JELLYFIN_USER=UID:GID` in `.env`.
 2. `sudo docker exec -u 0 jellyfin chown -R UID:GID /config /cache` prints nothing. Jellyfin runs on
    meanwhile.
 3. At once, in `/srv/jelly-stack`: `sudo docker compose up -d jellyfin`.
@@ -125,5 +125,5 @@ films there.
 6. `sudo docker exec jellyfin id -u` prints UID. Sign in, play a film, and play one that Jellyfin must
    convert.
 
-**The way back:** delete the line in `.env`, then steps 3 and 5. Root reads and writes every file, so
-no owner changes back. Before you set the line again, start at step 1.
+**The way back:** set `JELLYFIN_USER=0:0`, which is root, then steps 3 and 5. Root reads and writes
+every file, so no owner changes back. To leave root again, start at step 1.
