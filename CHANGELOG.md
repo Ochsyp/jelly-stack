@@ -12,6 +12,8 @@ names it under `### Migration`.
 
 - CI's test of Jellyfin's user no longer fails by chance. Compose makes the networks in any order,
   and `monitoring` could take the address range of `proxy_lan`; the test gives it one of its own.
+- The same test repeats the change of owner once, as `docs/setup.md` says, when Jellyfin still wrote a
+  file as root meanwhile.
 
 ## [3.1.0] - 2026-12-22
 
