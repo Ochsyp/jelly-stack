@@ -61,9 +61,10 @@ A phase of a larger plan may use a branch `phase/<n>-<slug>`, such as
 
 `docker-compose.yml` pins four images by version and digest.
 
-**cAdvisor and Promtail:** Dependabot proposes a newer version once a week. CI starts cAdvisor from
-the new image and checks the metrics the alerts and dashboards read, and Promtail's config with the
-new Promtail. Read the image's release notes before you merge.
+**cAdvisor and Alloy:** Dependabot proposes a newer version once a week. CI starts both from the new
+image. It checks the cAdvisor metrics that the alerts and dashboards read, and that Alloy sends
+made-up lines to Loki with the right level and without their secrets. Read the image's release notes
+before you merge.
 
 **youtube-manager and its token provider:** a pull request moves them, on the maintainer's machine,
 only to a youtube-manager release that is sealed:
@@ -192,7 +193,7 @@ CI runs three stages of this repository's own, beside the standard's checks:
 - **`ci/lint`** runs `scripts/check-local.sh` twice, in the runner's locale and under
   en_US.UTF-8, with the standard's pinned ShellCheck and a pinned yamllint.
 - **`ci/test`** checks every config the Pi loads with the tool that consumes it: Compose, the
-  image-backup mask, promtool, LogQL, blackbox_exporter, Loki, Promtail, nginx, Squid and
+  image-backup mask, promtool, LogQL, blackbox_exporter, Loki, Alloy, nginx, Squid and
   systemd-analyze. Then it runs:
   - promtool's unit tests of the daily check and the failed-sends panel
     (`scripts/ci/heartbeat-test.yml`);
@@ -201,7 +202,8 @@ CI runs three stages of this repository's own, beside the standard's checks:
     runs.
 - **`ci/system`** runs the preflight, the mount watchdog and the container update on real Docker
   as root, in the runner's locale and under en_US.UTF-8, on amd64. It also starts youtube-manager,
-  its worker and the token provider from their pinned images, and cAdvisor, whose metrics it checks.
+  its worker and the token provider from their pinned images, cAdvisor, whose metrics it checks, and
+  Alloy, whose lines it compares with `scripts/ci/alloy-lines.py`.
   Jellyfin moves from root to a normal user and back, as [docs/setup.md](docs/setup.md#jellyfins-user)
   says.
 

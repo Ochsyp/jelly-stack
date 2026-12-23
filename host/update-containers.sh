@@ -44,7 +44,7 @@ success() { log "INFO"  "$GREEN"  "$*"; }
 warn()    { log "WARN"  "$YELLOW" "$*"; }
 error()   { log "ERROR" "$RED"    "$*"; }
 
-# Emit a greppable ERROR line on any failure, so Promtail/Loki can alert without
+# Emit a greppable ERROR line on any failure, so Alloy/Loki can alert without
 # parsing exit codes. $LINENO resolves to run_logged's internals for wrapped
 # steps, so STEP is what names the step that actually failed.
 STEP='init'

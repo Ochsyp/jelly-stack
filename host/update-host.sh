@@ -3,7 +3,7 @@
 # -------------------------------------------------------
 # Host package update
 #
-# Runs the apt upgrade cycle unattended from cron. Every step is logged in the shape Promtail
+# Runs the apt upgrade cycle unattended from cron. Every step is logged in the shape Alloy
 # parses, and the closing "Host update complete." line is what jelly-stack-host-update-stale
 # watches for -- if this script dies partway, that line is absent and the alert fires.
 # -------------------------------------------------------
@@ -48,7 +48,7 @@ success() { log "INFO"  "$GREEN"  "$*"; }
 warn()    { log "WARN"  "$YELLOW" "$*"; }
 error()   { log "ERROR" "$RED"    "$*"; }
 
-# Emit a greppable ERROR line on any failure, so Promtail/Loki can alert without
+# Emit a greppable ERROR line on any failure, so Alloy/Loki can alert without
 # parsing exit codes. $LINENO resolves to run_logged's internals for wrapped
 # steps, so STEP is what names the step that actually failed.
 STEP='init'
@@ -57,7 +57,7 @@ trap 'error "update-host failed during ${STEP} (line $LINENO)."' ERR
 # Fold stdout and stderr into the logfile, or apt's error text goes to cron's
 # discarded stdout and the ERR trap reports a bare line number. apt writes
 # progress to stderr, so everything lands at INFO; info() keeps the level tag
-# first, which is what Promtail reads to derive the level.
+# first, which is what Alloy reads to derive the level.
 run_logged() {
   local tag="$1"; shift
   STEP="$tag"

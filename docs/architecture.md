@@ -76,8 +76,8 @@ Cloudflare. The LAN-facing ports bind every host interface and are not filtered 
 | Step | Who does it |
 |---|---|
 | Measures | Prometheus scrapes the exporters and the blackbox probes, which ask each page by its name, as a visitor does, and its container directly |
-| Collects logs | Promtail ships every container and host-script log to Loki |
+| Collects logs | Alloy ships every container and host-script log to Loki |
 | Shows and warns | Grafana provisions the dashboards and alert rules, which notify Discord ([alerts.md](alerts.md)) |
 
-Promtail normalises the level for the host scripts and most containers; the rest fall back to Loki's
+Alloy normalises the level for the host scripts and most containers; the rest fall back to Loki's
 own level detection.

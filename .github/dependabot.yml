@@ -21,7 +21,7 @@ updates:
     groups:
       github-actions:
         patterns: ["*"]
-  # The images docker-compose.yml pins by version and digest, cAdvisor and Promtail. The ones on
+  # The images docker-compose.yml pins by version and digest, cAdvisor and Alloy. The ones on
   # :latest are refreshed nightly by update-containers.sh. youtube-manager and its token provider
   # move by hand, because the seal of a new youtube-manager release must be checked first:
   # CONTRIBUTING.md, Pinned images.

@@ -242,36 +242,26 @@ for unit in "${UNIT_FILES[@]}"; do
 done
 (( UNIT_SCRIPTS )) || fail "host/*.service: no ExecStart runs a script here; the pattern no longer matches the files"
 
-# Print "job script path" for each target of Promtail's jelly-stack-cron job in the config $1,
-# whatever order its labels are in.
+# Print "job script path" for each target of the jelly-stack-cron job in Alloy's config $1, one
+# target a line, whatever order its labels are in.
 cron_targets() {
-  awk 'function out() { if (path != "") print job, script, path; job = ""; script = ""; path = "" }
-       /^  - job_name:/ { out(); injob = ($3 == "jelly-stack-cron"); next }
-       injob && /^      - targets:/ { out() }
-       injob && /^          job: / { job = $2 }
-       injob && /^          script: / { script = $2 }
-       injob && /^          __path__: / { path = $2 }
-       END { out() }' "$1"
+  awk '/^[[:space:]]*\/\// { next }
+       /__path__ = "/ && /job = "jelly-stack-cron"/ {
+         script = ""; path = ""
+         if (match($0, /script = "[^"]*"/)) script = substr($0, RSTART + 10, RLENGTH - 11)
+         if (match($0, /__path__ = "[^"]*"/)) path = substr($0, RSTART + 12, RLENGTH - 13)
+         print "jelly-stack-cron", script, path
+       }' "$1"
 }
 
-cat > "$SCRATCH/targets.yml" <<'EOF'
-  - job_name: jelly-stack-cron
-    static_configs:
-      - targets:
-          - localhost
-        labels:
-          __path__: /host-logs/a.log
-          script: a
-          job: jelly-stack-cron
-      - targets:
-          - localhost
-        labels:
-          script: b
-          __path__: /host-logs/b.log
-  - job_name: other
+cat > "$SCRATCH/targets.alloy" <<'EOF'
+    { __path__ = "/host-logs/a.log", job = "jelly-stack-cron", script = "a" },
+    { script = "b", job = "jelly-stack-cron", __path__ = "/host-logs/b.log" },
+    // { __path__ = "/host-logs/c.log", job = "jelly-stack-cron", script = "c" },
+    { __path__ = "/app-logs/d.log", job = "app-logs", app = "d" },
 EOF
-selftest "Promtail targets in any label order" "jelly-stack-cron a /host-logs/a.log| b /host-logs/b.log|" \
-  "$(cron_targets "$SCRATCH/targets.yml" | tr '\n' '|')"
+selftest "Alloy targets in any label order" "jelly-stack-cron a /host-logs/a.log|jelly-stack-cron b /host-logs/b.log|" \
+  "$(cron_targets "$SCRATCH/targets.alloy" | tr '\n' '|')"
 
 # Print a problem for each log ($2 and on) that the targets $1, as cron_targets prints them, do
 # not ship under job jelly-stack-cron with a script label of the log's own name:
@@ -283,11 +273,11 @@ log_problems() {
     name="${log##*/}"
     name="${name%.log}"
     grep -qxF "jelly-stack-cron $name /host-logs/$name.log" <<< "$targets" \
-      || echo "$log: no Promtail target with job jelly-stack-cron, script $name and __path__ /host-logs/$name.log"
+      || echo "$log: no Alloy target with job jelly-stack-cron, script $name and __path__ /host-logs/$name.log"
   done
 }
 
-selftest "host logs Promtail misses" 3 "$(log_problems "jelly-stack-cron a /host-logs/a.log${NL}jelly-stack-cron c /host-logs/other.log${NL}app-logs d /host-logs/d.log" \
+selftest "host logs Alloy misses" 3 "$(log_problems "jelly-stack-cron a /host-logs/a.log${NL}jelly-stack-cron c /host-logs/other.log${NL}app-logs d /host-logs/d.log" \
   /var/log/a.log /var/log/b.log /var/log/c.log /var/log/d.log | wc -l | tr -d ' ')"
 
 # Print a problem for each script ($1 and on) without exactly one LOGFILE line in the form
@@ -315,7 +305,7 @@ selftest "LOGFILE lines this check cannot read" 4 "$(logfile_problems "$SCRATCH/
 
 # Every host script, and every script cron or a unit runs, names its log in that form; then
 # every such log, and every log a cron job writes to, must be shipped.
-TARGETS="$(cron_targets promtail/promtail-config.yml)"
+TARGETS="$(cron_targets alloy/config.alloy)"
 mapfile -t LOG_SCRIPTS < <({ git ls-files -- 'host/*.sh'
                              cat "${CRON_FILES[@]}" "${UNIT_FILES[@]}" /dev/null | grep -v '^[[:space:]]*#' \
                                | grep -oE '/srv/jelly-stack/[A-Za-z0-9_./-]+\.sh' | sed 's|^/srv/jelly-stack/||'
@@ -356,7 +346,7 @@ script_rule_problems() {
   local uid script
   while read -r uid script; do
     grep -q "^jelly-stack-cron $script " <<< "$1" \
-      || echo "$uid selects script=\"$script\", which no Promtail target ships"
+      || echo "$uid selects script=\"$script\", which no Alloy target ships"
   done < <(rule_scripts "$2")
 }
 
@@ -383,13 +373,13 @@ dashboard_selectors() {
   grep -oE '\{job=\\"[^\\"]+\\", script=\\"[^\\"]+\\"\}' "$1" | sed 's/{job=\\"\([^\\"]*\)\\", script=\\"\([^\\"]*\)\\"}/\1 \2/' | sort -u
 }
 
-# Print a problem for each selector in the dashboard $2 whose job and script no Promtail target
+# Print a problem for each selector in the dashboard $2 whose job and script no Alloy target
 # among $1 ships: the panel would stay empty.
 dashboard_selector_problems() {
   local job script
   while read -r job script; do
     grep -q "^$job $script " <<< "$1" \
-      || echo "{job=\"$job\", script=\"$script\"}: no Promtail target ships it"
+      || echo "{job=\"$job\", script=\"$script\"}: no Alloy target ships it"
   done < <(dashboard_selectors "$2")
 }
 
@@ -402,17 +392,19 @@ EOF
 selftest "dashboard selectors nobody ships" 2 \
   "$(dashboard_selector_problems "jelly-stack-cron a /host-logs/a.log" "$SCRATCH/dashboard.json" | wc -l | tr -d ' ')"
 
-# The Logs dashboard's updater warnings select the updater's own stream and Promtail's level
-# "warn", which its jelly-stack-cron job sets as structured metadata from the [WARN] tag.
+# The Logs dashboard's updater warnings select the updater's own stream and Alloy's level
+# "warn", which the jelly-stack-cron match sets from the [WARN] tag and the last stage stores.
 LOGS_DASHBOARD=grafana/provisioning/dashboards/jelly-stack/jelly-stack-logs.json
 expect_equal "$LOGS_DASHBOARD: the updater's selector" \
   "$(dashboard_selectors "$LOGS_DASHBOARD" | grep ' update-release$' || true)" "jelly-stack-cron update-release"
 while read -r problem; do
   [[ -z "$problem" ]] || fail "$LOGS_DASHBOARD: $problem"
 done < <(dashboard_selector_problems "$TARGETS" "$LOGS_DASHBOARD")
-CRON_PIPELINE="$(awk '/^  - job_name:/ { injob = ($3 == "jelly-stack-cron") } injob' promtail/promtail-config.yml)"
-expect_equal "promtail jelly-stack-cron: [WARN] becomes level warn as structured metadata" \
-  "$(grep -cE '^          source: level$|"WARN" \}\}warn\{\{|^      - structured_metadata:$|^          level:$' <<< "$CRON_PIPELINE")" 4
+CRON_PIPELINE="$(awk '/^  stage\./ { keep = ($1 == "stage.structured_metadata") }
+                      $0 == "    selector = `{job=\"jelly-stack-cron\"}`" { keep = 1 }
+                      keep' alloy/config.alloy)"
+expect_equal "alloy jelly-stack-cron: [WARN] becomes level warn as structured metadata" \
+  "$(grep -cE '^      source   = "level"$|"WARN" \}\}warn\{\{|^    values = \{ level = "" \}$' <<< "$CRON_PIPELINE")" 3
 expect_equal "$LOGS_DASHBOARD: two updater warning panels filter on level warn" \
   "$(grep -cF 'script=\"update-release\"} | level=\"warn\"' "$LOGS_DASHBOARD")" 2
 
@@ -962,7 +954,7 @@ selftest "stop_grace_of reads a quoted value" 60s "$(stop_grace_of "$SCRATCH/com
 expect_equal "docker-compose.yml youtube-worker stop_grace_period" "$(stop_grace_of docker-compose.yml youtube-worker)" 60s
 
 # The images this repository pins: youtube-manager, which both of its services run, the PO-token
-# provider, which must be the release of the image's plugin, and cAdvisor and Promtail, which could
+# provider, which must be the release of the image's plugin, and cAdvisor and Alloy, which could
 # take over the host. Print a problem for each service ($2 and on) of Compose file $1 whose image is
 # no version with a digest, and one when they name different images.
 pin_problems() {
@@ -971,7 +963,7 @@ pin_problems() {
   for svc in "$@"; do
     image="$(awk -v svc="  $svc:" '$0 == svc { f = 1; next } /^[^ #]/ || /^  [^ #]/ { f = 0 }
       f && /^    image:/ { print $2 }' "$file")"
-    [[ "$image" =~ ^[^:@[:space:]]+:[0-9]+\.[0-9]+\.[0-9]+@sha256:[0-9a-f]{64}$ ]] \
+    [[ "$image" =~ ^[^:@[:space:]]+:v?[0-9]+\.[0-9]+\.[0-9]+@sha256:[0-9a-f]{64}$ ]] \
       || echo "$file $svc: image '$image' is not NAME:X.Y.Z@sha256:DIGEST"
     [[ -n "$first" ]] || first="$image"
     [[ "$image" == "$first" ]] || echo "$file $svc: image '$image' differs from $1's '$first'"
@@ -1009,7 +1001,7 @@ while read -r problem; do
 done < <(pin_problems docker-compose.yml youtube-manager youtube-worker
          pin_problems docker-compose.yml bgutil-provider
          pin_problems docker-compose.yml cadvisor
-         pin_problems docker-compose.yml promtail
+         pin_problems docker-compose.yml alloy
          own_code_problems docker-compose.yml)
 
 CHECKS=$(( CHECKS + 1 ))

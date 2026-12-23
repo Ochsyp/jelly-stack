@@ -69,7 +69,7 @@ STEP='init'
 trap 'error "mount-watchdog failed during ${STEP} (line $LINENO)."' ERR
 
 # Fold a command's stdout and stderr into the logfile through info(), which keeps
-# the level tag first. Raw output would reach Promtail untagged and land at level
+# the level tag first. Raw output would reach Alloy untagged and land at level
 # "unknown".
 run_logged() {
   local tag="$1"; shift

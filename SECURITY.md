@@ -85,8 +85,8 @@ their names elsewhere, so protect it with two-factor login.
 
 ## What this repository's own checks cover
 
-- **`ci/test`** checks nginx, Squid, Prometheus, blackbox_exporter, Loki, Promtail and Grafana
-  provisioning, plus the PromQL and LogQL inside the alert rules. Promtail runs from the image
+- **`ci/test`** checks nginx, Squid, Prometheus, blackbox_exporter, Loki, Alloy and Grafana
+  provisioning, plus the PromQL and LogQL inside the alert rules. Alloy runs from the image
   `docker-compose.yml` pins, the others at tags bumped by hand to match the Pi; Compose and
   systemd-analyze are the runner's own.
 - **`scripts/check-consistency.sh`** checks:
