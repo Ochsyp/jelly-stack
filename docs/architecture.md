@@ -73,8 +73,7 @@ Cloudflare. The LAN-facing ports bind every host interface and are not filtered 
 - Only Jellyfin and Seerr use TLS. The other pages are plain HTTP, where any other name or the bare
   address gets no answer.
 - nginx matches each host as `<service>.*`, so it needs no domain in the repository.
-- youtube-manager has no authentication, so the LAN must be a trusted network. Tdarr asks for a
-  login ([setup.md](setup.md#tdarrs-login)).
+- Tdarr asks for a login ([setup.md](setup.md#tdarrs-login)).
 
 ## Monitoring
 

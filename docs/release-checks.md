@@ -117,7 +117,7 @@ the installed release's checker, and only a host with none recorded uses the rel
 
 The run waits instead of refusing when:
 
-- a container that Squid or nginx names is stopped, or Docker cannot say whether it runs;
+- a container that Squid's config names is stopped, or Docker cannot say whether it runs;
 - an image cannot be pulled;
 - Docker or a check does not answer;
 - a signal, such as a restart of Docker, ends a check.
@@ -210,8 +210,8 @@ When the rollback's own gate fails, the log says `the stack needs manual repair`
 stays, and no run installs anything until you repaired the stack (see
 [Manual repair](repair.md#manual-repair)).
 
-Squid does not start while a container its config names is stopped, such as Tdarr. In releases up
-to 2.1.0 nginx needs Tdarr too. So a rollback needs them running:
+Squid does not start while a container its config names is stopped, such as Tdarr. So a rollback
+needs them running:
 
 - `--rollback` checks this first. It ends with the `[WARN]` `container tdarr is not running` and
   exit 75, and changes nothing. Run `sudo docker start tdarr`, then try again.
@@ -219,8 +219,8 @@ to 2.1.0 nginx needs Tdarr too. So a rollback needs them running:
   [Manual repair](repair.md#manual-repair) applies.
 
 No rollback undoes data a container migrated while the new release ran, or what the 05:07
-container update does to `:latest` images. An older pinned image that is gone is pulled again
-(see [Pinned images](releases.md#pinned-images)). A release that migrates data is a major and is installed by hand.
+container update does to `:latest` images. A release that migrates data is a major and is installed
+by hand.
 
 Grafana also keeps the alert rules, contact points and data sources the failed release added: it
 does not delete one because its file no longer names it. A kept rule still runs and can alert; a
@@ -228,9 +228,6 @@ silence in Grafana quiets it until a later release that has the same rule takes 
 
 A replaced unit is enabled again only when the install had enabled it; when that fails, it is a
 `[WARN]`, since the stack is back.
-
-3.0.0 changed what a way back to 2.2.0 needs; see
-[The way back to 2.2.0](repair.md#the-way-back-to-220).
 
 ## After a power cut
 

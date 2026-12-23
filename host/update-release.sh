@@ -58,7 +58,7 @@ UNIT_DIR="/etc/systemd/system"
 # image-backup's checkout, the second component; cron runs it through /usr/local/sbin/image-backup.
 IB_DIR="/opt/image-backup"
 
-# The one component this version handles; image-backup's follows in a later version.
+# The component a run works on; use_image_backup switches it to image-backup.
 COMPONENT="jelly-stack"
 # Present only while an install runs, or after one that needs repair.
 TRANSACTION="$STATE_DIR/transaction"

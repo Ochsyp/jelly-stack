@@ -1,8 +1,7 @@
 # Contributing
 
 jelly-stack is the configuration of a media stack on one Raspberry Pi, with its host scripts and
-checks. One maintainer runs it. Every change reaches `main` through a pull request, so that it is
-reviewed before it is merged.
+checks. One maintainer runs it.
 
 <!-- standard:begin workflow -->
 ## Workflow
@@ -179,6 +178,8 @@ sh .github/standard/bin/standard-check --local &&
 `scripts/check-local.sh` runs every check that needs no CI runner:
 
 - shell syntax, ShellCheck, yamllint, JSON and cross-file consistency;
+- that the updater takes each option the docs give it, and that a host script names each file under
+  `/etc/jelly-stack` and `/var/lib/jelly-stack` that the docs name;
 - the firewall, updater, preflight, install, guards, container update, image pin, mount watchdog,
   alert path watchdog and check-local skip harnesses;
 - Compose, promtool, Loki and actionlint, where they are on PATH;
@@ -200,6 +201,9 @@ CI runs three stages of this repository's own, beside the standard's checks:
   - the Grafana provisioning smoke test;
   - inside Debian 12, the harnesses of the host scripts that use awk, with mawk, the awk the Pi
     runs.
+
+  Alloy runs from the image `docker-compose.yml` pins, the others at tags bumped by hand to match
+  the Pi; Compose and systemd-analyze are the runner's own.
 - **`ci/system`** runs the preflight, the mount watchdog and the container update on real Docker
   as root, in the runner's locale and under en_US.UTF-8, on amd64. It also starts youtube-manager,
   its worker and the token provider from their pinned images, cAdvisor, whose metrics it checks, and
@@ -219,14 +223,16 @@ Every value in a test or an example is synthetic:
   the firewall harness gives each of the stack's three networks one of them;
 - the internet in the firewall harness from `233.252.0.0/24` (MCAST-TEST-NET), apart from the
   networks' ranges;
+- in the firewall's test on real Docker, the internet from `198.51.100.0/24`, and one computed
+  private address for a device at home, because a rule must match it;
 - host names under `example.invalid`;
 - the test keys and tokens that the harnesses make at run time.
 
 The config enables the `base` rule pack. Its one exemption is the stack's own Docker network
 addresses, in the three files that define them: `docker-compose.yml`, `.env.example` and
 `squid/squid.conf`. They are design values of the stack, the same on every host. Its accepted
-findings cover only old commits, whose test fixtures used addresses of a private range before
-they moved to the documentation ranges.
+findings cover only old commits: test fixtures with private addresses, and placeholder host names in
+the first commit's examples.
 
 ## What stays out of the repository
 
@@ -329,10 +335,3 @@ The host installs a release only when the maintainer has sealed it: the annotate
 
 - A line `jelly-stack vX.Y.Z` in `/etc/jelly-stack/skip` keeps it off that release.
 - The file `/etc/jelly-stack/hold` stops its installs until it is removed.
-
-The host warns about a published release that has no seal, and from its third night it reports an
-error.
-
-Never delete a published release, and never move or delete a seal. Contributors and tools only
-prepare release pull requests; they never create a tag or a seal, and never publish, edit or
-delete a release.

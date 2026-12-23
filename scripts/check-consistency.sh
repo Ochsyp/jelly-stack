@@ -111,8 +111,9 @@ done < <(awk '/^    dns:/ { f = 1; next } f && /^      - / { print $2; next } { 
 # Every service that mounts the whole media disk lays an empty read-only tmpfs over
 # image-backup's folder -- see jellyfin in docker-compose.yml. CI's configs job checks that on
 # the model `docker compose config` builds (scripts/ci/check-image-mask.py). Here: the cron job
-# must write the image into exactly that folder, since anywhere else on the media disk Jellyfin,
-# which runs as root, reads it and its weekly copies past their root-only mode; and that check
+# must write the image into exactly that folder, since anywhere else on the media disk root in a
+# container, as in Jellyfin with JELLYFIN_USER=0:0, reads it and its weekly copies past their
+# root-only mode; and that check
 # must look for the same folder, or it passes on nothing. Every uncommented line in a tracked
 # cron file that names image-backup counts, whatever path or wrapper runs it, so a second one
 # fails too.

@@ -7,10 +7,7 @@ host, how to stop one, and which commands and files belong to that.
 | You want to | Read |
 |---|---|
 | know what the host checks and how it installs or undoes a release | [release-checks.md](release-checks.md) |
-| repair the updater or the stack, record a release by hand, change the release key, go back to 2.2.0 | [repair.md](repair.md) |
-
-When a log line says `the stack needs manual repair`, start with
-[Manual repair](repair.md#manual-repair).
+| repair the updater or the stack, record a release by hand, change the release key, go back to 3.1.0 | [repair.md](repair.md) |
 
 ## How a release reaches the host
 
@@ -37,9 +34,9 @@ flowchart TD
 3. The owner checks the draft and publishes it; GitHub then creates the tag `vX.Y.Z`.
 4. The owner seals it with the standard's seal tool: an annotated tag `seal/vX.Y.Z` on the same
    commit, signed with the offline release key, with the message `jelly-stack vX.Y.Z`.
-5. At 04:57 the host's updater finds the newest sealed release and checks its seal. A seal that
-   fails a check is an `[ERROR]`, and nothing is installed. A release without a seal is not
-   installed either: that is a `[WARN]` for two nights, then an `[ERROR]`.
+5. At 04:57 the host's updater finds the newest sealed release and checks its seal. A release
+   without a seal is not installed. A seal that fails a check is an `[ERROR]`, and nothing is
+   installed.
 6. A major is only reported. It waits until the owner installs it with `--apply`.
 7. A patch or minor release is tested against the host first, the preflight. One it refuses is not
    installed, and the next night tests it again.
@@ -71,17 +68,14 @@ skips the releases in between.
 - **Never move or delete a seal:** the host stops on a moved tag it has seen. If `seen-tags` is
   lost, the next run checks the installed release again and writes its tags back.
 
-`--apply` installs under the hold file too. "Stopping a release" below says how to keep a release off
-the host.
-
 ## Making a release
 
 [CONTRIBUTING.md](https://github.com/Ochsyp/jelly-stack/blob/main/CONTRIBUTING.md#releasing), Releasing,
 gives the steps. The standard's seal tool checks the release before it seals, and pushes
 `seal/vX.Y.Z` itself; no one tags or seals by hand. What this host adds:
 
-- **Seal within two nights of publishing.** The host warns about a release without a seal, and from
-  the third night that is an `[ERROR]`. The maintainer's audit
+- **Seal within two nights of publishing,** before the host's warning becomes an `[ERROR]`. The
+  maintainer's audit
   ([SECURITY.md](../SECURITY.md#automated-checks)) warns after the publish and fails
   after 24 hours.
 - **The next night** the host checks the seal again and, for a patch or minor release, installs it.
@@ -116,8 +110,7 @@ previous release and puts this one on the failed list, so it is not installed ag
   ([Rollback](release-checks.md#rollback)). The previous release must pass the seal check and the
   preflight again.
 - Right after a major it refuses, because it never goes below the last major installed by hand. For
-  4.0.0, see [The way back to 3.1.0](repair.md#the-way-back-to-310), and for 3.0.0
-  [The way back to 2.2.0](repair.md#the-way-back-to-220).
+  4.0.0, see [The way back to 3.1.0](repair.md#the-way-back-to-310).
 - It goes back one release only, and not while an install is unfinished or needs a repair.
 
 A release on the skip list or the failed list stays there until you delete its line.
@@ -153,13 +146,12 @@ says how a pin moves.
 | `sudo /usr/local/lib/jelly-stack/update-release.sh --status` | What is installed, held, skipped or failed, and the last preflight; changes nothing |
 | `sudo /usr/local/lib/jelly-stack/update-release.sh --record vX.Y.Z` | Check the seal and record the version, on a host with [none recorded](repair.md#recording-a-release-by-hand) |
 | `sudo /usr/local/lib/jelly-stack/update-release.sh --apply vX.Y.Z` | Install a sealed release newer than the installed one, a major too, also under the hold file. Outside 04:55-07:00, set a Grafana silence first |
-| `sudo /usr/local/lib/jelly-stack/update-release.sh --rollback` | Go back to the previous release, never below the floor, and put the current one on the failed list. Runs like `--apply` |
+| `sudo /usr/local/lib/jelly-stack/update-release.sh --rollback` | Go back to the previous release, never below the floor, the last major installed by hand, and put the current one on the failed list. Runs like `--apply` |
 | `sudo /usr/local/lib/jelly-stack/update-release.sh --health` | The health gate on the stack as it runs: every container running, and healthy when it has a health check; changes nothing |
 | `sudo /usr/local/lib/jelly-stack/update-release.sh --recover` | Finish or undo an install a power cut stopped, as the boot unit does; without one it does nothing |
 | `sudo /usr/local/lib/jelly-stack/update-release.sh --record vX.Y.Z --component image-backup` | Record the release checked out in `/opt/image-backup`, at image-backup's switch-on |
 
-`--apply` runs as a transient systemd unit, so a closed terminal cannot stop it. A major it
-installs becomes the floor `--rollback` stops at.
+`--apply` runs as a transient systemd unit, so a closed terminal cannot stop it.
 
 cron runs the installed copy, never the one in the stack folder, so a release cannot change the
 code that checks it.
@@ -177,7 +169,6 @@ code that checks it.
 | `/var/lib/jelly-stack/jelly-stack.state` | The installed version and commit, the previous ones, and the floor |
 | `/var/lib/jelly-stack/image-backup.state` | image-backup's installed version and commit, once it is on |
 | `/var/lib/jelly-stack/transaction` | Only while an install runs, or after one a power cut stopped or that needs repair |
-| `/etc/systemd/system/update-release-recover.service` | Runs `--recover` at boot; installed and enabled like the other units |
 | `/etc/systemd/system/docker-waits-for-mounts.service` | Holds Docker back at boot until the data disks have mounted; installed and enabled like the other units, with its link in `docker.service.wants/` |
 | `/var/lib/jelly-stack/apply-detail` | The last install's tool output; root only |
 | `/var/lib/jelly-stack/kept/` | Host copies a release replaced with a tracked file |

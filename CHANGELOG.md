@@ -8,6 +8,19 @@ names it under `### Migration`.
 
 ## [Unreleased]
 
+### Changed
+
+- The documents are checked against the code once more, and what they said twice stands in one
+  place now. For a new host, [docs/setup.md](docs/setup.md#before-the-first-start) names the folders
+  that need an owner before the first start, and what to do when Docker's network ranges collide.
+- Four comments in `squid/squid.conf`, `nginx/nginx.conf`, `host/update-release.sh` and
+  `scripts/check-consistency.sh` say what is true today. No setting and no code changes.
+
+### Removed
+
+- The way back to 2.2.0 in [docs/repair.md](docs/repair.md). It needs code and an image that no
+  registry has, and since 4.0.0 its commands lead to another release.
+
 ## [4.1.0] - 2026-12-23
 
 A minor: a host on 4.0.0 installs it by itself between 04:55 and 06:15, or you install it by day
