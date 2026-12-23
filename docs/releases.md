@@ -116,7 +116,8 @@ previous release and puts this one on the failed list, so it is not installed ag
   ([Rollback](release-checks.md#rollback)). The previous release must pass the seal check and the
   preflight again.
 - Right after a major it refuses, because it never goes below the last major installed by hand. For
-  3.0.0, see [The way back to 2.2.0](repair.md#the-way-back-to-220).
+  4.0.0, see [The way back to 3.1.0](repair.md#the-way-back-to-310), and for 3.0.0
+  [The way back to 2.2.0](repair.md#the-way-back-to-220).
 - It goes back one release only, and not while an install is unfinished or needs a repair.
 
 A release on the skip list or the failed list stays there until you delete its line.

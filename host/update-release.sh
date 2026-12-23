@@ -1321,7 +1321,12 @@ pf_check_configs() {
   pf_tool loki loki /etc/loki/loki-config.yml -- -config.file=/etc/loki/loki-config.yml -verify-config
   pf_tool blackbox blackbox-exporter /etc/blackbox-exporter/config.yml -- \
     --config.file=/etc/blackbox-exporter/config.yml --config.check
-  pf_tool alloy alloy /etc/alloy/config.alloy -- validate /etc/alloy/config.alloy
+  # 3.1.0 and older have Promtail instead, and --rollback must still take them.
+  if awk -F '\t' '$1 == "S" && $2 == "alloy" { f = 1 } END { exit !f }' "$PF_DIR/model"; then
+    pf_tool alloy alloy /etc/alloy/config.alloy -- validate /etc/alloy/config.alloy
+  else
+    info "$COMPONENT: v$PF_V has no service alloy; its config check is left out"
+  fi
 }
 
 # Check 25. The install recreates services without a pull, so every image the release names must
