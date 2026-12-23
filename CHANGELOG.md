@@ -8,14 +8,25 @@ names it under `### Migration`.
 
 ## [Unreleased]
 
+## [4.0.0] - 2026-12-23
+
+A major release: the nightly run only reports it, and you install it by hand with the steps below.
+Grafana Alloy takes over the logs from Promtail, `JELLYFIN_USER` becomes a must, and Seerr checks
+certificates again.
+
+- **Away for a few minutes:** Seerr, which the install recreates. If a container is not back after
+  five minutes, the host goes back to 3.1.0 by itself.
+- **Away for up to two minutes:** Grafana, and the apps' way to the internet, while Squid restarts.
+  Prometheus and Loki restart too. Jellyfin runs on.
+
 ### Migration
 
 Start only when `sudo /usr/local/lib/jelly-stack/update-release.sh --status` shows v3.1.0 as
 installed: an older updater refuses a release without Promtail.
 
 **Before the install, Jellyfin's user:** `.env` must have `JELLYFIN_USER`, or the preflight refuses
-the release. Follow [Jellyfin's user](docs/setup.md#jellyfins-user) first, because the files need
-the new owner. `JELLYFIN_USER=0:0` keeps Jellyfin running as root.
+the release. If the line is missing, first follow [Jellyfin's user](docs/setup.md#jellyfins-user),
+because the files need the new owner. `JELLYFIN_USER=0:0` keeps Jellyfin running as root.
 
 **Before the install, Seerr:** it must reach Jellyfin by its plain port. Otherwise nobody can sign
 in to Seerr after it. Both commands only read:
@@ -41,13 +52,18 @@ If one prints something else, first follow
 
 **The install, and the change from Promtail to Alloy:**
 
-1. Install the release while Promtail still runs. Alloy goes on where Promtail has read to. Never
-   stop Promtail before: a failed install could then not go back by itself, because the firewall
-   script of 3.1.0 needs the address of a running Promtail.
-2. Once the install has ended well, stop Promtail with `sudo docker stop promtail`. Until then, a
+1. `sudo /usr/local/lib/jelly-stack/update-release.sh --preflight v4.0.0` checks the seal and ends
+   with `v4.0.0 passed the preflight`.
+2. Set a Grafana silence, then install with
+   `sudo /usr/local/lib/jelly-stack/update-release.sh --apply v4.0.0`, while Promtail still runs. It
+   ends with `v4.0.0 installed (was v3.1.0)`. Alloy goes on where Promtail has read to.
+
+   Never stop Promtail before: a failed install could then not go back by itself, because the
+   firewall script of 3.1.0 needs the address of a running Promtail.
+3. Once the install has ended well, stop Promtail with `sudo docker stop promtail`. Until then, a
    new line of a host script can arrive twice.
-3. In Grafana's Logs dashboard, new lines must arrive from a container and from a host script.
-4. After a week without trouble, remove the old container and its image:
+4. In Grafana's Logs dashboard, new lines must arrive from a container and from a host script.
+5. After a week without trouble, remove the old container and its image:
 
    ```bash
    sudo docker rm promtail
@@ -776,7 +792,8 @@ Compared with the files the host runs now:
   whole and no new finding comes from it. Its sample addresses move from private ranges to the
   documentation ranges.
 
-[Unreleased]: https://github.com/Ochsyp/jelly-stack/compare/v3.1.0...HEAD
+[Unreleased]: https://github.com/Ochsyp/jelly-stack/compare/v4.0.0...HEAD
+[4.0.0]: https://github.com/Ochsyp/jelly-stack/compare/v3.1.0...v4.0.0
 [3.1.0]: https://github.com/Ochsyp/jelly-stack/compare/v3.0.1...v3.1.0
 [3.0.1]: https://github.com/Ochsyp/jelly-stack/compare/v3.0.0...v3.0.1
 [3.0.0]: https://github.com/Ochsyp/jelly-stack/compare/v2.2.0...v3.0.0
