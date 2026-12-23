@@ -105,9 +105,12 @@ is not published.
 
 `JELLYFIN_USER` in `.env` says who Jellyfin runs as. As a normal user, a hole in Jellyfin or a plugin
 gets only that user's rights; as root it could write the whole media disk. Take `PUID` and `PGID` as
-UID and GID. That user must be able to read the media and the files in
-`jellyfin/jellyfin-cert/`, and to write the library folders if Jellyfin saves subtitles or deletes
-films there.
+UID and GID. That user must be able to:
+
+- read the media;
+- read the one certificate file that Jellyfin's network settings name, in `jellyfin/jellyfin-cert/`.
+  A loose key beside it stays root's, because Jellyfin does not use it;
+- write the library folders, if Jellyfin saves subtitles or deletes films there.
 
 **On a new host,** give the empty folder that owner before Jellyfin's first start:
 `sudo chown UID:GID /mnt/jellyfin-config`.
