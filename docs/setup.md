@@ -1,8 +1,8 @@
 # Secrets and files only the host has
 
 The repository names no domain, site, key or password. This page lists what you create on the host
-instead, how Tdarr's login is set up, and how Jellyfin stops running as root. git ignores all of
-it.
+instead. It also says how Tdarr's login is set up, how Seerr reaches Jellyfin, and how Jellyfin
+stops running as root. git ignores all of it.
 
 ## The files to fill in
 
@@ -73,6 +73,29 @@ To check it, ask without a login. This prints `401`, and the page shows the node
 ```bash
 curl -s -o /dev/null -w '%{http_code}\n' http://tdarr.<LAN domain>/api/v2/get-nodes
 ```
+
+## Seerr's way to Jellyfin
+
+Seerr checks every certificate, and Jellyfin's is not made for the name `jellyfin`. So Seerr reaches it
+by its plain port, inside a network without a way out. Seerr keeps the address in its own settings.
+Take the steps in this order:
+
+1. In Jellyfin, Dashboard, Networking: take the tick out of "Require HTTPS" and restart Jellyfin.
+   This then prints `200`; with `307` the tick is still in force:
+
+   ```bash
+   sudo docker exec seerr node -e "fetch('http://jellyfin:8096/System/Info/Public',{redirect:'manual'}).then(r=>console.log(r.status))"
+   ```
+
+2. In Seerr, Settings, Jellyfin: take the tick out of "Use SSL", enter `jellyfin` and port `8096`,
+   and save. This then prints `false jellyfin 8096`:
+
+   ```bash
+   sudo docker exec seerr node -e "const j=require('/app/config/settings.json').jellyfin;console.log(j.useSsl,j.ip,j.port)"
+   ```
+
+Visitors still reach Jellyfin over HTTPS only: nginx and the tunnel use its other port, and `8096`
+is not published.
 
 ## Jellyfin's user
 

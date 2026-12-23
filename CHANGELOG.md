@@ -8,10 +8,35 @@ names it under `### Migration`.
 
 ## [Unreleased]
 
+### Migration
+
+Before the install, Seerr must reach Jellyfin by its plain port; otherwise nobody can sign in to Seerr
+after it. Both commands only read:
+
+1. This prints `200`, so Jellyfin answers there without a redirect:
+
+   ```bash
+   sudo docker exec seerr node -e "fetch('http://jellyfin:8096/System/Info/Public',{redirect:'manual'}).then(r=>console.log(r.status))"
+   ```
+
+2. This prints `false jellyfin 8096`, the address Seerr has saved:
+
+   ```bash
+   sudo docker exec seerr node -e "const j=require('/app/config/settings.json').jellyfin;console.log(j.useSsl,j.ip,j.port)"
+   ```
+
+If one prints something else, first follow
+[Seerr's way to Jellyfin](docs/setup.md#seerrs-way-to-jellyfin), in its order.
+
 ### Fixed
 
 - CI's test of Jellyfin's user no longer fails by chance. Compose makes the networks in any order,
   and `monitoring` could take the address range of `proxy_lan`; the test gives it one of its own.
+
+### Security
+
+- Seerr checks certificates again. The check was off for all its HTTPS calls, also those to the
+  internet, because Jellyfin's certificate is not made for the name `jellyfin`.
 
 ## [3.1.0] - 2026-12-22
 
