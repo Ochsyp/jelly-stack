@@ -80,6 +80,8 @@ check "image pin harness" bash scripts/ci/check-image-pin-test.sh
 check "mount watchdog harness" bash scripts/ci/mount-watchdog-test.sh
 # The dead-man against stub Docker, curl and clock: when it posts to Discord, and never the webhook.
 check "alert path watchdog harness" bash scripts/ci/alert-path-watchdog-test.sh
+# Tdarr's flow against a stand-in for Sonarr and Radarr: no Tdarr, no ffmpeg.
+optional node "Tdarr flow tests" node --test scripts/ci/tdarr-flow-test.mjs
 # How this script records the tools it could not find.
 check "check-local skip harness" bash scripts/ci/check-local-skip-test.sh
 # The harnesses above once more in Debian 12, with mawk, the Pi's awk, in podman or Docker.

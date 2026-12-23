@@ -1,0 +1,73 @@
+// Compares the result with the source. Anything wrong is an error, and then the source stays.
+const fs = require('fs');
+const path = require('path');
+const { run, loudnessOf, readPackets } = require('./measure');
+
+const LOUDNESS_WITHIN = 2; // LU around the aim; more than that above it is an error
+const LOUDNESS_BROKEN = 6; // LU below the aim; between the two the limiter held it back, which is only reported
+const LENGTH_WITHIN = (seconds) => Math.max(2, seconds * 0.01);
+
+const seconds = (stream) => {
+  const [h, m, s] = String((stream.tags || {}).DURATION || '').split(':').map(Number);
+  return Number(stream.duration) || (h * 3600 + m * 60 + s) || 0;
+};
+
+module.exports = async (args) => {
+  const result = args.inputFileObj;
+  const source = args.originalLibraryFile;
+  const expected = JSON.parse(args.variables.user.expected);
+  const { streams } = result.ffProbeData;
+  const of = (type) => streams.filter((s) => s.codec_type === type);
+  const [video] = of('video');
+  const sound = of('audio');
+  const wrong = [];
+  const need = (good, text) => { if (!good) wrong.push(text); };
+
+  need(video && video.codec_name === 'h264' && video.pix_fmt === 'yuv420p', 'the picture is not H.264 with 8 bit');
+  if (video) {
+    need(Math.max(video.width, video.height) <= 1920 && Math.min(video.width, video.height) <= 1088, 'the picture is too large');
+    need(!['smpte2084', 'arib-std-b67'].includes(video.color_transfer) && video.color_primaries !== 'bt2020'
+      && !(video.side_data_list || []).some((d) => d.dv_profile !== undefined), 'the colours are still marked as HDR');
+    need(!['tt', 'bb', 'tb', 'bt'].includes(video.field_order), 'the picture is still interlaced');
+  }
+  need(sound.length === expected.levels.length, `${sound.length} sound tracks instead of ${expected.levels.length}`);
+  need(sound.every((s) => s.codec_name === 'aac'), 'the sound is not AAC');
+  need(of('subtitle').length === expected.subtitles, `${of('subtitle').length} subtitles instead of ${expected.subtitles}`);
+
+  const length = Number(source.ffProbeData.format.duration);
+  const now = Number(result.ffProbeData.format.duration);
+  need(Math.abs(length - now) <= LENGTH_WITHIN(length), `${now} seconds long instead of ${length}`);
+  const longest = Math.max(0, ...source.ffProbeData.streams.filter((s) => s.codec_type === 'audio').map(seconds));
+  if (longest) {
+    need(sound.every((s) => Number(s.duration) >= longest - Math.max(5, longest * 0.05)), 'a sound track ends too early');
+  }
+
+  if (video) {
+    const work = path.join(args.workDir, 'check');
+    fs.mkdirSync(work, { recursive: true });
+    const list = path.join(work, 'packets.txt');
+    const read = ['-i', result._id, '-map', `0:${video.index}`, '-c', 'copy', '-f', 'framecrc', list];
+    sound.forEach((s) => read.push('-map', `0:${s.index}`, '-af', `ebur128@s${s.index}=framelog=quiet`, '-f', 'null', '-'));
+    const text = await run(args.ffmpegPath, read);
+    const packets = readPackets(list);
+    need(packets.bytes > 0, 'the picture is empty');
+    need(Math.abs(packets.seconds - length) <= LENGTH_WITHIN(length) || !expected.encoded, `the picture lasts ${packets.seconds} seconds`);
+    need(packets.gap <= expected.maxKeyGap, `${packets.gap.toFixed(1)} seconds between two key frames`);
+    need(!expected.smallerThan || packets.bytes < expected.smallerThan, 'the picture did not get smaller');
+    sound.forEach((s, i) => {
+      if (expected.levels[i] === null || expected.levels[i] === undefined) return;
+      const level = loudnessOf(text, `ebur128@s${s.index}`);
+      const off = level - expected.levels[i];
+      args.jobLog(`Sound track ${i + 1}: ${level} LUFS`);
+      need(off <= LOUDNESS_WITHIN && off >= -LOUDNESS_BROKEN, `sound track ${i + 1} has ${level} LUFS`);
+      if (off < -LOUDNESS_WITHIN) {
+        args.jobLog(`REPORT: sound track ${i + 1} stays quieter than wanted: ${level} LUFS`);
+        console.log(`[one-format] ${path.basename(source._id)}: sound track ${i + 1} has only ${level} LUFS`);
+      }
+    });
+  }
+
+  if (wrong.length) throw new Error(`The result is refused and the source stays: ${wrong.join('; ')}`);
+  args.jobLog('The result is good');
+  return { outputFileObj: result, outputNumber: 1, variables: args.variables };
+};

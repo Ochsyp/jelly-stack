@@ -1,0 +1,257 @@
+// Decides what this file needs and writes one ffmpeg command for the next step.
+// Output 1: convert. Output 2: nothing to do.
+// The result is always MP4 with H.264 8 bit, at most 1080p, normal colours and AAC sound at one loudness.
+// Tdarr fills in variables wherever two opening braces stand together, so this code never has them.
+const fs = require('fs');
+const path = require('path');
+const { run, loudnessOf, readPackets } = require('./measure');
+
+const MARK = 'one-format 1'; // written into every result, so that no file is converted twice
+const MAX_VIDEO_RATE = 8000000; // bit/s
+const MAX_COPY_KEY_GAP = 12; // seconds; a video with wider gaps between key frames is encoded again
+const KEY_FRAME_EVERY = 4; // seconds, in an encoded video
+const LOUDNESS = -16; // LUFS
+const COPY_LOUDNESS_WITHIN = 1; // AAC sound this close to LOUDNESS is copied
+const MAX_BOOST = 20; // dB; more would only lift the noise
+const GROW_FOR_KEY_FRAMES = 1.25; // times the source's data rate, when only the key frames are wrong
+const TEXT = ['subrip', 'srt', 'mov_text', 'webvtt', 'text', 'ass', 'ssa'];
+const TONE_MAP = 'tonemapx=tonemap=bt2390:t=bt709:m=bt709:p=bt709:r=tv:format=yuv420p';
+// tonemapx has a curve of its own for HLG that makes bright areas too bright. As PQ it comes out like HDR10.
+const HLG_TO_PQ = 'zscale=tin=arib-std-b67:min=2020_ncl:pin=2020:rin=tv:t=smpte2084:m=2020_ncl:p=2020:r=tv:npl=1000,'
+  + 'format=yuv420p10le';
+const WIDE_TO_NORMAL = 'zscale=tin=2020_10:min=2020_ncl:pin=2020:rin=tv:t=709:m=709:p=709:r=tv';
+
+const tag = (stream, name) => String((stream.tags || {})[name] || '');
+const flag = (stream, name) => Number((stream.disposition || {})[name]) === 1;
+
+const language = (stream) => {
+  const l = tag(stream, 'language').toLowerCase().split('-')[0];
+  if (['en', 'eng'].includes(l)) return 'eng';
+  if (['de', 'ger', 'deu'].includes(l)) return 'ger';
+  return ['', 'un', 'und', 'unk'].includes(l) ? 'und' : l;
+};
+
+// Commentary, or a description of the picture for blind viewers.
+const isSpecial = (stream) => flag(stream, 'comment') || flag(stream, 'visual_impaired') || flag(stream, 'descriptions')
+  || /comment|kommentar|descri(bed|pti)|deskription|hörfilm|\bAD\b/i.test(tag(stream, 'title'));
+
+// The best English, German and unmarked track. A file with none of them keeps every language it has.
+const chooseSound = (streams, notes) => {
+  const all = streams.filter((s) => s.codec_type === 'audio' && Number(s.channels) > 0);
+  if (!all.length) {
+    notes.push('the source has no sound');
+    return [];
+  }
+  const languages = [...new Set(all.map(language))];
+  const wanted = languages.filter((l) => ['eng', 'ger', 'und'].includes(l));
+  if (!wanted.length) notes.push(`no English or German sound, kept: ${languages.join(', ')}`);
+  else if (wanted.join() === 'und') notes.push('the sound has no language mark');
+  const best = (wanted.length ? wanted : languages).map((l) => {
+    const mine = all.filter((s) => language(s) === l);
+    const normal = mine.filter((s) => !isSpecial(s));
+    return (normal.length ? normal : mine).sort((a, b) => b.channels - a.channels
+      || (Number(b.bit_rate) || 0) - (Number(a.bit_rate) || 0) || a.index - b.index)[0];
+  });
+  // Some players take the first track, others the default one, so they are the same.
+  return best.sort((a, b) => flag(b, 'default') - flag(a, 'default') || a.index - b.index);
+};
+
+const layout = (stream) => {
+  if (stream.channels >= 5) return { name: '5.1', rate: '448k' };
+  return stream.channels >= 2 ? { name: 'stereo', rate: '192k' } : { name: 'mono', rate: '96k' };
+};
+const soundFormat = (stream) => `aresample=48000:async=1,aformat=channel_layouts=${layout(stream).name}`;
+
+// What keeps the picture from being copied as it is, apart from its data rate and key frames.
+const pictureFaults = (v) => {
+  const dolby = (v.side_data_list || []).find((d) => d.dv_profile !== undefined);
+  const hlg = v.color_transfer === 'arib-std-b67';
+  // Dolby Vision without a normal or HDR10 layer below it has colours only its own data can explain.
+  const hdr = hlg || v.color_transfer === 'smpte2084'
+    || Boolean(dolby && Number(dolby.dv_bl_signal_compatibility_id || 0) === 0);
+  const found = {
+    codec: v.codec_name !== 'h264',
+    'colour depth': v.pix_fmt !== 'yuv420p',
+    profile: v.codec_name === 'h264' && !/^(constrained )?baseline$|^main$|^high$/i.test(String(v.profile)),
+    level: v.codec_name === 'h264' && Number(v.level) > 42,
+    size: Math.max(v.width, v.height) > 1920 || Math.min(v.width, v.height) > 1088,
+    HDR: hdr,
+    'wide colours': !hdr && v.color_primaries === 'bt2020',
+    'full range': v.color_range === 'pc' && !hdr,
+    interlaced: ['tt', 'bb', 'tb', 'bt'].includes(v.field_order),
+  };
+  return { hlg, found, list: Object.keys(found).filter((k) => found[k]) };
+};
+
+const pictureFilters = (faults) => {
+  const f = [];
+  if (faults.found.interlaced) f.push('bwdif=mode=send_frame');
+  // Before tone mapping, because the Pi maps a small picture much faster.
+  if (faults.found.size) {
+    f.push("scale=w='if(gte(iw,ih),1920,1080)':h='if(gte(iw,ih),1080,1920)'"
+      + ':force_original_aspect_ratio=decrease:force_divisible_by=2');
+  }
+  if (faults.found.HDR) f.push(...(faults.hlg ? [HLG_TO_PQ, `${TONE_MAP}:apply_dovi=0`] : [TONE_MAP]));
+  if (faults.found['wide colours']) f.push(WIDE_TO_NORMAL);
+  if (faults.found['full range']) f.push('scale=out_range=tv');
+  f.push('format=yuv420p');
+  return f.join(',');
+};
+
+// The encoder and how good it has to be. A picture whose only fault is its key frames cannot get better,
+// so it gets an average data rate near its own; with a fixed quality NVIDIA cards made it twice as large.
+const encoder = (nvidia, reasons, rate) => {
+  const near = reasons.join() === 'key frames' ? ['-b:v', String(Math.round(rate * GROW_FOR_KEY_FRAMES))] : null;
+  return nvidia
+    ? ['-c:v:0', 'h264_nvenc', '-preset', 'p5', '-rc', 'vbr', ...(near || ['-cq', '23', '-b:v', '0']),
+      '-spatial-aq', '1', '-temporal-aq', '1', '-bf', '3', '-forced-idr', '1']
+    : ['-c:v:0', 'libx264', '-preset', 'faster', ...(near || ['-crf', '20'])];
+};
+
+// Styled subtitles as plain ones: without positions, drawings and the copies that only make a shadow.
+const plainSubtitles = (ass) => {
+  const stamp = (t) => {
+    const [h, m, s] = t.trim().split(':');
+    return `${h.padStart(2, '0')}:${m}:${s.replace('.', ',')}0`;
+  };
+  const seen = new Set();
+  return ass.split(/\r?\n/).filter((l) => l.startsWith('Dialogue:')).map((l) => l.slice(9).split(','))
+    .filter((c) => !/\\p[1-9]/.test(c.slice(9).join(',')))
+    .map((c) => ({
+      from: c[1].trim(),
+      to: c[2].trim(),
+      text: c.slice(9).join(',').replace(/\{[^}]*\}/g, '').replace(/\\N/gi, '\n').replace(/\\h/g, ' ')
+        .split('\n').map((t) => t.trim()).filter(Boolean).join('\n'),
+    }))
+    .filter((e) => e.text && !seen.has(JSON.stringify(e)) && seen.add(JSON.stringify(e)))
+    .sort((a, b) => (a.from < b.from ? -1 : Number(a.from > b.from)))
+    .map((e, i) => `${i + 1}\n${stamp(e.from)} --> ${stamp(e.to)}\n${e.text}\n`)
+    .join('\n');
+};
+
+module.exports = async (args) => {
+  const file = args.inputFileObj;
+  const { streams, format } = file.ffProbeData;
+  const library = args.userVariables.library || {};
+  const shared = args.userVariables.global || {};
+  const { app } = library;
+  // Without it the subtitles beside the video would be lost, so this stops before anything is done.
+  if (!['sonarr', 'radarr', 'none'].includes(app)) throw new Error('Library variable "app" must be sonarr, radarr or none');
+  if (app !== 'none' && !(shared[`${app}_url`] && shared[`${app}_key`])) {
+    throw new Error(`Global variables "${app}_url" and "${app}_key" must be set`);
+  }
+
+  const notes = [];
+  const report = () => notes.forEach((n) => {
+    args.jobLog(`REPORT: ${n}`);
+    console.log(`[one-format] ${path.basename(file._id)}: ${n}`); // reaches the container's log
+  });
+  const done = (outputNumber) => ({ outputFileObj: file, outputNumber, variables: args.variables });
+
+  if (((format || {}).tags || {}).comment === MARK) {
+    args.jobLog('This flow made the file. Nothing to do.');
+    return done(2);
+  }
+
+  const video = streams.find((s) => s.codec_type === 'video' && !flag(s, 'attached_pic')
+    && !['mjpeg', 'png', 'gif', 'bmp'].includes(s.codec_name));
+  if (!video) throw new Error('The file has no picture');
+  const sound = chooseSound(streams, notes);
+  const allText = streams.filter((s) => s.codec_type === 'subtitle');
+  const text = allText.filter((s) => TEXT.includes(s.codec_name));
+  const lost = allText.filter((s) => !TEXT.includes(s.codec_name));
+  if (lost.length) {
+    notes.push(`subtitles that are pictures cannot be kept: ${lost.map((s) => `${language(s)} (${s.codec_name})`).join(', ')}`);
+  }
+  const faults = pictureFaults(video);
+
+  // One reading of the file measures all that is needed.
+  const work = path.join(args.workDir, 'decide');
+  fs.mkdirSync(work, { recursive: true });
+  const read = ['-i', file._id];
+  sound.forEach((s) => read.push('-map', `0:${s.index}`, '-af',
+    `${soundFormat(s)},ebur128@s${s.index}=framelog=quiet`, '-f', 'null', '-'));
+  const packets = path.join(work, 'packets.txt');
+  if (!faults.list.length) read.push('-map', `0:${video.index}`, '-c', 'copy', '-f', 'framecrc', packets);
+  const styled = text.filter((s) => ['ass', 'ssa'].includes(s.codec_name));
+  styled.forEach((s) => read.push('-map', `0:${s.index}`, '-c', 'copy', '-f', 'ass', path.join(work, `${s.index}.ass`)));
+  args.jobLog('Reading the whole file once: loudness, key frames, data rate');
+  const measured = read.length > 2 ? await run(args.ffmpegPath, read) : '';
+
+  const reasons = [...faults.list];
+  let sourceBytes = 0;
+  let rate = 0;
+  if (!faults.list.length) {
+    const p = readPackets(packets);
+    sourceBytes = p.bytes;
+    rate = (p.bytes * 8) / p.seconds;
+    if (p.gap > MAX_COPY_KEY_GAP) reasons.push('key frames');
+    if (rate > MAX_VIDEO_RATE) reasons.push('data rate');
+  }
+  args.jobLog(reasons.length ? `The picture is encoded, because of: ${reasons.join(', ')}` : 'The picture is copied');
+
+  const plain = styled.map((s) => {
+    const target = path.join(work, `${s.index}.srt`);
+    fs.writeFileSync(target, plainSubtitles(fs.readFileSync(path.join(work, `${s.index}.ass`), 'utf8')));
+    return { index: s.index, target };
+  }).filter((p) => fs.statSync(p.target).size > 0);
+  const kept = text.filter((s) => !styled.includes(s) || plain.some((p) => p.index === s.index));
+  const source = plain.length; // the plain subtitles come first on the command line, then the file itself
+
+  const nvidia = String(args.workerType).includes('gpu');
+  const out = [];
+  const add = (stream, from, outputArgs) => out.push({
+    ...stream, index: out.length, removed: false, mapArgs: ['-map', from], inputArgs: [], outputArgs,
+  });
+  add(video, `${source}:${video.index}`, reasons.length ? [
+    '-filter:v:0', pictureFilters(faults), ...encoder(nvidia, reasons, rate),
+    '-profile:v:0', 'high', '-maxrate', String(MAX_VIDEO_RATE), '-bufsize', String(2 * MAX_VIDEO_RATE),
+    '-force_key_frames:v:0', `expr:gte(t,n_forced*${KEY_FRAME_EVERY})`,
+  ] : ['-c:v:0', 'copy']);
+
+  const levels = sound.map((s, i) => {
+    const before = loudnessOf(measured, `ebur128@s${s.index}`);
+    const silent = before <= -70;
+    const gain = silent ? 0 : Math.min(MAX_BOOST, LOUDNESS - before);
+    const name = `${language(s)} sound`;
+    if (silent) notes.push(`${name} is silent`);
+    else if (gain === MAX_BOOST) notes.push(`${name} stays quiet: ${(before + gain).toFixed(1)} instead of ${LOUDNESS} LUFS`);
+    const copy = s.codec_name === 'aac' && /^LC$/i.test(String(s.profile)) && [1, 2, 6].includes(Number(s.channels))
+      && Number(s.sample_rate) <= 48000 && Math.abs(gain) <= COPY_LOUDNESS_WITHIN;
+    args.jobLog(`Track ${s.index}, ${name}: ${before} LUFS, ${copy ? 'copied' : `changed by ${gain.toFixed(1)} dB`}`);
+    add(s, `${source}:${s.index}`, [...(copy ? [`-c:a:${i}`, 'copy'] : [
+      `-filter:a:${i}`, `${soundFormat(s)},volume=${gain.toFixed(2)}dB,`
+        + 'alimiter=limit=0.794:attack=5:release=100:level=false:latency=true',
+      `-c:a:${i}`, 'aac', `-b:a:${i}`, layout(s).rate]),
+    `-metadata:s:a:${i}`, `language=${language(s)}`, `-disposition:a:${i}`, i === 0 ? 'default' : '0']);
+    return silent ? null : before + gain;
+  });
+
+  const marks = ['default', 'forced', 'hearing_impaired'];
+  kept.forEach((s, i) => {
+    const own = plain.findIndex((p) => p.index === s.index);
+    add(s, own >= 0 ? `${own}:0` : `${source}:${s.index}`, [`-c:s:${i}`, 'mov_text',
+      `-metadata:s:s:${i}`, `language=${language(s)}`, `-metadata:s:s:${i}`, `title=${tag(s, 'title')}`,
+      `-disposition:s:${i}`, marks.filter((m) => flag(s, m)).join('+') || '0']);
+  });
+
+  args.variables.ffmpegCommand = {
+    init: true,
+    inputFiles: [],
+    streams: out,
+    container: 'mp4',
+    hardwareDecoding: false,
+    shouldProcess: true,
+    overallInputArguments: plain.flatMap((p) => ['-i', p.target]),
+    overallOuputArguments: ['-map_metadata', String(source), '-map_chapters', String(source),
+      '-metadata', `comment=${MARK}`, '-movflags', '+faststart', '-max_muxing_queue_size', '9999'],
+  };
+  args.variables.user.expected = JSON.stringify({
+    levels, subtitles: kept.length, encoded: reasons.length > 0, maxKeyGap: reasons.length ? KEY_FRAME_EVERY + 1 : MAX_COPY_KEY_GAP,
+    smallerThan: reasons.join() === 'data rate' ? sourceBytes : 0,
+  });
+  report();
+  return done(1);
+};
+
+module.exports.parts = { chooseSound, encoder, pictureFaults, pictureFilters, plainSubtitles };

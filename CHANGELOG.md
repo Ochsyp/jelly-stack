@@ -8,6 +8,24 @@ names it under `### Migration`.
 
 ## [Unreleased]
 
+### Added
+
+- A new flow for Tdarr, `examples/tdarr/one-format.json`, for its import page. Nothing uses it until
+  you import it and point a library at it. Every file ends as MP4 with H.264 in 8 bit, at most
+  1080p, normal colours and AAC sound, which plays on TV, phone and browser without conversion.
+  - HDR10, HLG and Dolby Vision become normal colours. A picture that fits already is copied, unless
+    its key frames lie more than 12 seconds apart, which makes jumping in the video slow.
+  - Of the sound it keeps the best English and the best German track, both at -16 LUFS. A file with
+    neither keeps the sound it has.
+  - Text subtitles inside the file stay. The `.srt` files beside it survive the new name of the
+    video: Sonarr and Radarr delete them otherwise. A job that is killed half way loses none; the
+    next job puts them back.
+  - The result replaces the source only after a check of picture, sound, length and loudness.
+  - It needs variables in Tdarr: `app` in each library (`sonarr`, `radarr` or `none`), and for all
+    libraries `sonarr_url`, `sonarr_key`, `radarr_url` and `radarr_key`.
+- `scripts/build-tdarr-flow.mjs` builds that file from the steps in `examples/tdarr/one-format/`, and
+  `scripts/ci/tdarr-flow-test.mjs` tests them.
+
 ### Changed
 
 - The documents are checked against the code once more, and what they said twice stands in one
