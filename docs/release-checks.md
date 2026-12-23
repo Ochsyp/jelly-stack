@@ -140,7 +140,7 @@ flowchart TD
   A["Preflight passed"] --> B["Note how every container runs,<br>check out the release"]
   B --> C["Put in changed cron<br>and unit files"]
   C --> D["Recreate and restart<br>the changed services"]
-  D --> E["Restart Squid,<br>rebuild the firewall"]
+  D --> E["Restart Squid,<br>write the firewall's rules"]
   E --> F{"Health gate"}
   F -->|passes| G["Installed"]
   F -->|fails| H["Rollback to the old release"]
@@ -177,7 +177,7 @@ In order:
    - every container that ran runs again, and one that was healthy is healthy again;
    - a new one runs;
    - no restart count grows in the soak;
-   - the firewall's rules match the containers' addresses;
+   - Squid has read the present addresses of the containers its config names;
    - the catch-all DROP stands for every container subnet;
    - `nginx -t` passes;
    - Grafana's provisioning logged no error, when Grafana was touched.

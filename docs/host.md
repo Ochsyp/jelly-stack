@@ -18,19 +18,19 @@ excluded by `.gitignore` and never leaves the host.
 |---|---|
 | 03:00 | image-backup: live, bootable image of the system disk (root and boot, without `downloads.img`) to `/mnt/media/.image-backup/pi.img` on the USB disk, plus a weekly copy beside it (the newest three kept) |
 | 04:57 | `update-release.sh` from `/usr/local/lib/jelly-stack/`: checks the newest sealed release, tests it against the host, installs a patch or minor one, and rolls back on failure ([releases.md](releases.md)) |
-| 05:07 | `update-containers.sh`: pull images, recreate containers, remove old images, refresh the firewall, rotate Squid's logs |
+| 05:07 | `update-containers.sh`: pull images, recreate containers, remove old images, rewrite the firewall's rules, rotate Squid's logs, restart Squid |
 | 06:00 | `update-host.sh`: apt upgrade |
 | Every 3 minutes | `squid-watchdog.sh` |
 | Every 5 minutes | `pihole-exporter-watchdog.sh` and the cron heartbeat |
 | Every 5 minutes, at :01, :06 and so on | `mount-watchdog.sh`: restarts a container that sees the empty folder under a data mount instead of the disk, with an `[ERROR]` that pages |
 | Every 5 minutes, at :02, :07 and so on | `alert-path-watchdog.sh`: posts to Discord itself when Grafana, Prometheus or Loki stop answering, or Grafana's sends fail ([alerts.md](alerts.md)) |
 | Boot and Docker start | `docker-waits-for-mounts.service` holds Docker back until the media disk and the two loop images have mounted, or have failed to |
-| Boot and Docker restart | `update-firewall.service` rebuilds the `DOCKER-USER` rules |
+| Boot and Docker restart | `update-firewall.service` writes the `DOCKER-USER` rules |
 | Boot | `update-release-recover.service` finishes or undoes an install a power cut stopped |
 
 **One lock.** All cron jobs that touch Docker share `/var/lock/jelly-stack-docker.lock`. The 05:07
-and 06:00 jobs wait up to 30 minutes for it and log an `[ERROR]` when they give up. Every rewrite of
-the firewall, including the boot unit's, also serialises on `/run/jelly-stack-firewall.lock`.
+and 06:00 jobs wait up to 30 minutes for it and log an `[ERROR]` when they give up. Every run of the
+firewall script, including the boot unit's, also serialises on `/run/jelly-stack-firewall.lock`.
 
 ## Cron, units and fstab
 
@@ -47,9 +47,9 @@ configuration.
 - **Units:** copy each to `/etc/systemd/system`, owned by root with mode `0644`. Then run
   `sudo systemctl daemon-reload`, and `sudo systemctl enable` with the unit's name. That makes a
   unit run at the next boot; it does not start it.
-- **The firewall now:** while the containers run, start it by hand with
-  `sudo systemctl start update-firewall.service`. Until its first run closes the chain, the
-  firewall holds nothing back.
+- **The firewall now:** once the stack's networks exist, start it by hand with
+  `sudo systemctl start update-firewall.service`. Until its first run the firewall holds nothing
+  back.
 - **Without the release updater,** leave out `update-release-recover.service`. It runs the updater,
   so it fails at every boot on a host without
   [a recorded release](repair.md#recording-a-release-by-hand).

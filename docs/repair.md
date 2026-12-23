@@ -29,7 +29,7 @@ When Squid or nginx is down because a container it needs is stopped (see
 
 1. `sudo docker start tdarr`, or the name of that container, prints the name.
 2. `sudo docker restart nginx squid` prints both names.
-3. `sudo /srv/jelly-stack/host/update-firewall.sh` rebuilds the rules for the new addresses. It
+3. `sudo /srv/jelly-stack/host/update-firewall.sh` records the addresses that Squid read now. It
    prints no `[ERROR]`.
 
 At the end `sudo /usr/local/lib/jelly-stack/update-release.sh --health` must pass. Then move the

@@ -455,14 +455,14 @@ for flaw in 'unhealthy:nginx:is not healthy' 'flapping:grafana:restarted during 
   end
 done
 
-pf_begin "rollback: the firewall's rules were not built from the containers' addresses"
+pf_begin "rollback: Squid did not read the containers' addresses"
 change_service grafana
 pf_release
 printf 'squid=192.0.2.9\n' > "$F/fw-fingerprint"
 touch "$F/firewall-stale"
 run_ur
 expect_rolled_back GATE
-expect_warn 'the firewall rules were not built from the current container addresses'
+expect_warn 'Squid did not read the current container addresses'
 end
 
 pf_begin 'rollback: a catch-all DROP is missing'

@@ -73,8 +73,9 @@ On a host where Tdarr already runs without a login:
 1. Stop `tdarr` and `tdarr-node`.
 2. Set `auth` to `true` and the same values in its two files, then start both containers. If
    `authSecretKey` is a row of `X`, delete that line: it signs the logins, and Tdarr makes its own.
-3. A restart can change their addresses, so run `sudo /srv/jelly-stack/host/update-firewall.sh`
-   and `sudo docker restart squid`.
+3. A restart can change their addresses, which Squid reads only at its start. So run
+   `sudo docker restart squid`, then `sudo /srv/jelly-stack/host/update-firewall.sh`, which records
+   them.
 
 To check it, ask without a login. This prints `401`, and the page shows the node after you sign in:
 
@@ -131,8 +132,7 @@ UID and GID. That user must be able to:
 3. At once, in `/srv/jelly-stack`: `sudo docker compose up -d jellyfin`.
 4. `sudo docker exec -u 0 jellyfin find /config /cache ! -user UID` prints nothing. A file it names was
    written by root during step 2: repeat step 2, then `sudo docker restart jellyfin`.
-5. The new container can have another address: `sudo docker restart nginx squid`, then
-   `sudo /srv/jelly-stack/host/update-firewall.sh`.
+5. The new container can have another address: `sudo docker restart nginx squid`.
 6. `sudo docker exec jellyfin id -u` prints UID. Sign in, play a film, and play one that Jellyfin must
    convert.
 

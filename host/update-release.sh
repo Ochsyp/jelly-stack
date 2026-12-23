@@ -1547,13 +1547,13 @@ gate() {
   while IFS= read -r i; do
     if [[ -n "$i" ]]; then warn "$COMPONENT: health gate: $i"; bad=1; fi
   done <<< "$reasons"
-  # As squid-watchdog.sh judges drift: a running container whose address the rules were not
-  # built from. An empty address is a container mid-restart.
+  # As squid-watchdog.sh judges drift: a running container whose address Squid did not read. An
+  # empty address is a container mid-restart.
   fp="$(bash "$STACK_DIR/host/update-firewall.sh" --fingerprint 2>> "$AP_DIR/detail")" || fp=''
   applied="$(bash "$STACK_DIR/host/update-firewall.sh" --applied 2>> "$AP_DIR/detail")" || applied=''
   stale="$(grep -vE '=( |$)' <<< "$fp" | grep -vxF -f <(printf '%s\n' "$applied") || true)"
   if [[ -n "$stale" ]]; then
-    warn "$COMPONENT: health gate: the firewall rules were not built from the current container addresses"
+    warn "$COMPONENT: health gate: Squid did not read the current container addresses"
     bad=1
   fi
   # The DROPs update-firewall.sh ends the chain with, one per container subnet.
@@ -1754,7 +1754,7 @@ ap_containers() {
 
 # When the install touched a container, Squid's config or the firewall script, or when FORCE is
 # 1, as in a rollback: restart Squid last and wait for it, then run the checkout's firewall
-# script, which closes first and restores the rules it found when it fails.
+# script, which keeps the rules it found when the new ones do not load.
 ap_firewall() {
   local i health
   AP_FW="${1:-0}"
@@ -1779,7 +1779,7 @@ ap_firewall() {
     return 1
   fi
   if ! ap_long "$AP_FIREWALL_TIMEOUT" bash "$STACK_DIR/host/update-firewall.sh"; then
-    warn "$COMPONENT: the firewall script failed; it restored the rules it found"
+    warn "$COMPONENT: the firewall script failed; /var/log/update-firewall.log says why"
     return 1
   fi
 }

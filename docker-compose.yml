@@ -194,8 +194,8 @@ services:
   #              DOWNLOADS, INDEXERS AND *ARR
   # =======================================================
 
-  # The one service on proxy_lan that talks to peers directly rather than through Squid, so it is
-  # pinned to a fixed address that update-firewall.sh names in its rules.
+  # The one service on proxy_lan that talks to peers directly rather than through Squid.
+  # update-firewall.sh lets it out by the fixed address here.
   qbittorrent:
     container_name: qbittorrent
     image: lscr.io/linuxserver/qbittorrent:latest
@@ -414,10 +414,12 @@ services:
   cloudflared:
     container_name: cloudflared
     image: cloudflare/cloudflared:latest
+    # update-firewall.sh lets it out by the fixed address here.
     networks:
-      - jelly_internal
-      - proxy_lan
-      - monitoring
+      jelly_internal:
+      proxy_lan:
+        ipv4_address: 172.18.0.203
+      monitoring:
     environment:
       - TUNNEL_TOKEN=${TUNNEL_TOKEN}
     command: tunnel --no-autoupdate run
@@ -445,10 +447,12 @@ services:
   squid:
     container_name: squid
     image: ubuntu/squid:latest
+    # update-firewall.sh lets it out by the fixed address here.
     networks:
-      - jelly_internal
-      - proxy_lan
-      - monitoring
+      jelly_internal:
+      proxy_lan:
+        ipv4_address: 172.18.0.202
+      monitoring:
     dns:
       - 172.18.0.201
     volumes:
@@ -515,7 +519,7 @@ services:
     <<: *defaults
 
   # DNS for the LAN and for the containers that name it explicitly, so its address is fixed and
-  # referenced by the `dns:` lists above rather than resolved.
+  # referenced by the `dns:` lists above rather than resolved. update-firewall.sh lets it out by it.
   pihole:
     container_name: pihole
     image: pihole/pihole:latest
