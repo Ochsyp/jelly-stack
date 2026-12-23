@@ -201,5 +201,12 @@ sysctl -qw net.bridge.bridge-nf-call-iptables=0 || fail 'br_netfilter is off'
 traffic 'after'
 # With the module on, bridged traffic passes the chain too, as it can on another host.
 sysctl -qw net.bridge.bridge-nf-call-iptables=1 || fail 'br_netfilter is on'
+iptables -w 10 -Z DOCKER-USER
 traffic 'after, with br_netfilter'
+# The three rules for traffic inside a network count only what the module hands over.
+if iptables -w 10 -vnxL DOCKER-USER | awk '$3 == "ACCEPT" && $8 == $9 && $8 != "0.0.0.0/0" { n += $1 } END { exit !n }'; then
+  pass 'with br_netfilter the traffic between containers passes the chain'
+else
+  fail 'with br_netfilter no traffic between containers passed the chain'
+fi
 finish

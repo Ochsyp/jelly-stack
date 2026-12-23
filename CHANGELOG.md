@@ -22,6 +22,11 @@ names it under `### Migration`.
 - Squid restarts by itself only when a container that `squid.conf` names has moved, not for every
   container.
 
+### Fixed
+
+- Undoing an install brings the old firewall rules back also when the install stopped before it wrote
+  its own, for example in a power cut.
+
 ## [4.0.0] - 2026-12-23
 
 A major release: the nightly run only reports it, and you install it by hand with the steps below.

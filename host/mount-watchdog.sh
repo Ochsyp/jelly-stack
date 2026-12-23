@@ -179,8 +179,8 @@ for name in "${NAMES[@]}"; do
   fi
 done
 
-# A restart binds the folders anew. Addresses a restart moved are the Squid watchdog's drift
-# check to repair, as after any container restart.
+# A restart binds the folders anew. When it moved a container that squid.conf names, the
+# Squid watchdog's drift check restarts Squid, as after any container restart.
 if (( ${#RESTARTED_NOW[@]} )); then
   mapfile -t STALE < <(stale_binds)
   for name in "${RESTARTED_NOW[@]}"; do

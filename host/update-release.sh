@@ -1763,7 +1763,6 @@ ap_firewall() {
     AP_FW=1
   fi
   (( AP_FW )) || return 0
-  tx_has fw=1 || ap_mark fw=1
   if [[ "$(spaced "${AP_RECREATE[@]}")" != *' squid '* ]] &&
      ! pf_docker "$AP_UP_TIMEOUT" restart squid >> "$AP_DIR/detail" 2>&1; then
     warn "$COMPONENT: Squid does not restart"
@@ -1872,7 +1871,11 @@ ap_rollback() {
   if (( ok == 0 )); then
     STEP='ROLLBACK FIREWALL'
     AP_ADDED=()
-    if (( AP_FW )) || [[ "$step" == FIREWALL ]]; then ap_firewall 1 || ok=1; fi
+    # A container created again has another address, and Squid or cloudflared may have lost or got
+    # back its fixed one, so the old rules must return also when the install never reached its own.
+    if (( AP_FW + ${#AP_RECREATE[@]} + ${#AP_RESTART[@]} )) || [[ "$step" == FIREWALL ]]; then
+      ap_firewall 1 || ok=1
+    fi
   fi
   if (( ok == 0 )); then
     STEP='GATE'
@@ -2509,9 +2512,9 @@ recover_install() {
   mapfile -t AP_ADDED < <(grep -v '^$' "$AP_DIR/added" 2>/dev/null)
   mapfile -t PF_CARRY < <(grep -v '^$' "$AP_DIR/carry-list" 2>/dev/null)
   mapfile -t PF_UNCARRY < <(grep -v '^$' "$AP_DIR/uncarry-list" 2>/dev/null)
-  AP_FW=0; AP_ROLLBACK=0; AP_TRANSIENT=0
+  # AP_FW: at boot the firewall unit ran before this, with the script of the stopped install.
+  AP_FW=1; AP_ROLLBACK=0; AP_TRANSIENT=0
   AP_T0="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-  if tx_has fw=1; then AP_FW=1; fi
   if tx_has mode=rollback; then AP_ROLLBACK=1; fi
   if tx_has transient=1; then AP_TRANSIENT=1; fi
   step="$(tx_get step)"

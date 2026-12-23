@@ -553,6 +553,7 @@ run_ur
 expect_rolled_back CONTAINERS
 expect_warn 'Compose could not recreate grafana$'
 [[ ! -e "$STATE/failed" ]] || fail 'a release Docker could not start went on the failed list'
+[[ "$(cat "$F/firewall-runs" 2>/dev/null)" == 'firewall v1' ]] || fail 'the firewall did not run after containers were recreated'
 end
 
 pf_begin 'rollback fails: the stack needs manual repair, and later runs touch nothing'
@@ -809,6 +810,21 @@ expect_failed_listed FIREWALL
 expect_no_log 'update-release stopped during RECOVER'
 ! grep -q '^restart .*stopped' "$F/docker.log" || fail 'a log line was taken for a container to restart'
 [[ "$(ups_of grafana)" == 2 ]] || fail "grafana was recreated $(ups_of grafana) times, not twice"
+end
+
+# The boot unit ran the new release's firewall script, while HEAD was still on it.
+pf_begin '--recover runs the old firewall script when the install was killed before its own'
+change_service grafana
+sed -i 's/firewall v1/firewall v2/' "$WORK/host/update-firewall.sh"
+pf_release
+echo 20 > "$F/up-hangs"
+kill_install "$F/started"
+rm -f "$F/up-hangs"
+[[ ! -e "$F/firewall-runs" ]] || fail 'the kill came after the firewall script'
+: > "$LOG"
+run_ur --recover
+expect_rolled_back CONTAINERS
+[[ "$(cat "$F/firewall-runs" 2>/dev/null)" == 'firewall v1' ]] || fail 'the old firewall script did not run'
 end
 
 pf_begin 'the nightly run undoes a killed install first, and installs nothing that night'

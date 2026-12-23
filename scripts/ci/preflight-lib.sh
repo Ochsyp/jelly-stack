@@ -169,6 +169,7 @@ case "$1" in
     fi
     if [[ " $* " == *' up '* ]]; then
       # Fails once: the rollback's up after it works.
+      if [[ -e "$F/up-hangs" ]]; then touch "$F/started"; exec "$(cat "$F/real-sleep")" "$(cat "$F/up-hangs")"; fi
       if [[ -e "$F/up-fails" ]]; then rm -f "$F/up-fails"; echo 'up failed' >&2; exit 1; fi
       marker="$(sed -n 's/^# model: //p' "$dir/docker-compose.yml" 2>/dev/null | head -n 1)"
       after=''

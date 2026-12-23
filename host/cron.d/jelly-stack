@@ -41,15 +41,15 @@
 7 5 * * * root flock -E 75 -w 1800 /var/lock/jelly-stack-docker.lock /srv/jelly-stack/host/update-containers.sh; [ $? -ne 75 ] || echo "[ERROR] [$(date +'\%Y-\%m-\%d \%H:\%M:\%S')] update-containers did not run: the update lock stayed held for 30 minutes." >> /var/log/update-containers.log
 
 # Daily host system update at 06:00. The script writes its own update-host.log. Shares the update
-# lock because a Docker package upgrade restarts the engine, and the Squid watchdog repairing
-# addresses mid-restart would write rules for containers that are still coming back. -o keeps
-# daemons apt starts from inheriting the lock; exit 75 means the lock was never taken, which is
-# logged as an [ERROR] so jelly-stack-cron-error pages instead of the run vanishing silently.
+# lock because a Docker package upgrade restarts the engine, and the Squid watchdog would restart
+# Squid while the containers are still coming back. -o keeps daemons apt starts from inheriting the
+# lock; exit 75 means the lock was never taken, which is logged as an [ERROR] so
+# jelly-stack-cron-error pages instead of the run vanishing silently.
 0 6 * * * root flock -E 75 -o -w 1800 /var/lock/jelly-stack-docker.lock /srv/jelly-stack/host/update-host.sh; [ $? -ne 75 ] || echo "[ERROR] [$(date +'\%Y-\%m-\%d \%H:\%M:\%S')] update-host did not run: the update lock stayed held for 30 minutes." >> /var/log/update-host.log
 
 # Squid watchdog every 3 minutes; it writes its own squid-watchdog.log and stays
 # silent unless it acts. Shares the update lock because update-containers.sh restarts
-# Squid on purpose, and a watchdog racing that would rewrite the firewall mid-update.
+# Squid on purpose, and a watchdog racing that would restart it once more.
 # -n, not -w: a tick skipped during an update is not one worth queueing.
 */3 * * * * root flock -n /var/lock/jelly-stack-docker.lock /srv/jelly-stack/host/squid-watchdog.sh
 
