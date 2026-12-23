@@ -13,8 +13,12 @@ names it under `### Migration`.
 Start only when `sudo /usr/local/lib/jelly-stack/update-release.sh --status` shows v3.1.0 as
 installed: an older updater refuses a release without Promtail.
 
-**Before the install,** Seerr must reach Jellyfin by its plain port. Otherwise nobody can sign in to
-Seerr after it. Both commands only read:
+**Before the install, Jellyfin's user:** `.env` must have `JELLYFIN_USER`, or the preflight refuses
+the release. Follow [Jellyfin's user](docs/setup.md#jellyfins-user) first, because the files need
+the new owner. `JELLYFIN_USER=0:0` keeps Jellyfin running as root.
+
+**Before the install, Seerr:** it must reach Jellyfin by its plain port. Otherwise nobody can sign
+in to Seerr after it. Both commands only read:
 
 1. This prints `200`, so Jellyfin answers there without a redirect:
 
@@ -57,6 +61,8 @@ sent in between.
 
 ### Changed
 
+- `JELLYFIN_USER` in `.env` is a must, and Compose refuses to start without it. Up to now Jellyfin
+  then ran as root.
 - Grafana Alloy collects the logs instead of Promtail, which gets no fixes any more. The labels, the
   levels and the redaction of secrets stay the same. Lines of the host scripts now lose their colour
   codes too, and blank ones are dropped. Alloy sends no usage report.

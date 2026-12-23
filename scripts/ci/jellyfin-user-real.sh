@@ -66,10 +66,18 @@ start() {
 others() { docker exec -u 0 jellyfin find /config /cache ! -user "$1" 2>&1; }
 
 if ! stack pull -q jellyfin; then fail "Jellyfin's image is pulled"; finish; fi
-start 'without JELLYFIN_USER' 0
+# runs_as USER: write JELLYFIN_USER into .env; an empty USER takes the line out.
+runs_as() {
+  sed -i '/^JELLYFIN_USER=/d' "$S/env"
+  [[ -z "$1" ]] || echo "JELLYFIN_USER=$1" >> "$S/env"
+}
+runs_as ''
+if [[ "$(stack config -q 2>&1)" == *'JELLYFIN_USER is missing from .env'* ]]; then pass 'Compose refuses to start without JELLYFIN_USER'; else fail 'Compose does not ask for JELLYFIN_USER'; fi
+runs_as 0:0
+start 'as root' 0
 if [[ -n "$(docker exec -u 0 jellyfin find /config -type f -user 0)" ]]; then pass "root's files are in /config"; else fail 'root wrote no file into /config, so the move proves nothing'; fi
 
-echo "JELLYFIN_USER=$OWNER" >> "$S/env"
+runs_as "$OWNER"
 docker exec -u 0 jellyfin chown -R "$OWNER" /config /cache || fail 'the chown of step 2'
 start 'as a normal user' "${OWNER%:*}"
 left="$(others "${OWNER%:*}")"
@@ -85,6 +93,6 @@ fi
 if [[ -z "$left" ]]; then pass "every file is the normal user's"; else fail "files of another user: $left"; fi
 if docker exec jellyfin touch /config/written-ci /cache/written-ci; then pass 'it writes /config and /cache'; else fail 'it cannot write /config or /cache'; fi
 
-sed -i '/^JELLYFIN_USER=/d' "$S/env"
+runs_as 0:0
 start 'the way back' 0
 finish
