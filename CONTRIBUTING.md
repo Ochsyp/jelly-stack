@@ -203,7 +203,8 @@ CI runs three stages of this repository's own, beside the standard's checks:
 - **`ci/system`** runs the preflight, the mount watchdog and the container update on real Docker
   as root, in the runner's locale and under en_US.UTF-8, on amd64. It also starts youtube-manager,
   its worker and the token provider from their pinned images, cAdvisor, whose metrics it checks, and
-  Alloy, whose lines it compares with `scripts/ci/alloy-lines.py`.
+  Alloy, whose lines it compares with `scripts/ci/alloy-lines.py`. Real traffic goes through the
+  firewall's rules, and what they must stop is tried too.
   Jellyfin moves from root to a normal user and back, as [docs/setup.md](docs/setup.md#jellyfins-user)
   says.
 
@@ -216,8 +217,8 @@ Every value in a test or an example is synthetic:
 
 - addresses in the documentation ranges `192.0.2.0/24`, `198.51.100.0/24` and `203.0.113.0/24`;
   the firewall harness gives each of the stack's three networks one of them;
-- Cloudflare's ranges in the firewall harness from `233.252.0.0/24` (MCAST-TEST-NET), apart from
-  the networks' ranges;
+- the internet in the firewall harness from `233.252.0.0/24` (MCAST-TEST-NET), apart from the
+  networks' ranges;
 - host names under `example.invalid`;
 - the test keys and tokens that the harnesses make at run time.
 

@@ -50,12 +50,17 @@ allowlist (`squid/squid.conf`), with three direct exceptions:
 **The firewall backs it up.** `host/update-firewall.sh` enforces this in `DOCKER-USER`, the IPv4
 chain Docker keeps for the owner's own rules:
 
-- A rebuild never opens the chain: the catch-all DROPs go in before the previous rules come out, and
-  a run that fails or is stopped restores them.
-- After a boot the chain is open until the first run starts. That run closes it before it waits for
-  any container.
-- When a container is down then, the run leaves out its rules, writes the others and fails. The boot
-  unit retries every two minutes.
+- Its rules are always the same ones. The four services that go out have fixed addresses in
+  `docker-compose.yml`; every other container may reach only its own network.
+- So the rules need no container to run, and they hold when one gets another address.
+- They go in as one step. A run that fails or is stopped leaves the old rules or the new ones, never
+  a mix.
+- After a boot the chain is open until the first run, which comes right after Docker. When that run
+  fails, the boot unit tries again every two minutes.
+
+**Squid's addresses are another matter.** Squid reads the addresses of the containers that
+`squid.conf` names only at its start. The script records them, and `squid-watchdog.sh` restarts Squid
+within minutes when one has moved.
 
 ## The way in
 

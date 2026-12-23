@@ -3,11 +3,10 @@
 # -------------------------------------------------------
 # Container stack update
 #
-# Pulls images, recreates the containers whose image changed and removes old images, then repairs
-# the two things that a recreated container breaks: the firewall rules that name container
-# addresses, and Squid's ACLs, which resolve container names only at config-parse time. It also
-# rotates Squid's logs. Runs from cron inside the muted nightly window. The closing "Jelly Stack
-# update complete." line is what the staleness alert watches.
+# Pulls images, recreates the containers whose image changed and removes old images. Then it
+# rewrites the firewall's rules and restarts Squid, whose ACLs resolve container names only at
+# config-parse time. It also rotates Squid's logs. Runs from cron inside the muted nightly window.
+# The closing "Jelly Stack update complete." line is what the staleness alert watches.
 # -------------------------------------------------------
 
 # -E (errtrace) is required, not optional: without it the ERR trap below is not
@@ -163,8 +162,7 @@ rotate_squid_logs() {
   warn "[SQUID-LOGS] Squid did not rotate its logs: access.log is still the old file."
 }
 
-# Update the stack: pull images, recreate containers, then remove unused images. The stack is not
-# trusted until the firewall rules are rewritten for any recreated containers.
+# Update the stack: pull images, recreate containers, then remove unused images.
 info 'Pulling latest Docker images...'
 retry 3 PULL docker compose pull
 
@@ -199,13 +197,13 @@ elif [[ "$SYSINFO" == *'"HasPendingRestart":true'* ]]; then
   run_logged JELLYFIN-RESTART docker restart jellyfin
 fi
 
-# Recreating a container gives it a new address, which the DOCKER-USER rules name literally, so
-# the rules have to be rewritten before the stack is trusted again. squid-watchdog.sh would catch
-# the drift too, but only after this run releases the update lock. Not wrapped: update-firewall.sh
-# writes its own log, and its stdout carries raw colour escapes. STEP is set by hand because
-# run_logged is not doing it.
+# Records the addresses of the recreated containers, which Squid reads at its restart below, so
+# squid-watchdog.sh does not restart it once more. The rules themselves name fixed addresses; this
+# puts them back if something else changed the chain. Not wrapped: update-firewall.sh writes its
+# own log, and its stdout carries raw colour escapes. STEP is set by hand because run_logged is
+# not doing it.
 STEP='FIREWALL'
-info 'Updating firewall rules for new container IPs...'
+info 'Rewriting the firewall rules...'
 bash ./host/update-firewall.sh
 
 rotate_squid_logs

@@ -1,9 +1,8 @@
 # -------------------------------------------------------
 # Jelly Stack firewall
 #
-# Applies update-firewall.sh once at boot. The rules live in DOCKER-USER, a chain Docker itself
-# creates, so this has to run after Docker. Addresses that move later, an engine restart
-# included, are squid-watchdog.sh's drift check to repair.
+# Runs update-firewall.sh once at boot. The rules live in DOCKER-USER, a chain Docker itself
+# creates, so this has to run after Docker.
 # -------------------------------------------------------
 
 [Unit]
@@ -11,22 +10,20 @@ Description=Jellystack Firewall
 # Requires, not Wants: with no DOCKER-USER chain the script has nowhere to put its rules.
 After=docker.service
 Requires=docker.service
-# Docker keeps DOCKER-USER across a restart but hands its containers new addresses. PartOf re-runs
-# the unit on `systemctl restart docker`, though not when Docker is stopped and started as two
-# steps; the watchdog's drift check covers both.
+# Docker keeps DOCKER-USER across a restart but hands its containers new addresses, which the
+# script records for squid-watchdog.sh. PartOf re-runs the unit on `systemctl restart docker`,
+# though not when Docker is stopped and started as two steps; the watchdog's drift check covers both.
 PartOf=docker.service
 
 [Service]
 Type=oneshot
 ExecStart=/srv/jelly-stack/host/update-firewall.sh
 # A backstop: systemd sets no start timeout for a oneshot unit, so without this a run that
-# hangs would hold the unit for good. The script's own waits give up well before it, and a
-# run stopped by the timeout restores the rules it found (its INT, TERM and HUP traps).
+# hangs would hold the unit for good. The script's own waits give up well before it.
 TimeoutStartSec=30min
-# A run that gives up after a boot leaves DOCKER-USER closed, but without the rules of a container
-# that was down. Retried here because nothing else reliably does: the Squid watchdog repairs a
-# given drift once and waits only 120 s for Squid. systemd 244 and later allow on-failure for a
-# oneshot unit and never restart one that was stopped on purpose.
+# Without a run that loads the rules, a boot leaves the chain open. So a failed run is tried again,
+# also one that only gave up on Squid. systemd 244 and later allow on-failure for a oneshot unit
+# and never restart one that was stopped on purpose.
 Restart=on-failure
 RestartSec=2min
 # The rules outlive the process that set them, so the unit counts as active once it exits.

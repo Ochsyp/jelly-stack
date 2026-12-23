@@ -3,10 +3,9 @@
 # -------------------------------------------------------
 # Squid watchdog
 #
-# Restarts Squid when it has stopped, gone unhealthy, or the container addresses its ACLs and the
-# firewall rules name have moved under it, then rewrites those rules. Compose's restart policy
-# covers none of these, so without this one stale address takes every container's egress down
-# until a person notices. Runs from cron every few minutes.
+# Restarts Squid when it has stopped, gone unhealthy, or a container that its ACLs name has moved
+# to another address. Compose's restart policy covers none of these, so without this a container
+# stays without its way out until a person notices. Runs from cron every few minutes.
 # -------------------------------------------------------
 
 # -E (errtrace) so the ERR trap is inherited by functions -- see update-containers.sh.
@@ -22,7 +21,7 @@ LOGFILE="/var/log/squid-watchdog.log"
 # Compose project directory, the same one update-containers.sh cds into.
 STACKDIR="/srv/jelly-stack"
 FIREWALL="${STACKDIR}/host/update-firewall.sh"
-# The lock update-firewall.sh holds while writing rules -- see FIREWALL_LOCK there.
+# The lock update-firewall.sh holds while it runs -- see FIREWALL_LOCK there.
 FIREWALL_LOCK="/run/jelly-stack-firewall.lock"
 
 # Consecutive unhealthy readings tolerated before restarting. The healthcheck is
@@ -32,14 +31,14 @@ FIREWALL_LOCK="/run/jelly-stack-firewall.lock"
 UNHEALTHY_LIMIT=2
 STATEFILE="/run/squid-watchdog.unhealthy"
 
-# The drift the last repair was attempted for, removed once the rules are back in sync; its
+# The drift the last repair was attempted for, removed once Squid is back in sync; its
 # mtime spaces repairs out, so a container that keeps changing address cannot make this bounce
 # Squid on every tick. Lives on /run for the same reason as STATEFILE.
 DRIFTFILE="/run/squid-watchdog.drift"
 REPAIR_COOLDOWN_MIN=15
 
-# Serialises runs: a restart plus the firewall rewrite outlasts the cron interval,
-# and two copies rewriting DOCKER-USER at once would interleave rules.
+# Serialises runs: a restart of Squid can outlast the cron interval, and a second copy
+# would restart it again.
 LOCKFILE="/run/squid-watchdog.lock"
 
 # Color codes for log levels
@@ -100,9 +99,8 @@ read_strikes() {
   echo "$n"
 }
 
-# Bring Squid back and repair what its new address invalidates, or err out trying.
-# Restarting is not enough on its own: the DOCKER-USER rules name container
-# addresses literally, so egress stays dropped until update-firewall.sh reruns.
+# Bring Squid back, or err out trying. update-firewall.sh runs after it, because it records
+# the addresses that Squid has read now; check_drift compares them.
 # `how` is "up" (the default) for a stopped or missing Squid, "restart" for a running one.
 recover() {
   local reason="$1" how="${2:-up}"
@@ -135,33 +133,27 @@ recover() {
   STEP='FIREWALL'
   # Not wrapped in a logger: update-firewall.sh writes its own log, and its stdout
   # carries raw colour escapes.
-  info "Squid healthy after ${waited}s; rewriting firewall rules for its address."
+  info "Squid healthy after ${waited}s; recording the addresses it read."
   bash "$FIREWALL" >/dev/null
 
   rm -f "$STATEFILE"
-  success "Squid recovered and firewall rules rewritten."
+  success "Squid recovered."
 }
 
-# Repair rules naming addresses no container holds any more, which nothing else notices: an
-# engine restart or a reboot moves addresses without recreating anything. Squid restarts before
-# the firewall run, so the run records Squid's final address. One attempt per drifted state,
-# REPAIR_COOLDOWN_MIN apart; update-firewall.sh logs why a failed one failed.
+# Restart Squid when a container it names has another address than the one it read at its start,
+# which nothing else notices: Squid then denies that container everything. One attempt per
+# drifted state, REPAIR_COOLDOWN_MIN apart; update-firewall.sh logs why a failed one failed.
 check_drift() {
   STEP='DRIFT'
-  local core current applied stale
+  local current applied stale
 
   # A run in progress -- the boot unit, a PartOf rerun, a manual one -- has not recorded yet.
   flock -n "$FIREWALL_LOCK" true || return 0
-  # update-firewall.sh would wait five minutes for these, holding the update lock, and then fail.
-  # A removed one is the container-vanished alert's business, not a firewall repair.
-  for core in squid jellyfin seerr cloudflared; do
-    docker inspect "$core" >/dev/null 2>&1 || return 0
-  done
 
   current="$(bash "$FIREWALL" --fingerprint)"
   applied="$(bash "$FIREWALL" --applied)"
-  # Drift is a running container whose addresses the rules were not built from. One that has
-  # stopped since is not, nor one with an empty address mid-restart, so neither bounces Squid.
+  # Drift is a running container whose addresses Squid did not read. One that has stopped since
+  # is not, nor one with an empty address mid-restart, so neither bounces Squid.
   stale="$(grep -vE '=( |$)' <<< "$current" | grep -vxF -f <(printf '%s\n' "$applied") || true)"
   if [[ -z "$stale" ]]; then
     # In sync: forget the last attempt so a later drift is not mistaken for it, but only once
@@ -176,7 +168,7 @@ check_drift() {
   [[ -n "$(find "$DRIFTFILE" -mmin "-${REPAIR_COOLDOWN_MIN}" 2>/dev/null || true)" ]] && return 0
 
   printf '%s\n' "$stale" > "$DRIFTFILE"
-  recover 'container addresses differ from the ones the firewall rules were built from' restart
+  recover 'a container it names has another address than at its start' restart
 }
 
 # An unfinished install of a release owns the stack until update-release.sh --recover has run;

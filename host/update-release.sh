@@ -1547,13 +1547,13 @@ gate() {
   while IFS= read -r i; do
     if [[ -n "$i" ]]; then warn "$COMPONENT: health gate: $i"; bad=1; fi
   done <<< "$reasons"
-  # As squid-watchdog.sh judges drift: a running container whose address the rules were not
-  # built from. An empty address is a container mid-restart.
+  # As squid-watchdog.sh judges drift: a running container whose address Squid did not read. An
+  # empty address is a container mid-restart.
   fp="$(bash "$STACK_DIR/host/update-firewall.sh" --fingerprint 2>> "$AP_DIR/detail")" || fp=''
   applied="$(bash "$STACK_DIR/host/update-firewall.sh" --applied 2>> "$AP_DIR/detail")" || applied=''
   stale="$(grep -vE '=( |$)' <<< "$fp" | grep -vxF -f <(printf '%s\n' "$applied") || true)"
   if [[ -n "$stale" ]]; then
-    warn "$COMPONENT: health gate: the firewall rules were not built from the current container addresses"
+    warn "$COMPONENT: health gate: Squid did not read the current container addresses"
     bad=1
   fi
   # The DROPs update-firewall.sh ends the chain with, one per container subnet.
@@ -1754,7 +1754,7 @@ ap_containers() {
 
 # When the install touched a container, Squid's config or the firewall script, or when FORCE is
 # 1, as in a rollback: restart Squid last and wait for it, then run the checkout's firewall
-# script, which closes first and restores the rules it found when it fails.
+# script, which keeps the rules it found when the new ones do not load.
 ap_firewall() {
   local i health
   AP_FW="${1:-0}"
@@ -1763,7 +1763,6 @@ ap_firewall() {
     AP_FW=1
   fi
   (( AP_FW )) || return 0
-  tx_has fw=1 || ap_mark fw=1
   if [[ "$(spaced "${AP_RECREATE[@]}")" != *' squid '* ]] &&
      ! pf_docker "$AP_UP_TIMEOUT" restart squid >> "$AP_DIR/detail" 2>&1; then
     warn "$COMPONENT: Squid does not restart"
@@ -1779,7 +1778,7 @@ ap_firewall() {
     return 1
   fi
   if ! ap_long "$AP_FIREWALL_TIMEOUT" bash "$STACK_DIR/host/update-firewall.sh"; then
-    warn "$COMPONENT: the firewall script failed; it restored the rules it found"
+    warn "$COMPONENT: the firewall script failed; /var/log/update-firewall.log says why"
     return 1
   fi
 }
@@ -1872,7 +1871,11 @@ ap_rollback() {
   if (( ok == 0 )); then
     STEP='ROLLBACK FIREWALL'
     AP_ADDED=()
-    if (( AP_FW )) || [[ "$step" == FIREWALL ]]; then ap_firewall 1 || ok=1; fi
+    # A container created again has another address, and Squid or cloudflared may have lost or got
+    # back its fixed one, so the old rules must return also when the install never reached its own.
+    if (( AP_FW + ${#AP_RECREATE[@]} + ${#AP_RESTART[@]} )) || [[ "$step" == FIREWALL ]]; then
+      ap_firewall 1 || ok=1
+    fi
   fi
   if (( ok == 0 )); then
     STEP='GATE'
@@ -2509,9 +2512,9 @@ recover_install() {
   mapfile -t AP_ADDED < <(grep -v '^$' "$AP_DIR/added" 2>/dev/null)
   mapfile -t PF_CARRY < <(grep -v '^$' "$AP_DIR/carry-list" 2>/dev/null)
   mapfile -t PF_UNCARRY < <(grep -v '^$' "$AP_DIR/uncarry-list" 2>/dev/null)
-  AP_FW=0; AP_ROLLBACK=0; AP_TRANSIENT=0
+  # AP_FW: at boot the firewall unit ran before this, with the script of the stopped install.
+  AP_FW=1; AP_ROLLBACK=0; AP_TRANSIENT=0
   AP_T0="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-  if tx_has fw=1; then AP_FW=1; fi
   if tx_has mode=rollback; then AP_ROLLBACK=1; fi
   if tx_has transient=1; then AP_TRANSIENT=1; fi
   step="$(tx_get step)"

@@ -67,8 +67,8 @@ There is no installer, and no tested guide for an empty host. The files go in as
 5. Start the services for the first time: `sudo docker compose up -d`, in `/srv/jelly-stack`.
 6. Right after that, install the systemd units and the cron file
    ([docs/host.md](docs/host.md#cron-units-and-fstab)). Start the firewall first, with
-   `sudo systemctl start update-firewall.service`. It needs the running containers, and until its
-   first run completes it holds nothing back.
+   `sudo systemctl start update-firewall.service`. It needs the stack's networks, which step 5
+   makes, and until its first run it holds nothing back.
 7. In Pi-hole, point each `<service>.<LAN domain>` at the host, and let your devices use Pi-hole as
    their DNS server.
 

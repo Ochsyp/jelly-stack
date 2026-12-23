@@ -1026,11 +1026,13 @@ expect_equal "ci/lint: check-local.sh runs once under en_US.UTF-8" \
 expect_equal "ci/lint: every run of check-local.sh is one of those two" \
   "$(grep -cE 'bash scripts/check-local\.sh' ci/lint)" 2
 
-# The real-Docker watchdog check reuses ci/test's Debian image for the updater harnesses;
-# Dependabot bumps neither pin, so a hand bump of one must take the other along.
-expect_equal "debian:12 digest in mount-watchdog-real.sh and ci/test" \
-  "$(grep -oE 'debian:12@sha256:[0-9a-f]{64}' scripts/ci/mount-watchdog-real.sh | sort -u)" \
-  "$(grep -oE 'debian:12@sha256:[0-9a-f]{64}' ci/test | sort -u)"
+# The real-Docker checks of the watchdog and the firewall reuse ci/test's Debian image for the
+# updater harnesses; Dependabot bumps no such pin, so a hand bump of one must take the others along.
+for script in mount-watchdog-real.sh firewall-real.sh; do
+  expect_equal "debian:12 digest in $script and ci/test" \
+    "$(grep -oE 'debian:12@sha256:[0-9a-f]{64}' "scripts/ci/$script" | sort -u)" \
+    "$(grep -oE 'debian:12@sha256:[0-9a-f]{64}' ci/test | sort -u)"
+done
 
 # Each real-Docker check runs once in the runner's locale and once under en_US.UTF-8, which
 # `sudo env "LC_ALL=..."` carries to the script whatever sudoers keeps.

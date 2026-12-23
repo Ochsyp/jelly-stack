@@ -12,6 +12,20 @@ names it under `### Migration`.
 
 - The repository's privacy check knows two more of the stack's own fixed container addresses, for
   Squid and cloudflared.
+- The firewall has a fixed list of 21 rules instead of one it built from the addresses of 23
+  containers. Squid and cloudflared get fixed addresses, as qBittorrent and Pi-hole have, and every
+  other container may reach only its own network. What may go out to the internet is the same.
+- The rules are in force right after Docker starts, also while a container is down, and they hold
+  when a container gets another address. They go in as one step.
+- `update-firewall.sh` no longer restarts Seerr. It still waits for Squid, but only after the rules
+  are in place, to record the addresses that Squid read.
+- Squid restarts by itself only when a container that `squid.conf` names has moved, not for every
+  container.
+
+### Fixed
+
+- Undoing an install brings the old firewall rules back also when the install stopped before it
+  wrote its own, for example in a power cut.
 
 ## [4.0.0] - 2026-12-23
 
