@@ -24,8 +24,8 @@ names it under `### Migration`.
 
 ### Fixed
 
-- Undoing an install brings the old firewall rules back also when the install stopped before it wrote
-  its own, for example in a power cut.
+- Undoing an install brings the old firewall rules back also when the install stopped before it
+  wrote its own, for example in a power cut.
 
 ## [4.0.0] - 2026-12-23
 
