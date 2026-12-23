@@ -68,7 +68,8 @@ sent in between.
   codes too, and blank ones are dropped. Alloy sends no usage report.
 - The alert "Alloy is dropping log lines" replaces the one about Promtail.
 - The preflight checks Alloy's config with `alloy validate` instead of a Promtail that ran for 15
-  seconds.
+  seconds. It leaves that check out for a release without Alloy, so 3.1.0 stays within reach
+  ([The way back to 3.1.0](docs/repair.md#the-way-back-to-310)).
 
 ### Fixed
 

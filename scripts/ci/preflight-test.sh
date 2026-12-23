@@ -646,6 +646,18 @@ docker_log_has "source=$STACK/nginx/conf.host,target=/etc/nginx/conf.d,readonly"
 docker_log_has "source=$STACK/nginx/certs,target=/etc/nginx/certs,readonly" || fail 'the certificates were not mounted'
 end
 
+pf_begin 'passes: the release has no service alloy, so nothing of it is checked'
+"$REAL_PYTHON" -c 'import json, sys
+m = json.load(open(sys.argv[1])); del m["services"]["alloy"]; json.dump(m, open(sys.argv[1], "w"))' "$F/model.json"
+g -C "$WORK" rm -rq alloy
+pf_release
+run_ur --preflight v1.1.0
+expect_passed
+expect_log 'v1.1.0 has no service alloy; its config check is left out'
+! docker_log_has 'alloy' || fail 'Docker was asked about Alloy'
+[[ "$(grep -c '^run ' "$F/docker.log")" == 5 ]] || fail 'the other five config checks did not run'
+end
+
 pf_begin 'every Compose call on the model enables every profile'
 pf_release
 run_ur --preflight v1.1.0

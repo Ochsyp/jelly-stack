@@ -7,6 +7,7 @@ These are the steps that are done by hand, when something failed or a key or add
 | `the stack needs manual repair` in the log | [Manual repair](#manual-repair) |
 | `the installed updater ... differs from` in the log | [Repairing the updater](#repairing-the-updater) |
 | The previous release back, after an install that finished | `--rollback`, see [Stopping a release](releases.md#stopping-a-release) |
+| 3.1.0 back, after 4.0.0 was installed | [The way back to 3.1.0](#the-way-back-to-310) |
 | 2.2.0 back, after 3.0.0 was installed | [The way back to 2.2.0](#the-way-back-to-220) |
 | `no version recorded` or `is not a git checkout root can use` in the log, or a host without sealed releases | [Recording a release by hand](#recording-a-release-by-hand) |
 | A new release key, or the old one may have leaked | [A new release key](#a-new-release-key) |
@@ -107,6 +108,21 @@ The cron file and the units are in [host.md](host.md#cron-units-and-fstab). Dele
 
 A host with the older layout, with its jobs in root's crontab and no `host/` folder, needs the long
 guide that [3.0.1 still had](https://github.com/Ochsyp/jelly-stack/blob/v3.0.1/docs/bootstrap.md).
+
+## The way back to 3.1.0
+
+4.0.0 collects the logs with Alloy, 3.1.0 with Promtail. **An install of 4.0.0 that fails** goes
+back by itself, while Promtail still runs. Later, by hand:
+
+1. `sudo sed -i 's/^floor=.*/floor=3.1.0/' /var/lib/jelly-stack/jelly-stack.state` prints nothing.
+   4.0.0 is a major, so `--rollback` stops above 3.1.0 without this.
+2. `sudo /usr/local/lib/jelly-stack/update-release.sh --rollback` ends with
+   `rolled back to v3.1.0 (was v4.0.0)`. It starts Promtail again, and pulls its image if that is
+   gone. Outside 04:55-07:00, set a Grafana silence first.
+3. The rollback leaves Alloy running, so every new line arrives twice: `sudo docker rm -f alloy`.
+
+Promtail goes on where it had stopped, so some lines from the time of 4.0.0 can be in Loki twice.
+Before you install 4.0.0 again, delete `alloy/data/loki.source.file.files` in the stack's folder.
 
 ## The way back to 2.2.0
 

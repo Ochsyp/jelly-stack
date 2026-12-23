@@ -709,6 +709,24 @@ expect_error 'below the floor v2\.0\.0'
 [[ "$(state_value version)" == 2.0.0 ]] || fail 'the rollback went below the floor'
 end
 
+pf_begin '--rollback below a major whose floor was lowered by hand, to a release without Alloy'
+drop_service alloy
+pf_release
+run_ur
+expect_installed
+sed -i '/^# model: /d' "$WORK/docker-compose.yml"
+pf_release 2.0.0
+run_ur --apply v2.0.0
+expect_rc 0
+sed -i 's/^floor=.*/floor=1.1.0/' "$STATE/jelly-stack.state"
+: > "$LOG"
+run_ur --rollback
+expect_rc 0
+[[ "$(state_value version)" == 1.1.0 ]] || fail "the state records v$(state_value version)"
+expect_log 'service alloy is not in v1.1.0; it is left running'
+expect_log 'jelly-stack: rolled back to v1.1.0 (was v2.0.0)'
+end
+
 pf_begin '--rollback returns to the previous release and fails the current one'
 printf '# v1.1.0\n' >> "$WORK/host/update-release.sh"
 pf_release
