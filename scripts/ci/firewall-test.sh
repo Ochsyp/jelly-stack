@@ -74,8 +74,9 @@ STUB
 # Containers come from a file containers: "name running network=address ...". subnet_monitoring and
 # squid_ready are files too. Faults: signal_exec ("N SIG") signals the script during the Nth
 # `docker exec`; hang_exec makes the first one never answer, as on a wedged engine; slow_exec makes
-# every one hang until the script's `timeout 10` kills it; move_worker gives youtube-worker a new
-# address at the second one and lets Squid listen.
+# every one hang until the script's `timeout 10` kills it; no_inspect holds how many calls of
+# `docker inspect` fail; move_worker gives youtube-worker a new address at the second `docker exec`
+# and lets Squid listen.
 cat > "$BIN/docker" <<'STUB'
 #!/bin/bash
 st="$FW_STATE"
@@ -84,6 +85,9 @@ cmd="$1"
 shift
 case "$cmd" in
   inspect)
+    left=0
+    [[ -e "$st/no_inspect" ]] && read -r left < "$st/no_inspect"
+    if (( left > 0 )); then echo $(( left - 1 )) > "$st/no_inspect"; echo 'injected failure' >&2; exit 1; fi
     [[ "$1" == -f && "$2" == '{{if .State.Running}}{{.Name}}'* ]] || { echo 'stub docker: another inspect' >&2; exit 2; }
     shift 2
     rc=0
@@ -476,6 +480,22 @@ expect_rc 1
 expect_chain expected
 probes="$(grep -c '^docker exec squid' "$FW_STATE/calls")"
 [[ "$probes" == 1 ]] || fail "a 6 s wait made ${probes} probes of 10 s each, not 1"
+end
+
+begin 'Docker does not answer twice when the addresses are read: the run asks again'
+echo 2 > "$FW_STATE/no_inspect"
+run_fw
+expect_rc 0
+expect_recorded
+end
+
+begin 'Docker never answers when the addresses are read: an error, and the old record stays'
+echo 9999 > "$FW_STATE/no_inspect"
+run_fw
+expect_rc 1
+expect_chain expected
+expect_log "Docker did not name the containers' addresses"
+expect_not_recorded
 end
 
 # Squid listens only after it has read every address, so the record must be younger than that.

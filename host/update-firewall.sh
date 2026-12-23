@@ -284,23 +284,30 @@ uptime_s() {
   printf '%s\n' "$secs"
 }
 
-# Squid does not start before every container it names has an address, so once it listens, the
-# addresses of the moment are the ones it read.
+# True once Squid listens; FINGERPRINT then holds the addresses it read, since Squid does not start
+# before every container it names has one. An empty fingerprint means that Docker did not answer in
+# time, so it counts as not yet: recorded, it would make the watchdog restart Squid.
+squid_has_read() {
+  timeout 10 docker exec squid bash -c "</dev/tcp/0.0.0.0/3128" &>/dev/null || return 1
+  FINGERPRINT="$(container_fingerprint)"
+  [[ -n "$FINGERPRINT" ]]
+}
+
 STEP='WAIT-SQUID'
 WAITED=0
 START="$(uptime_s)"
-until timeout 10 docker exec squid bash -c "</dev/tcp/0.0.0.0/3128" &>/dev/null; do
+until squid_has_read; do
   ELAPSED=$(( $(uptime_s) - START ))
   if (( WAITED >= SQUID_WAIT || ELAPSED >= SQUID_WAIT )); then
-    error "Squid did not accept connections on 3128 within ${ELAPSED}s. The firewall rules are in place."
+    error "Squid did not accept connections on 3128 within ${ELAPSED}s, or Docker did not name the containers' addresses. The firewall rules are in place."
     exit 1
   fi
   sleep 2
   WAITED=$(( WAITED + 2 ))
 done
 
-# Written through a rename so the watchdog never reads a half-written file.
 STEP='RECORD'
-container_fingerprint > "${APPLIED_FILE}.tmp"
+# Written through a rename so the watchdog never reads a half-written file.
+printf '%s\n' "$FINGERPRINT" > "${APPLIED_FILE}.tmp"
 mv -f "${APPLIED_FILE}.tmp" "$APPLIED_FILE"
 info 'Recorded the container addresses that Squid read.'
