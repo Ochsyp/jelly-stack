@@ -21,6 +21,7 @@ names it under `### Migration`.
     video: Sonarr and Radarr delete them otherwise. A job that is killed half way loses none; the
     next job puts them back.
   - The result replaces the source only after a check of picture, sound, length and loudness.
+    A source that changed during the encode stays, and so does another video with the result's name.
   - It needs variables in Tdarr: `app` in each library (`sonarr`, `radarr` or `none`), and for all
     libraries `sonarr_url`, `sonarr_api_key`, `radarr_url` and `radarr_api_key`.
 - `scripts/build-tdarr-flow.mjs` builds that file from the steps in `examples/tdarr/one-format/`,

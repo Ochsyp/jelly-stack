@@ -4,7 +4,7 @@
 // Tdarr fills in variables wherever two opening braces stand together, so this code never has them.
 const fs = require('fs');
 const path = require('path');
-const { run, loudnessOf, readPackets } = require('./measure');
+const { run, loudnessOf, readPackets, stateOf, refuseTakenName } = require('./measure');
 
 const MARK = 'one-format 1'; // written into every result, so that no file is converted twice
 const MAX_VIDEO_RATE = 8000000; // bit/s
@@ -151,6 +151,9 @@ module.exports = async (args) => {
     args.jobLog('This flow made the file. Nothing to do.');
     return done(2);
   }
+  refuseTakenName(file._id, `${path.parse(file._id).name}.mp4`);
+  args.variables.user = args.variables.user || {};
+  args.variables.user.source = stateOf(file._id);
 
   const video = streams.find((s) => s.codec_type === 'video' && !flag(s, 'attached_pic')
     && !['mjpeg', 'png', 'gif', 'bmp'].includes(s.codec_name));
@@ -245,7 +248,6 @@ module.exports = async (args) => {
     overallOuputArguments: ['-map_metadata', String(source), '-map_chapters', String(source),
       '-metadata', `comment=${MARK}`, '-movflags', '+faststart', '-max_muxing_queue_size', '9999'],
   };
-  args.variables.user = args.variables.user || {};
   args.variables.user.expected = JSON.stringify({
     levels,
     from: sound.map((s) => s.index),
@@ -259,4 +261,4 @@ module.exports = async (args) => {
   return done(1);
 };
 
-module.exports.parts = { chooseSound, encoder, pictureFaults, pictureFilters, plainSubtitles };
+module.exports.parts = { chooseSound, encoder, pictureFaults, pictureFilters, plainSubtitles, readPackets, stateOf };

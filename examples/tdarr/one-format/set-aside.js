@@ -6,6 +6,7 @@
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
+const { stateOf, refuseTakenName } = require('./measure');
 
 const SUBTITLE = /\.(srt|ass|ssa|sub|idx|vtt|smi|sup)$/i;
 
@@ -15,6 +16,11 @@ module.exports = async (args) => {
   const folder = path.dirname(original);
   const stem = path.parse(original).name;
   const result = path.join(folder, path.basename(args.inputFileObj._id));
+
+  // The next step replaces the source, so this is the last moment to look.
+  const { user } = args.variables;
+  if (stateOf(original) !== user.source) throw new Error('The source changed or went while it was converted. It stays as it is.');
+  refuseTakenName(original, result);
 
   const names = fs.readdirSync(folder).filter((n) => n.startsWith(`${stem}.`) && SUBTITLE.test(n));
   const id = crypto.randomBytes(8).toString('hex');
@@ -36,8 +42,7 @@ module.exports = async (args) => {
   fs.closeSync(handle);
   fs.renameSync(draft, path.join(place, 'note.json'));
   note.files.forEach((f) => fs.renameSync(path.join(folder, f.name), path.join(place, f.as)));
-  args.variables.user = args.variables.user || {};
-  args.variables.user.aside = id;
+  user.aside = id;
   args.jobLog(`${names.length} subtitle files set aside`);
   return { outputFileObj: args.inputFileObj, outputNumber: 1, variables: args.variables };
 };

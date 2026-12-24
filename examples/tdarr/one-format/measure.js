@@ -1,6 +1,7 @@
-// Reading a video with ffmpeg. The build writes this file into the steps that ask for it.
+// What several steps need to know about a video. The build writes this file into the steps that ask for it.
 const { spawn } = require('child_process');
-const { readFileSync } = require('fs');
+const { existsSync, readFileSync, statSync } = require('fs');
+const path = require('path');
 
 // Runs ffmpeg and returns what it printed.
 const run = (ffmpeg, list) => new Promise((resolve, reject) => {
@@ -35,11 +36,27 @@ const readPackets = (file) => {
     bytes += Number(c[4]);
     if (first === null) first = time;
     end = Math.max(end, time + Number(c[3]) * base);
-    if (c.includes('F=0x0')) return;
+    // No mark means a key frame. Other bits say that a frame is cut away or that no other needs it.
+    const mark = c.find((x) => x.startsWith('F='));
+    if (mark && parseInt(mark.slice(2), 16) % 2 === 0) return;
     gap = Math.max(gap, time - (last === null ? first : last));
     last = time;
   });
   return { gap: Math.max(gap, end - (last || 0)), bytes, seconds: end - (first || 0) };
 };
 
-module.exports = { run, loudnessOf, readPackets };
+// Tells whether a file is still the one that was read: a better version may come while the old one is encoded.
+const stateOf = (file) => {
+  if (!existsSync(file)) return 'gone';
+  const { size, mtimeMs } = statSync(file);
+  return `${size} ${mtimeMs}`;
+};
+
+// Tdarr would overwrite another video that already has the name of the result.
+const refuseTakenName = (original, result) => {
+  if (path.basename(result) !== path.basename(original) && existsSync(path.join(path.dirname(original), path.basename(result)))) {
+    throw new Error(`${path.basename(result)} is there already, beside ${path.basename(original)}. Keep one of the two.`);
+  }
+};
+
+module.exports = { run, loudnessOf, readPackets, stateOf, refuseTakenName };

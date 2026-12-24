@@ -33,19 +33,31 @@ const ask = async (app, shared, what, body) => {
   throw error;
 };
 
+// How many folders in a row, upwards from the title's own, the app's path of a title has in common with ours.
+// The app has the library under another path, and two titles can have folders of the same name.
+const fit = (folders, title) => {
+  const theirs = String(title).split(/[\\/]/).filter(Boolean).reverse();
+  return Math.max(...folders.slice(1).map((_, i) => { // the first one is the library, never a title
+    const ours = folders.slice(0, i + 2).reverse();
+    const differs = theirs.findIndex((name, k) => name !== ours[k]);
+    return differs < 0 ? theirs.length : differs;
+  }));
+};
+
 // Only the files of this job are worth waiting for an app that does not answer; others get one try.
-const rescan = async (args, note, patient) => {
+const rescan = async (args, note, library, patient) => {
   const { app } = note;
   const shared = args.userVariables.global || {};
   const until = Date.now() + (args.waitForApp || WAIT_FOR_APP);
-  const folders = note.folder.split(path.sep); // the title's folder is one of these, not always the first
+  const folders = [path.basename(library), ...note.folder.split(path.sep)];
   const kind = app === 'sonarr' ? 'series' : 'movie';
   let command;
   for (;;) {
     try {
       if (!command) {
         const all = await ask(app, shared, kind);
-        const mine = all.find((x) => folders.includes(String(x.path).split(/[\\/]/).filter(Boolean).pop()));
+        const [mine] = all.map((x) => ({ id: x.id, fit: fit(folders, x.path) }))
+          .filter((x) => x.fit > 0).sort((a, b) => b.fit - a.fit);
         if (!mine) {
           args.jobLog(`REPORT: ${app} does not know this folder, so nobody asked it to look: ${note.folder}`);
           return;
@@ -113,7 +125,7 @@ const finish = async (args, library, place, mine) => {
   if (fs.existsSync(at(`${note.original}.partial.old`))) {
     args.jobLog(`REPORT: the source is still there beside the result: ${note.original}.partial.old`);
   }
-  if (!fs.existsSync(at(note.original)) && note.app !== 'none') await rescan(args, note, mine);
+  if (!fs.existsSync(at(note.original)) && note.app !== 'none') await rescan(args, note, library, mine);
   if (fs.existsSync(folder)) {
     note.files.forEach((f) => putBack(args, path.join(place, f.as), folder, f.name, path.parse(note.original).name));
     args.jobLog(`${note.files.length} subtitle files are back`);

@@ -25,7 +25,7 @@ const step = Object.fromEntries(flow.flowPlugins.filter((p) => p.pluginName === 
   return [p.id, file];
 }));
 const { tooShort } = require(step.check).parts || {};
-const { chooseSound, encoder, pictureFaults, pictureFilters, plainSubtitles } = require(step.decide).parts;
+const { chooseSound, encoder, pictureFaults, pictureFilters, plainSubtitles, readPackets, stateOf } = require(step.decide).parts;
 
 const sound = (index, language, channels, more = {}) => ({
   index, codec_type: 'audio', channels, tags: { language, title: more.title || '' }, disposition: more.disposition || {},
@@ -120,6 +120,17 @@ test('picture: encoded only for its key frames it stays near the size of the sou
   }
 });
 
+test('key frames: only the lowest bit of the mark means one', () => {
+  const file = path.join(scratch, 'packets.txt');
+  const line = (t, mark) => `0, ${t}, ${t}, 1, 100, 0x0${mark}`;
+  const gap = (mark) => {
+    fs.writeFileSync(file, ['#tb 0: 1/1', line(0, ''), ...[1, 2, 3, 4, 5].map((t) => line(t, mark))].join('\n'));
+    return readPackets(file).gap;
+  };
+  for (const mark of [', F=0x0', ', F=0x4', ', F=0x10', ', F=0x0, S=1, 8, 0x0']) assert.equal(gap(mark), 6, mark);
+  for (const mark of ['', ', F=0x5']) assert.equal(gap(mark), 1, mark);
+});
+
 test('check: each sound track is as long as its own source, whatever the others are', () => {
   const source = [{ index: 1, duration: '900' }, { index: 2, tags: { DURATION: '00:16:40.000000000' } }, { index: 3 }];
   assert.ok(!tooShort(source, 1, { duration: '899' }));
@@ -167,7 +178,7 @@ const world = async (name, { app = 'sonarr', show = 'Some Show' } = {}) => {
       const send = (code, value) => { r.writeHead(code, { 'content-type': 'application/json' }); r.end(JSON.stringify(value)); };
       if (w.status !== 200) return send(w.status, { message: `wrong key ${q.headers['x-api-key']}` });
       if (q.headers['x-api-key'] !== KEY) return send(401, {});
-      if (q.url === '/api/v3/series') return send(200, [{ id: 3, path: '/other/Another' }, { id: 7, path: '/data/media/Series/Some Show/' }]);
+      if (q.url === '/api/v3/series') return send(200, w.titles || [{ id: 3, path: '/other/Another' }, { id: 7, path: '/data/media/Series/Some Show/' }]);
       if (q.method === 'POST') { w.scan(); if (w.afterScan) w.afterScan(); return send(201, { id: 55 }); }
       return send(200, { status: w.busy ? 'started' : 'completed' });
     });
@@ -198,7 +209,9 @@ const world = async (name, { app = 'sonarr', show = 'Some Show' } = {}) => {
   };
   return w;
 };
-const aside = (a) => require(step.aside)(a);
+// What the step before remembers of the file it read.
+const read = (a) => { a.variables.user = { source: stateOf(a.originalLibraryFile._id) }; return a; };
+const aside = (a) => require(step.aside)(a.variables.user ? a : read(a));
 const back = (a) => require(step.back)(a);
 
 test('the stand-in deletes subtitle files as Sonarr does', async () => {
@@ -230,6 +243,48 @@ test('the app finds a show that sits one folder deeper', async () => {
   w.scan();
   w.complete();
   assert.ok(w.asked.some((q) => q.includes('"seriesId":7')));
+});
+
+test('of two shows with the same folder name the app looks at the right one', async () => {
+  const w = await world('namesakes', { show: 'Anime/Some Show' });
+  const titles = [{ id: 3, path: '/data/media/Series/Some Show' }, { id: 7, path: '/data/media/Series/Anime/Some Show' }];
+  for (const list of [titles, [...titles].reverse()]) {
+    w.titles = list;
+    w.asked.length = 0;
+    fs.rmSync(path.join(w.folder, 'Show - 1.mp4'), { force: true });
+    fs.writeFileSync(w.video, 'old video');
+    const a = w.job();
+    await aside(a);
+    w.replace();
+    await back(a);
+    assert.ok(w.asked.some((q) => q.includes('"seriesId":7')), w.asked.join());
+  }
+});
+
+// Sonarr and Radarr may bring a better version while the old one is encoded for hours.
+test('a source that changed or went meanwhile stops the job before anything is moved', async () => {
+  const w = await world('upgrade');
+  const before = fs.readdirSync(w.folder);
+  const a = read(w.job());
+  fs.writeFileSync(w.video, 'a better video');
+  await assert.rejects(aside(a), /changed/);
+  assert.deepEqual(fs.readdirSync(w.folder), before);
+  const b = read(w.job());
+  fs.unlinkSync(w.video);
+  await assert.rejects(aside(b), /changed/);
+  assert.ok(fs.existsSync(path.join(w.folder, 'Show - 1.en.srt')));
+  assert.ok(!fs.existsSync(path.join(w.media, 'Series', '.tdarr-aside')));
+});
+
+test('another video that has the name of the result is never overwritten', async () => {
+  const w = await world('taken');
+  const a = read(w.job());
+  fs.writeFileSync(path.join(w.folder, 'Show - 1.mp4'), 'another cut');
+  await assert.rejects(aside(a), /Show - 1\.mp4 is there already/);
+  const b = w.job();
+  b.inputFileObj = { _id: w.video, ffProbeData: { streams: [], format: {} } };
+  await assert.rejects(require(step.decide)(b), /Show - 1\.mp4 is there already/);
+  assert.ok(fs.existsSync(path.join(w.folder, 'Show - 1.en.srt')));
 });
 
 test('a folder the app does not know is reported', async () => {
@@ -298,7 +353,7 @@ test('a library without an app needs none', async () => {
 
 // The job really dies: a process of its own does the first half and is killed there.
 const killed = async (w, half) => {
-  const a = { ...w.job(), jobLog: undefined };
+  const a = { ...read(w.job()), jobLog: undefined };
   const code = `const a = JSON.parse(process.argv[1]); a.jobLog = () => {};
     const fs = require('fs');
     (async () => { ${half}; process.stdout.write('here'); setInterval(() => {}, 1000); })();`;
@@ -375,9 +430,9 @@ test('a subtitle file that came meanwhile is never overwritten', async () => {
     fs.writeFileSync(path.join(w.folder, 'Show - 1.de.forced.srt'), 'german');
   };
   await back(a);
-  const read = (f) => fs.readFileSync(path.join(w.folder, f), 'utf8');
-  assert.equal(read('Show - 1.en.srt'), 'new from Bazarr');
-  assert.equal(read('Show - 1.earlier.en.srt'), 'english');
+  const text = (f) => fs.readFileSync(path.join(w.folder, f), 'utf8');
+  assert.equal(text('Show - 1.en.srt'), 'new from Bazarr');
+  assert.equal(text('Show - 1.earlier.en.srt'), 'english');
   assert.ok(!fs.existsSync(path.join(w.folder, 'Show - 1.earlier.de.forced.srt')), 'the same text is not kept twice');
 });
 
