@@ -36,6 +36,7 @@ module.exports = async (args) => {
   fs.closeSync(handle);
   fs.renameSync(draft, path.join(place, 'note.json'));
   note.files.forEach((f) => fs.renameSync(path.join(folder, f.name), path.join(place, f.as)));
+  args.variables.user = args.variables.user || {};
   args.variables.user.aside = id;
   args.jobLog(`${names.length} subtitle files set aside`);
   return { outputFileObj: args.inputFileObj, outputNumber: 1, variables: args.variables };

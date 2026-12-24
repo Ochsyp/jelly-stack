@@ -139,15 +139,12 @@ module.exports = async (args) => {
   const { app } = library;
   // Without it the subtitles beside the video would be lost, so this stops before anything is done.
   if (!['sonarr', 'radarr', 'none'].includes(app)) throw new Error('Library variable "app" must be sonarr, radarr or none');
-  if (app !== 'none' && !(shared[`${app}_url`] && shared[`${app}_key`])) {
-    throw new Error(`Global variables "${app}_url" and "${app}_key" must be set`);
+  if (app !== 'none' && !(shared[`${app}_url`] && shared[`${app}_api_key`])) {
+    throw new Error(`Global variables "${app}_url" and "${app}_api_key" must be set`);
   }
 
   const notes = [];
-  const report = () => notes.forEach((n) => {
-    args.jobLog(`REPORT: ${n}`);
-    console.log(`[one-format] ${path.basename(file._id)}: ${n}`); // reaches the container's log
-  });
+  const report = () => notes.forEach((n) => args.jobLog(`REPORT: ${n}`));
   const done = (outputNumber) => ({ outputFileObj: file, outputNumber, variables: args.variables });
 
   if (((format || {}).tags || {}).comment === MARK) {
@@ -248,6 +245,7 @@ module.exports = async (args) => {
     overallOuputArguments: ['-map_metadata', String(source), '-map_chapters', String(source),
       '-metadata', `comment=${MARK}`, '-movflags', '+faststart', '-max_muxing_queue_size', '9999'],
   };
+  args.variables.user = args.variables.user || {};
   args.variables.user.expected = JSON.stringify({
     levels,
     from: sound.map((s) => s.index),

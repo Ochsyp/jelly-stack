@@ -13,12 +13,13 @@ const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 
 // The only place that holds the app's key. No error text of fetch leaves it, and a redirect is not followed,
 // so neither the key nor an address can get into the job report.
+// Tdarr hides the key as well, because the variable's name ends in api_key.
 const ask = async (app, shared, what, body) => {
   let answer;
   try {
     answer = await fetch(`${String(shared[`${app}_url`]).replace(/\/+$/, '')}/api/v3/${what}`, {
       method: body ? 'POST' : 'GET',
-      headers: { 'X-Api-Key': String(shared[`${app}_key`]), 'Content-Type': 'application/json' },
+      headers: { 'X-Api-Key': String(shared[`${app}_api_key`]), 'Content-Type': 'application/json' },
       body: body && JSON.stringify(body),
       redirect: 'error',
       signal: AbortSignal.timeout(60000),
@@ -133,7 +134,8 @@ const list = (folder) => {
 };
 
 module.exports = async (args) => {
-  const { user } = args.variables;
+  const user = args.variables.user || {}; // Tdarr has none until a step makes it
+  args.variables.user = user;
   const libraries = path.dirname(args.librarySettings.folder);
   const current = path.relative(libraries, args.originalLibraryFile._id);
   const staleAfter = args.staleAfter || STALE_AFTER;

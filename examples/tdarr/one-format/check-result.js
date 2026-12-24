@@ -66,7 +66,6 @@ module.exports = async (args) => {
       need(off <= LOUDNESS_WITHIN && off >= -LOUDNESS_BROKEN, `sound track ${i + 1} has ${level} LUFS`);
       if (off < -LOUDNESS_WITHIN) {
         args.jobLog(`REPORT: sound track ${i + 1} stays quieter than wanted: ${level} LUFS`);
-        console.log(`[one-format] ${path.basename(source._id)}: sound track ${i + 1} has only ${level} LUFS`);
       }
     });
   }

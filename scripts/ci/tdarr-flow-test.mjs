@@ -173,14 +173,14 @@ const world = async (name, { app = 'sonarr', show = 'Some Show' } = {}) => {
     });
   });
   await new Promise((done) => { server.listen(0, '127.0.0.1', done); });
-  after(() => server.close());
+  after(() => { server.close(); server.closeAllConnections(); });
   w.url = `http://127.0.0.1:${server.address().port}`;
   w.args = (library, original, now = original) => ({
     inputFileObj: { _id: now },
     originalLibraryFile: { _id: original },
     librarySettings: { folder: path.join(media, library) },
-    userVariables: { library: { app: library === 'Series' ? app : 'radarr' }, global: { sonarr_url: w.url, sonarr_key: KEY } },
-    variables: { user: {} },
+    userVariables: { library: { app: library === 'Series' ? app : 'radarr' }, global: { sonarr_url: w.url, sonarr_api_key: KEY } },
+    variables: { automation: {} }, // all that Tdarr 3.14 gives a flow at its start
     waitForApp: 300,
     staleAfter: w.staleAfter,
     jobLog: (t) => w.logs.push(t),
@@ -303,7 +303,10 @@ const killed = async (w, half) => {
     const fs = require('fs');
     (async () => { ${half}; process.stdout.write('here'); setInterval(() => {}, 1000); })();`;
   const child = spawn(process.execPath, ['-e', code, JSON.stringify(a), step.aside, w.folder], { stdio: ['ignore', 'pipe', 'inherit'] });
-  await new Promise((done) => { child.stdout.once('data', done); });
+  await new Promise((done, no) => {
+    child.stdout.once('data', done);
+    child.once('close', () => no(new Error('the half job stopped by itself')));
+  });
   child.kill('SIGKILL');
   await new Promise((done) => { child.once('close', done); });
 };

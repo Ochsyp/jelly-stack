@@ -22,7 +22,7 @@ names it under `### Migration`.
     next job puts them back.
   - The result replaces the source only after a check of picture, sound, length and loudness.
   - It needs variables in Tdarr: `app` in each library (`sonarr`, `radarr` or `none`), and for all
-    libraries `sonarr_url`, `sonarr_key`, `radarr_url` and `radarr_key`.
+    libraries `sonarr_url`, `sonarr_api_key`, `radarr_url` and `radarr_api_key`.
 - `scripts/build-tdarr-flow.mjs` builds that file from the steps in `examples/tdarr/one-format/`,
   and `scripts/ci/tdarr-flow-test.mjs` tests them.
 
