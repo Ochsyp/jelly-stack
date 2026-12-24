@@ -34,8 +34,23 @@ names it under `### Migration`.
 - `scripts/build-tdarr-flow.mjs` builds that file from the steps in `examples/tdarr/one-format/`,
   and `scripts/ci/tdarr-flow-test.mjs` tests them.
 
+## [4.1.1] - 2026-12-24
+
+A patch: a host on 4.1.0 installs it by itself between 04:55 and 06:15, or you install it by day
+with `sudo /usr/local/lib/jelly-stack/update-release.sh --apply v4.1.1`. Nothing is needed by hand.
+
+- **Away for a few minutes:** youtube-manager with its worker. A download it was working on goes on
+  after the install.
+- **Away for a moment:** every other page and the apps' way to the internet, while nginx and Squid
+  restart.
+- **The way back:** `sudo /usr/local/lib/jelly-stack/update-release.sh --rollback` brings back 4.1.0
+  with youtube-manager 1.2.9. No data needs a step.
+
 ### Changed
 
+- youtube-manager 1.3.0. Its pages have a new design that fits a phone and follows the device's
+  light or dark setting. A failed download says why, and when the next try comes. Times are shown in
+  the device's own time zone. No setting, volume or database changes.
 - The documents are checked against the code once more, and what they said twice stands in one
   place now. For a new host, [docs/setup.md](docs/setup.md#before-the-first-start) names the folders
   that need an owner before the first start, and what to do when Docker's network ranges collide.
@@ -902,7 +917,8 @@ Compared with the files the host runs now:
   whole and no new finding comes from it. Its sample addresses move from private ranges to the
   documentation ranges.
 
-[Unreleased]: https://github.com/Ochsyp/jelly-stack/compare/v4.1.0...HEAD
+[Unreleased]: https://github.com/Ochsyp/jelly-stack/compare/v4.1.1...HEAD
+[4.1.1]: https://github.com/Ochsyp/jelly-stack/compare/v4.1.0...v4.1.1
 [4.1.0]: https://github.com/Ochsyp/jelly-stack/compare/v4.0.0...v4.1.0
 [4.0.0]: https://github.com/Ochsyp/jelly-stack/compare/v3.1.0...v4.0.0
 [3.1.0]: https://github.com/Ochsyp/jelly-stack/compare/v3.0.1...v3.1.0
