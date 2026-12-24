@@ -33,6 +33,8 @@ module.exports = async (args) => {
     original: path.basename(original),
     result: path.basename(result),
     since: Date.now(),
+    date: fs.statSync(original).mtimeMs, // the result gets it, once it is in its place
+    size: fs.statSync(args.inputFileObj._id).size,
     files: names.map((name, i) => ({ name, as: String(i) })),
   };
   const draft = path.join(place, 'note.part');

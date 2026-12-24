@@ -1,5 +1,6 @@
 // Asks Sonarr or Radarr to look at the folder again, waits for that, and puts the subtitle files back.
-// It also does this for files an interrupted job left behind, so it stands at the start of the flow too.
+// Before that the result gets the date of its source.
+// It also does all this for files an interrupted job left behind, so it stands at the start of the flow too.
 // While the app does not answer, the files stay where they are: put back too early, the app deletes them.
 const crypto = require('crypto');
 const fs = require('fs');
@@ -110,6 +111,19 @@ const putBack = (args, from, folder, name, stem) => {
   }
 };
 
+// Gives the result the date of its source, so that sorting by date still works. The size tells the result from
+// a file that Sonarr or Radarr brought meanwhile.
+const keepDate = (args, note, result) => {
+  if (!note.date || !fs.existsSync(result) || fs.statSync(result).size !== note.size) return;
+  // Under the same name Jellyfin reads a file again only when its date moved by more than a second.
+  const later = note.result === note.original ? 2 : 0;
+  try {
+    fs.utimesSync(result, new Date(), note.date / 1000 + later);
+  } catch (e) {
+    args.jobLog(`REPORT: the date of the source could not be kept: ${e.code || e.message}`);
+  }
+};
+
 const finish = async (args, library, place, mine) => {
   const noteFile = path.join(place, 'note.json');
   const note = JSON.parse(fs.readFileSync(noteFile, 'utf8'));
@@ -125,6 +139,7 @@ const finish = async (args, library, place, mine) => {
   if (fs.existsSync(at(`${note.original}.partial.old`))) {
     args.jobLog(`REPORT: the source is still there beside the result: ${note.original}.partial.old`);
   }
+  keepDate(args, note, at(note.result));
   if (!fs.existsSync(at(note.original)) && note.app !== 'none') await rescan(args, note, library, mine);
   if (fs.existsSync(folder)) {
     note.files.forEach((f) => putBack(args, path.join(place, f.as), folder, f.name, path.parse(note.original).name));

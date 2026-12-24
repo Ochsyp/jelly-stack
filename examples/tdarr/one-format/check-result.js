@@ -50,9 +50,15 @@ module.exports = async (args) => {
     const work = path.join(args.workDir, 'check');
     fs.mkdirSync(work, { recursive: true });
     const list = path.join(work, 'packets.txt');
-    const read = ['-i', result._id, '-map', `0:${video.index}`, '-c', 'copy', '-f', 'framecrc', list];
+    // Decodes every picture and all the sound. With -xerror the first damage ends it; otherwise ffmpeg hides it.
+    const read = ['-xerror', '-i', result._id, '-map', `0:${video.index}`, '-c', 'copy', '-f', 'framecrc', list,
+      '-map', `0:${video.index}`, '-fps_mode', 'passthrough', '-f', 'null', '-'];
     sound.forEach((s) => read.push('-map', `0:${s.index}`, '-af', `ebur128@s${s.index}=framelog=quiet`, '-f', 'null', '-'));
-    const text = await run(args.ffmpegPath, read);
+    args.jobLog('Decoding the whole result: every picture and all the sound');
+    const text = await run(args.ffmpegPath, read).catch((e) => {
+      const copied = expected.encoded ? '' : '. The picture was copied from the source, so that may be damaged as well';
+      throw new Error(`The result is refused and the source stays: ${e.message}${copied}`);
+    });
     const packets = readPackets(list);
     need(packets.bytes > 0, 'the picture is empty');
     need(Math.abs(packets.seconds - length) <= LENGTH_WITHIN(length) || !expected.encoded, `the picture lasts ${packets.seconds} seconds`);

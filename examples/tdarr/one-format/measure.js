@@ -5,7 +5,7 @@ const path = require('path');
 
 // Runs ffmpeg and returns what it printed.
 const run = (ffmpeg, list) => new Promise((resolve, reject) => {
-  const child = spawn(ffmpeg, ['-hide_banner', '-nostats', '-y', ...list], { stdio: ['ignore', 'ignore', 'pipe'] });
+  const child = spawn(ffmpeg, ['-hide_banner', '-nostats', '-loglevel', 'level+info', '-y', ...list], { stdio: ['ignore', 'ignore', 'pipe'] });
   const stop = () => child.kill('SIGKILL');
   process.once('exit', stop); // cancelling a job ends the worker, and ffmpeg must not outlive it
   let text = '';
@@ -13,8 +13,13 @@ const run = (ffmpeg, list) => new Promise((resolve, reject) => {
   child.on('error', reject);
   child.on('close', (code) => {
     process.removeListener('exit', stop);
-    if (code === 0) resolve(text);
-    else reject(new Error(`ffmpeg could not read the file: ${text.trim().split('\n').slice(-3).join(' | ')}`));
+    if (code === 0) {
+      resolve(text);
+      return;
+    }
+    const lines = text.trim().split('\n');
+    const errors = lines.filter((l) => /\[(error|fatal)\]/.test(l));
+    reject(new Error(`ffmpeg could not read the file: ${(errors.length ? errors.slice(0, 3) : lines.slice(-3)).join(' | ')}`));
   });
 });
 

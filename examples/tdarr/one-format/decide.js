@@ -6,7 +6,8 @@ const fs = require('fs');
 const path = require('path');
 const { run, loudnessOf, readPackets, stateOf, refuseTakenName } = require('./measure');
 
-const MARK = 'one-format 1'; // written into every result, so that no file is converted twice
+// Written into every result, so that no file is converted twice. A new number converts all files once more.
+const MARK = 'one-format 2';
 const MAX_VIDEO_RATE = 8000000; // bit/s
 const MAX_COPY_KEY_GAP = 12; // seconds; a video with wider gaps between key frames is encoded again
 const KEY_FRAME_EVERY = 4; // seconds, in an encoded video
@@ -14,6 +15,7 @@ const LOUDNESS = -16; // LUFS
 const COPY_LOUDNESS_WITHIN = 1; // AAC sound this close to LOUDNESS is copied
 const MAX_BOOST = 20; // dB; more would only lift the noise
 const GROW_FOR_KEY_FRAMES = 1.25; // times the source's data rate, when only the key frames are wrong
+const SOUND_ORDER = ['eng', 'ger', 'und'];
 const TEXT = ['subrip', 'srt', 'mov_text', 'webvtt', 'text', 'ass', 'ssa'];
 const TONE_MAP = 'tonemapx=tonemap=bt2390:t=bt709:m=bt709:p=bt709:r=tv:format=yuv420p';
 // tonemapx has a curve of its own for HLG that makes bright areas too bright. As PQ it comes out like HDR10.
@@ -23,6 +25,21 @@ const WIDE_TO_NORMAL = 'zscale=tin=2020_10:min=2020_ncl:pin=2020:rin=tv:t=709:m=
 
 const tag = (stream, name) => String((stream.tags || {})[name] || '');
 const flag = (stream, name) => Number((stream.disposition || {})[name]) === 1;
+const titleOf = (stream) => tag(stream, 'title') || tag(stream, 'name'); // MP4 calls it a name
+
+// Four dots or more: the name of a release, not of a track. Of that only the words stay that tell tracks apart.
+const cleanTitle = (stream) => {
+  const title = titleOf(stream);
+  if (title.split('.').length <= 4) return title;
+  return [...new Set(title.match(/\b(forced|sdh|cc|signs|songs|commentary|kommentar)\b/gi) || [])].join(' ');
+};
+
+// In an MP4 file Jellyfin shows the handler's name as the title, so both say the same.
+const titleArgs = (stream, type, i) => {
+  const title = cleanTitle(stream);
+  return [`-metadata:s:${type}:${i}`, `title=${title}`,
+    `-metadata:s:${type}:${i}`, `handler_name=${title || (type === 'a' ? 'SoundHandler' : 'SubtitleHandler')}`];
+};
 
 const language = (stream) => {
   const l = tag(stream, 'language').toLowerCase().split('-')[0];
@@ -33,7 +50,7 @@ const language = (stream) => {
 
 // Commentary, or a description of the picture for blind viewers.
 const isSpecial = (stream) => flag(stream, 'comment') || flag(stream, 'visual_impaired') || flag(stream, 'descriptions')
-  || /comment|kommentar|descri(bed|pti)|deskription|hörfilm|\bAD\b/i.test(tag(stream, 'title'));
+  || /comment|kommentar|descri(bed|pti)|deskription|hörfilm|\bAD\b/i.test(titleOf(stream));
 
 // The best English, German and unmarked track. A file with none of them keeps every language it has.
 const chooseSound = (streams, notes) => {
@@ -48,18 +65,21 @@ const chooseSound = (streams, notes) => {
   const languages = [...new Set(pool.map(language))];
   const only = [...new Set(all.map(language))].filter((l) => ['eng', 'ger'].includes(l) && !languages.includes(l));
   if (only.length) notes.push(`only commentary or descriptions, left out: ${only.join(', ')}`);
-  const wanted = languages.filter((l) => ['eng', 'ger', 'und'].includes(l));
+  const wanted = languages.filter((l) => SOUND_ORDER.includes(l));
   if (!wanted.length) notes.push(`no English or German sound, kept: ${languages.join(', ')}`);
   else if (wanted.join() === 'und') notes.push('the sound has no language mark');
   const best = (wanted.length ? wanted : languages).map((l) => pool.filter((s) => language(s) === l)
     .sort((a, b) => b.channels - a.channels || (Number(b.bit_rate) || 0) - (Number(a.bit_rate) || 0) || a.index - b.index)[0]);
   // Some players take the first track, others the default one, so they are the same.
-  return best.sort((a, b) => flag(b, 'default') - flag(a, 'default') || a.index - b.index);
+  // Other languages have no order of ours, so there the source's default track goes first.
+  return best.sort((a, b) => SOUND_ORDER.indexOf(language(a)) - SOUND_ORDER.indexOf(language(b))
+    || flag(b, 'default') - flag(a, 'default') || a.index - b.index);
 };
 
+// 120k for each channel, and a fifth less for 5.1.
 const layout = (stream) => {
-  if (stream.channels >= 5) return { name: '5.1', rate: '448k' };
-  return stream.channels >= 2 ? { name: 'stereo', rate: '192k' } : { name: 'mono', rate: '96k' };
+  if (stream.channels >= 5) return { name: '5.1', rate: '576k' };
+  return stream.channels >= 2 ? { name: 'stereo', rate: '240k' } : { name: 'mono', rate: '120k' };
 };
 const soundFormat = (stream) => `aresample=48000:async=1,aformat=channel_layouts=${layout(stream).name}`;
 
@@ -105,9 +125,9 @@ const encoder = (nvidia, reasons, rate) => {
   const near = reasons.join() === 'key frames'
     ? ['-b:v', String(Math.min(MAX_VIDEO_RATE, Math.round(rate * GROW_FOR_KEY_FRAMES)))] : null;
   return nvidia
-    ? ['-c:v:0', 'h264_nvenc', '-preset', 'p5', '-rc', 'vbr', ...(near || ['-cq', '23', '-b:v', '0']),
-      '-spatial-aq', '1', '-temporal-aq', '1', '-bf', '3', '-forced-idr', '1']
-    : ['-c:v:0', 'libx264', '-preset', 'faster', ...(near || ['-crf', '20'])];
+    ? ['-c:v:0', 'h264_nvenc', '-preset', 'p7', '-rc', 'vbr', ...(near || ['-cq', '23', '-b:v', '0']), '-rc-lookahead', '32',
+      '-spatial-aq', '1', '-aq-strength', '8', '-temporal-aq', '1', '-bf', '4', '-forced-idr', '1']
+    : ['-c:v:0', 'libx264', '-preset', 'medium', '-x264-params', 'rc-lookahead=32', ...(near || ['-crf', '20'])];
 };
 
 // Styled subtitles as plain ones: without positions, drawings and the copies that only make a shadow.
@@ -205,11 +225,11 @@ module.exports = async (args) => {
   const add = (stream, from, outputArgs) => out.push({
     ...stream, index: out.length, removed: false, mapArgs: ['-map', from], inputArgs: [], outputArgs,
   });
-  add(video, `${source}:${video.index}`, reasons.length ? [
+  add(video, `${source}:${video.index}`, ['-metadata:s:v:0', 'title=', ...(reasons.length ? [
     '-filter:v:0', pictureFilters(faults), ...encoder(nvidia, reasons, rate),
     '-profile:v:0', 'high', '-maxrate', String(MAX_VIDEO_RATE), '-bufsize', String(2 * MAX_VIDEO_RATE),
     '-force_key_frames:v:0', `expr:gte(t,n_forced*${KEY_FRAME_EVERY})`,
-  ] : ['-c:v:0', 'copy']);
+  ] : ['-c:v:0', 'copy'])]);
 
   const levels = sound.map((s, i) => {
     const before = loudnessOf(measured, `ebur128@s${s.index}`);
@@ -225,7 +245,7 @@ module.exports = async (args) => {
       `-filter:a:${i}`, `${soundFormat(s)},volume=${gain.toFixed(2)}dB,`
         + 'alimiter=limit=0.794:attack=5:release=100:level=false:latency=true',
       `-c:a:${i}`, 'aac', `-b:a:${i}`, layout(s).rate]),
-    `-metadata:s:a:${i}`, `language=${language(s)}`, `-disposition:a:${i}`, i === 0 ? 'default' : '0']);
+    `-metadata:s:a:${i}`, `language=${language(s)}`, ...titleArgs(s, 'a', i), `-disposition:a:${i}`, i === 0 ? 'default' : '0']);
     return silent ? null : before + gain;
   });
 
@@ -233,7 +253,7 @@ module.exports = async (args) => {
   kept.forEach((s, i) => {
     const own = plain.findIndex((p) => p.index === s.index);
     add(s, own >= 0 ? `${own}:0` : `${source}:${s.index}`, [`-c:s:${i}`, 'mov_text',
-      `-metadata:s:s:${i}`, `language=${language(s)}`, `-metadata:s:s:${i}`, `title=${tag(s, 'title')}`,
+      `-metadata:s:s:${i}`, `language=${language(s)}`, ...titleArgs(s, 's', i),
       `-disposition:s:${i}`, marks.filter((m) => flag(s, m)).join('+') || '0']);
   });
 
@@ -246,7 +266,7 @@ module.exports = async (args) => {
     shouldProcess: true,
     overallInputArguments: plain.flatMap((p) => ['-i', p.target]),
     overallOuputArguments: ['-map_metadata', String(source), '-map_chapters', String(source),
-      '-metadata', `comment=${MARK}`, '-movflags', '+faststart', '-max_muxing_queue_size', '9999'],
+      '-metadata', 'title=', '-metadata', `comment=${MARK}`, '-movflags', '+faststart', '-max_muxing_queue_size', '9999'],
   };
   args.variables.user.expected = JSON.stringify({
     levels,
@@ -261,4 +281,6 @@ module.exports = async (args) => {
   return done(1);
 };
 
-module.exports.parts = { chooseSound, encoder, pictureFaults, pictureFilters, plainSubtitles, readPackets, stateOf };
+module.exports.parts = {
+  chooseSound, cleanTitle, encoder, layout, pictureFaults, pictureFilters, plainSubtitles, readPackets, stateOf,
+};

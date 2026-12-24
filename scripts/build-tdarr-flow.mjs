@@ -41,7 +41,7 @@ const chains = [
 const flow = {
   _id: 'oneformat',
   name: 'One format for every device',
-  description: 'MP4 with H.264, at most 1080p, normal colours, AAC sound at one loudness, English and German.',
+  description: 'MP4 with H.264, at most 1080p, normal colours, AAC sound at one loudness, English before German.',
   tags: '',
   flowPlugins: nodes.map(([id, name, plugin]) => {
     const column = chains.findIndex((c) => c.includes(id));
