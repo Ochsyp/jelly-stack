@@ -89,6 +89,14 @@ test('sound: commentary in an MP4 source is found by the name MP4 gives it', () 
   const track = { ...sound(1, 'eng', 6), tags: { language: 'eng', name: 'Commentary' } };
   assert.deepEqual(chosen(track, sound(2, 'eng', 2)).tracks, [2]);
 });
+test('sound: "Ad" in the name of a film is no audio description', () => {
+  for (const title of ['Ad Astra', 'Ad.Astra.2019.German.DL.1080p', 'AD.ASTRA.2019.GERMAN.DL.1080P']) {
+    assert.deepEqual(chosen(sound(1, 'ger', 6, { title }), sound(2, 'eng', 2)).tracks, [2, 1], title);
+  }
+  for (const title of ['AD', 'English AD', 'Deutsch [AD]']) {
+    assert.deepEqual(chosen(sound(1, 'eng', 6, { title }), sound(2, 'eng', 2)).tracks, [2], title);
+  }
+});
 test('sound: 120k for each channel, and a fifth less for 5.1', () => {
   assert.deepEqual([1, 2, 3, 6, 8].map((channels) => layout({ channels }).rate), ['120k', '240k', '240k', '576k', '576k']);
   assert.equal(layout({ channels: 8 }).name, '5.1');
@@ -185,6 +193,7 @@ list.forEach((a, i) => {
   const found = /ebur128@s(\\d+)/.exec(a);
   if (found) process.stderr.write(\`[ebur128@s\${found[1]} @ 0x1] Summary:\\n I: -16.0 LUFS\\n\`);
 });
+if (list.includes('-progress')) process.stdout.write('out_time=N/A\\nprogress=continue\\nout_time=00:00:25.500000\\nprogress=continue\\n');
 if (process.env.FFMPEG_SAYS) process.stderr.write(process.env.FFMPEG_SAYS);
 process.exitCode = process.env.FFMPEG_SAYS && list.includes('-xerror') ? 183 : 0;
 `, { mode: 0o755 });
@@ -205,6 +214,8 @@ const flowArgs = (file, streams, format = {}) => ({
   ffmpegPath: ffmpeg,
   logs: [],
   jobLog(t) { this.logs.push(t); },
+  told: [],
+  updateWorker(t) { this.told.push(t); },
 });
 
 test('decide: the order, the default track, the rates and the titles reach ffmpeg', async () => {
@@ -215,6 +226,8 @@ test('decide: the order, the default track, the rates and the titles reach ffmpe
   const a = flowArgs(file, [picture, ac3(1, 'ger', 6, { title: 'Some.Film.2020.German.DL-GROUP', disposition: { default: 1 } }), ac3(2, 'eng', 2, { title: 'Stereo' }),
     text(3, 'Some.Film.2020.Forced.x264-GROUP', { forced: 1 }), text(4, 'SDH'), text(5, 'Some.Film.2020.English.x264-GROUP')]);
   await asking('', () => require(step.decide)(a));
+  assert.deepEqual(a.told, [{ percentage: 25.5 }], 'Tdarr cancels a worker that shows no progress');
+  assert.deepEqual(JSON.parse(a.variables.user.expected).shown, [false, false, false]);
   const { streams, overallOuputArguments: overall } = a.variables.ffmpegCommand;
   assert.deepEqual(streams.map((s) => s.mapArgs[1]), ['0:0', '0:2', '0:1', '0:3', '0:4', '0:5']);
   const all = streams.flatMap((s) => s.outputArgs);
@@ -235,13 +248,14 @@ const checked = (encoded = true) => {
   const streams = [picture, { index: 1, codec_type: 'audio', codec_name: 'aac', channels: 2, duration: '100' }];
   const a = flowArgs(path.join(scratch, 'result.mp4'), streams);
   a.originalLibraryFile = { ffProbeData: { streams, format: { duration: '100' } } };
-  a.variables.user = { expected: JSON.stringify({ levels: [-16], from: [1], subtitles: 0, encoded, maxKeyGap: 12, smallerThan: 0 }) };
+  a.variables.user = { expected: JSON.stringify({ levels: [-16], from: [1], shown: [], encoded, maxKeyGap: 12, smallerThan: 0 }) };
   return a;
 };
 test('check: every picture and all the sound of the result is decoded, and a good one passes', async () => {
   const a = checked();
   const [list] = await asking('', async () => assert.equal((await require(step.check)(a)).outputNumber, 1));
   assert.ok(list.includes('-xerror'));
+  assert.deepEqual(a.told, [{ percentage: 25.5 }], 'Tdarr cancels a worker that shows no progress');
   const outputs = list.join(' ').split('-map ').slice(1);
   assert.ok(outputs.some((o) => o.startsWith('0:0') && !o.includes('-c copy') && o.includes('-f null')), outputs.join('\n'));
   assert.ok(outputs.some((o) => o.startsWith('0:1') && o.includes('ebur128') && o.includes('-f null')));
@@ -255,6 +269,40 @@ test('check: a result with an error in it is refused, and says when the source h
       return true;
     }));
   }
+});
+
+// ffmpeg marks the first subtitle track of an MP4 file as default when none is, so players show it unasked.
+test('check: only the subtitles the source shows by itself are default in the result', async () => {
+  const box = (type, ...parts) => {
+    const body = Buffer.concat(parts);
+    const head = Buffer.alloc(8);
+    head.writeUInt32BE(body.length + 8);
+    head.write(type, 4, 'latin1');
+    return Buffer.concat([head, body]);
+  };
+  const track = (type, flags) => box('trak', box('tkhd', Buffer.from([0, 0, 0, flags]), Buffer.alloc(80)),
+    box('mdia', box('mdhd', Buffer.alloc(24)), box('hdlr', Buffer.alloc(8), Buffer.from(type, 'latin1'), Buffer.alloc(13))));
+  const film = (...flags) => Buffer.concat([box('ftyp', Buffer.from('isom')),
+    box('moov', box('mvhd', Buffer.alloc(100)), track('vide', 3), track('soun', 3), ...flags.map((f) => track('sbtl', f))),
+    box('mdat', Buffer.from('trak tkhd sbtl'))]);
+  const text = { codec_type: 'subtitle', codec_name: 'mov_text' };
+  for (const [before, shown, after] of [[[3, 2], [false, false], [2, 2]], [[2, 3], [false, true], [2, 3]], [[3], [true], [3]], [[], [], []]]) {
+    const a = checked();
+    a.inputFileObj._id = path.join(scratch, 'marks.mp4');
+    fs.writeFileSync(a.inputFileObj._id, film(...before));
+    a.inputFileObj.ffProbeData.streams = [...a.inputFileObj.ffProbeData.streams, ...before.map((_, i) => ({ ...text, index: 2 + i }))];
+    a.variables.user.expected = JSON.stringify({ ...JSON.parse(a.variables.user.expected), shown });
+    await asking('', () => require(step.check)(a));
+    assert.ok(fs.readFileSync(a.inputFileObj._id).equals(film(...after)), `${before} with ${shown}`);
+  }
+});
+test('check: a result whose subtitle marks cannot be found is refused', async () => {
+  const a = checked();
+  a.inputFileObj._id = path.join(scratch, 'broken.mp4');
+  fs.writeFileSync(a.inputFileObj._id, Buffer.alloc(64));
+  a.inputFileObj.ffProbeData.streams = [...a.inputFileObj.ffProbeData.streams, { index: 2, codec_type: 'subtitle', codec_name: 'mov_text' }];
+  a.variables.user.expected = JSON.stringify({ ...JSON.parse(a.variables.user.expected), shown: [false] });
+  await asking('', () => assert.rejects(require(step.check)(a), /refused and the source stays/));
 });
 
 test('styled subtitles become plain, without drawings and doubles', () => {
@@ -279,7 +327,7 @@ const world = async (name, { app = 'sonarr', show = 'Some Show' } = {}) => {
   write('Show - 1.en.srt', 'english');
   write('Show - 1.de.forced.srt', 'german');
   write('Show - 10.en.srt', 'another episode');
-  const w = { media, folder, video: path.join(folder, 'Show - 1.mkv'), deleted: [], status: 200, asked: [], logs: [] };
+  const w = { media, folder, video: path.join(folder, 'Show - 1.mkv'), deleted: [], status: 200, asked: [], logs: [], told: [] };
   const files = () => fs.readdirSync(folder);
   let known = { video: 'Show - 1.mkv', subtitles: ['Show - 1.en.srt', 'Show - 1.de.forced.srt'] };
   w.scan = () => {
@@ -314,6 +362,7 @@ const world = async (name, { app = 'sonarr', show = 'Some Show' } = {}) => {
     waitForApp: 300,
     staleAfter: w.staleAfter,
     jobLog: (t) => w.logs.push(t),
+    updateWorker: (t) => w.told.push(t),
   });
   const result = (file) => {
     const place = path.join(scratch, 'work', name, file);
@@ -446,6 +495,8 @@ test('two jobs at the same files: both end well', async () => {
   a.waitForApp = 5000;
   other.waitForApp = 5000;
   await Promise.all([back(other), new Promise((r) => { setTimeout(r, 300); }).then(() => back(a))]);
+  // The wait can take minutes, and Tdarr cancels a worker that shows no progress.
+  assert.ok(new Set(w.told.map((t) => t.percentage)).size > 1 && w.told.every((t) => t.percentage >= 0 && t.percentage < 100));
   w.complete();
 });
 

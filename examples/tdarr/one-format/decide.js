@@ -27,10 +27,12 @@ const tag = (stream, name) => String((stream.tags || {})[name] || '');
 const flag = (stream, name) => Number((stream.disposition || {})[name]) === 1;
 const titleOf = (stream) => tag(stream, 'title') || tag(stream, 'name'); // MP4 calls it a name
 
-// Four dots or more: the name of a release, not of a track. Of that only the words stay that tell tracks apart.
+const isRelease = (title) => title.split('.').length > 4; // four dots or more: not the name of a track
+
+// Of the name of a release only the words stay that tell tracks apart.
 const cleanTitle = (stream) => {
   const title = titleOf(stream);
-  if (title.split('.').length <= 4) return title;
+  if (!isRelease(title)) return title;
   return [...new Set(title.match(/\b(forced|sdh|cc|signs|songs|commentary|kommentar)\b/gi) || [])].join(' ');
 };
 
@@ -48,9 +50,11 @@ const language = (stream) => {
   return ['', 'un', 'und', 'unk'].includes(l) ? 'und' : l;
 };
 
-// Commentary, or a description of the picture for blind viewers.
+// Commentary, or a description of the picture for blind viewers. AD stands for that only in capitals and outside
+// the name of a release: there is a film called Ad Astra.
 const isSpecial = (stream) => flag(stream, 'comment') || flag(stream, 'visual_impaired') || flag(stream, 'descriptions')
-  || /comment|kommentar|descri(bed|pti)|deskription|hörfilm|\bAD\b/i.test(titleOf(stream));
+  || /comment|kommentar|descri(bed|pti)|deskription|hörfilm/i.test(titleOf(stream))
+  || (/\bAD\b/.test(titleOf(stream)) && !isRelease(titleOf(stream)));
 
 // The best English, German and unmarked track. A file with none of them keeps every language it has.
 const chooseSound = (streams, notes) => {
@@ -198,7 +202,7 @@ module.exports = async (args) => {
   const styled = text.filter((s) => ['ass', 'ssa'].includes(s.codec_name));
   styled.forEach((s) => read.push('-map', `0:${s.index}`, '-c', 'copy', '-f', 'ass', path.join(work, `${s.index}.ass`)));
   args.jobLog('Reading the whole file once: loudness, key frames, data rate');
-  const measured = read.length > 2 ? await run(args.ffmpegPath, read) : '';
+  const measured = read.length > 2 ? await run(args, Number((format || {}).duration), read) : '';
 
   const reasons = [...faults.list];
   let sourceBytes = 0;
@@ -271,7 +275,7 @@ module.exports = async (args) => {
   args.variables.user.expected = JSON.stringify({
     levels,
     from: sound.map((s) => s.index),
-    subtitles: kept.length,
+    shown: kept.map((s) => flag(s, 'default')), // for each subtitle track: does the source show it by itself?
     encoded: reasons.length > 0,
     // A key frame needs a frame to stand on, so a hole in the recording makes a gap longer.
     maxKeyGap: reasons.length ? 2 * KEY_FRAME_EVERY : MAX_COPY_KEY_GAP,

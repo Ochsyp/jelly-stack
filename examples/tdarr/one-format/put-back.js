@@ -54,6 +54,8 @@ const rescan = async (args, note, library, patient) => {
   const kind = app === 'sonarr' ? 'series' : 'movie';
   let command;
   for (;;) {
+    // Tdarr can cancel a worker whose percentage stands still for five minutes, and this may take ten.
+    args.updateWorker({ percentage: Math.min(99, 100 - ((until - Date.now()) / (args.waitForApp || WAIT_FOR_APP)) * 100) });
     try {
       if (!command) {
         const all = await ask(app, shared, kind);

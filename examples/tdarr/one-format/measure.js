@@ -3,9 +3,15 @@ const { spawn } = require('child_process');
 const { existsSync, readFileSync, statSync } = require('fs');
 const path = require('path');
 
-// Runs ffmpeg and returns what it printed.
-const run = (ffmpeg, list) => new Promise((resolve, reject) => {
-  const child = spawn(ffmpeg, ['-hide_banner', '-nostats', '-loglevel', 'level+info', '-y', ...list], { stdio: ['ignore', 'ignore', 'pipe'] });
+// Runs ffmpeg over a file of this many seconds and returns what it printed. Tdarr hears how far it is:
+// with "Auto-cancel stalled workers" on, it cancels a worker whose percentage stands still for five minutes.
+const run = (args, length, list) => new Promise((resolve, reject) => {
+  const child = spawn(args.ffmpegPath, ['-hide_banner', '-nostats', '-loglevel', 'level+info', '-stats_period', '5',
+    '-progress', 'pipe:1', '-y', ...list], { stdio: ['ignore', 'pipe', 'pipe'] });
+  child.stdout.on('data', (d) => {
+    const [, h, m, s] = /out_time=(\d+):(\d+):([\d.]+)/.exec(d) || [];
+    if (s && length > 0) args.updateWorker({ percentage: Math.min(99, ((h * 3600 + m * 60 + Number(s)) / length) * 100) });
+  });
   const stop = () => child.kill('SIGKILL');
   process.once('exit', stop); // cancelling a job ends the worker, and ffmpeg must not outlive it
   let text = '';
