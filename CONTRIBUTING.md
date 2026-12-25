@@ -49,7 +49,8 @@ So say in the `CHANGELOG.md` entry what the host needs:
 | The change | What it needs |
 |---|---|
 | adds an `.env` key or a host-only file | a line under `### Migration`. The preflight, the host's test of a release, refuses one whose files or keys are missing |
-| needs a step by hand, migrates data or removes what the host relies on | Migration notes; it makes the next release a major |
+| needs a step by hand, removes what the host relies on, or migrates data so that the installed release cannot run on it any more | Migration notes; it makes the next release a major |
+| migrates data that the installed release still runs on | a minor at least. The notes name the copy taken before it, and say what a way back does |
 
 ### Branch names
 
@@ -77,8 +78,9 @@ only to a youtube-manager release that is sealed:
    ```
 
    It ends with `The pin is good:` and the image. Put its output into the pull request.
-3. Read the release's notes. A step on the host or a migrated database makes the next release a
-   major.
+3. Read the notes of every release since the pinned one. A step on the host, or a database that the
+   pinned release cannot run on any more, makes the next release a major. A database that only
+   gains columns, and that the pinned release still runs on, makes it a minor.
 
 CI checks only the form of the pin, because it has no trusted copy of the key. It also starts the
 three containers from the pinned images.

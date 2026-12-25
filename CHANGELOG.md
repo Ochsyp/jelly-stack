@@ -34,6 +34,51 @@ names it under `### Migration`.
 - `scripts/build-tdarr-flow.mjs` builds that file from the steps in `examples/tdarr/one-format/`,
   and `scripts/ci/tdarr-flow-test.mjs` tests them.
 
+## [4.2.0] - 2026-12-25
+
+A minor: a host on 4.1.1 installs it by itself between 04:55 and 06:15, or you install it by day
+with `sudo /usr/local/lib/jelly-stack/update-release.sh --apply v4.2.0`. Nothing is needed by hand.
+It takes youtube-manager from 1.3.0 to 1.5.0.
+
+- **Away for a few minutes:** youtube-manager with its worker. A download it was working on goes on
+  after the install.
+- **Away for up to two minutes:** the apps' way to the internet, while Squid restarts.
+- **The database gains three columns.** At its first start youtube-manager copies the database to
+  `youtube-manager/data/backups/` in the stack's folder, as `youtube-pre-v5-from-v3-<UTC time>.db`,
+  then adds them. The worker waits for that. If the copy cannot be written, the database stays as it
+  was and the host goes back to 4.1.1 by itself.
+- **The way back:** `sudo /usr/local/lib/jelly-stack/update-release.sh --rollback` brings back 4.1.1
+  with youtube-manager 1.3.0. No data needs a step: 1.3.0 runs on the new database, and both of its
+  services log one warning about the newer schema at each start. youtube-manager's side tested this
+  with a stand-in for yt-dlp, not with the published images. A check asked for with "Check now" that
+  has not run yet waits until you go forward again.
+
+### Added
+
+- youtube-manager: a subscription's "…" menu has "Check now", and a subscription says why its checks
+  fail.
+- youtube-manager: the start page says how much disk space is free, for downloads and in the
+  library, and warns below 20 GB.
+
+### Changed
+
+- When YouTube limits the connection, all pages of youtube-manager say so in the same words, and a
+  failed download waits longer before the next try.
+- "Refresh details" of many downloads downloads nothing new: what was cancelled, removed or skipped
+  stays as it is.
+- A release that migrates data is a major only when the installed release cannot run on that data
+  any more. Until now every migration made one, and right after a major `--rollback` refuses.
+  `CONTRIBUTING.md` and `docs/release-checks.md` have the new rule.
+- Two comments in `docker-compose.yml` and `squid/squid.conf` say what the token provider is for:
+  only some of yt-dlp's clients need its tokens.
+
+### Fixed
+
+- youtube-manager: a finished video stays finished when refreshing its details fails or is
+  cancelled, and it keeps its day, so Jellyfin does not list it as new.
+- youtube-manager: a playlist or channel that is gone is given up on after 8 tries, and its page
+  shows YouTube's own reason.
+
 ## [4.1.1] - 2026-12-24
 
 A patch: a host on 4.1.0 installs it by itself between 04:55 and 06:15, or you install it by day
@@ -917,7 +962,8 @@ Compared with the files the host runs now:
   whole and no new finding comes from it. Its sample addresses move from private ranges to the
   documentation ranges.
 
-[Unreleased]: https://github.com/Ochsyp/jelly-stack/compare/v4.1.1...HEAD
+[Unreleased]: https://github.com/Ochsyp/jelly-stack/compare/v4.2.0...HEAD
+[4.2.0]: https://github.com/Ochsyp/jelly-stack/compare/v4.1.1...v4.2.0
 [4.1.1]: https://github.com/Ochsyp/jelly-stack/compare/v4.1.0...v4.1.1
 [4.1.0]: https://github.com/Ochsyp/jelly-stack/compare/v4.0.0...v4.1.0
 [4.0.0]: https://github.com/Ochsyp/jelly-stack/compare/v3.1.0...v4.0.0

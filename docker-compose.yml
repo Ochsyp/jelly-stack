@@ -105,7 +105,7 @@ services:
     container_name: youtube-manager
     # Pinned: a new release can migrate the database, so it comes with a release of this
     # repository. CONTRIBUTING.md, Pinned images, says how to move the pin.
-    image: ghcr.io/ochsyp/youtube-manager:1.3.0@sha256:b115b47e765d2ddd26b2d6d2efaf8f5fe8444efb16b9db821f4cba8262eab1e2
+    image: ghcr.io/ochsyp/youtube-manager:1.5.0@sha256:0e2c5341029c03bfcdb7f67397255d0dece4a04b26ae2e968acdd2ae1015a3e7
     networks:
       - proxy_lan
       - jelly_internal
@@ -137,7 +137,7 @@ services:
   youtube-worker:
     container_name: youtube-worker
     # The same image as youtube-manager: both work on one database.
-    image: ghcr.io/ochsyp/youtube-manager:1.3.0@sha256:b115b47e765d2ddd26b2d6d2efaf8f5fe8444efb16b9db821f4cba8262eab1e2
+    image: ghcr.io/ochsyp/youtube-manager:1.5.0@sha256:0e2c5341029c03bfcdb7f67397255d0dece4a04b26ae2e968acdd2ae1015a3e7
     networks:
       - proxy_lan
       - jelly_internal
@@ -173,9 +173,9 @@ services:
     stop_grace_period: 60s
     <<: *defaults
 
-  # Mints the PO tokens YouTube requires before it will offer its full DASH
-  # format list; without one yt-dlp silently falls back to low-bitrate HLS and
-  # downloads come out well below the requested quality. Runs entirely locally.
+  # Mints the PO tokens YouTube requires from some of yt-dlp's clients before it
+  # offers them its full DASH format list. Without one, those silently get
+  # low-bitrate HLS, well below the requested quality. Runs entirely locally.
   bgutil-provider:
     container_name: bgutil-provider
     # The release of the plugin in youtube-manager's image, which refuses another major version.

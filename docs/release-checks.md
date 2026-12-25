@@ -219,8 +219,8 @@ needs them running:
   [Manual repair](repair.md#manual-repair) applies.
 
 No rollback undoes data a container migrated while the new release ran, or what the 05:07
-container update does to `:latest` images. A release that migrates data is a major and is installed
-by hand.
+container update does to `:latest` images. A release after which the older one cannot run on the
+data any more is a major and is installed by hand.
 
 Grafana also keeps the alert rules, contact points and data sources the failed release added: it
 does not delete one because its file no longer names it. A kept rule still runs and can alert; a
