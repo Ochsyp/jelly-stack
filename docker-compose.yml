@@ -105,7 +105,7 @@ services:
     container_name: youtube-manager
     # Pinned: a new release can migrate the database, so it comes with a release of this
     # repository. CONTRIBUTING.md, Pinned images, says how to move the pin.
-    image: ghcr.io/ochsyp/youtube-manager:1.5.0@sha256:0e2c5341029c03bfcdb7f67397255d0dece4a04b26ae2e968acdd2ae1015a3e7
+    image: ghcr.io/ochsyp/youtube-manager:1.6.0@sha256:f12a16d1a391eee4448905e6272734325ae7bfd0ea434d6d9d9f7f025ef9644e
     networks:
       - proxy_lan
       - jelly_internal
@@ -137,7 +137,7 @@ services:
   youtube-worker:
     container_name: youtube-worker
     # The same image as youtube-manager: both work on one database.
-    image: ghcr.io/ochsyp/youtube-manager:1.5.0@sha256:0e2c5341029c03bfcdb7f67397255d0dece4a04b26ae2e968acdd2ae1015a3e7
+    image: ghcr.io/ochsyp/youtube-manager:1.6.0@sha256:f12a16d1a391eee4448905e6272734325ae7bfd0ea434d6d9d9f7f025ef9644e
     networks:
       - proxy_lan
       - jelly_internal

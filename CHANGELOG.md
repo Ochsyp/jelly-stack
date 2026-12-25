@@ -34,6 +34,30 @@ names it under `### Migration`.
 - `scripts/build-tdarr-flow.mjs` builds that file from the steps in `examples/tdarr/one-format/`,
   and `scripts/ci/tdarr-flow-test.mjs` tests them.
 
+## [4.2.1] - 2026-12-25
+
+A patch: a host on 4.2.0 installs it by itself between 04:55 and 06:15, or you install it by day
+with `sudo /usr/local/lib/jelly-stack/update-release.sh --apply v4.2.1`. Nothing is needed by hand.
+It takes youtube-manager from 1.5.0 to 1.6.0.
+
+- **Away for a few minutes:** youtube-manager with its worker. A download it was working on goes on
+  after the install.
+- **The database stays as it is.** yt-dlp and the token provider keep their versions too.
+- **The way back:** `sudo /usr/local/lib/jelly-stack/update-release.sh --rollback` brings back 4.2.0
+  with youtube-manager 1.5.0. No data needs a step.
+
+### Changed
+
+- youtube-manager: the history has a search by title, channel, playlist or address, also for videos
+  inside a playlist.
+- youtube-manager: the button that downloads what was skipped or removed says so: "Download video",
+  or "Download all videos" for a playlist or channel, which asks first. It was called "Refresh
+  details".
+
+### Fixed
+
+- youtube-manager: an address that begins with "HTTPS://" in capitals is taken.
+
 ## [4.2.0] - 2026-12-25
 
 A minor: a host on 4.1.1 installs it by itself between 04:55 and 06:15, or you install it by day
@@ -962,7 +986,8 @@ Compared with the files the host runs now:
   whole and no new finding comes from it. Its sample addresses move from private ranges to the
   documentation ranges.
 
-[Unreleased]: https://github.com/Ochsyp/jelly-stack/compare/v4.2.0...HEAD
+[Unreleased]: https://github.com/Ochsyp/jelly-stack/compare/v4.2.1...HEAD
+[4.2.1]: https://github.com/Ochsyp/jelly-stack/compare/v4.2.0...v4.2.1
 [4.2.0]: https://github.com/Ochsyp/jelly-stack/compare/v4.1.1...v4.2.0
 [4.1.1]: https://github.com/Ochsyp/jelly-stack/compare/v4.1.0...v4.1.1
 [4.1.0]: https://github.com/Ochsyp/jelly-stack/compare/v4.0.0...v4.1.0
