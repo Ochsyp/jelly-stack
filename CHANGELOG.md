@@ -26,8 +26,8 @@ mountpoint /mnt/media && sudo install -D -m 0644 /dev/null /mnt/media/Videos/.li
   videos would otherwise land on the system disk. The hourly media check says when the marker is
   missing.
 
-- Documents for the apps, from [docs/apps.md](docs/apps.md) on: how Sonarr, Radarr, Prowlarr,
-  qBittorrent, Jackett and Bazarr are set up, and why.
+- Documents for the apps, from [docs/apps.md](docs/apps.md) on: how each one is set up, and why.
+  That covers the way from a request to the finished film, Pi-hole, Grafana and Discord.
 - `host/app-settings.py` compares those documents with the apps. It only reads, and shows no key, no
   account and no name of a source ([docs/apps.md](docs/apps.md#keeping-the-pages-true)).
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """App settings harness
 
-Runs host/app-settings.py on made-up files and databases of the six apps, in a scratch folder. They
+Runs host/app-settings.py on made-up files and databases of the apps, in a scratch folder. They
 hold what host/app-settings.json says, and private values beside it: keys, passwords, accounts,
 addresses, names of sources. None of them may show up, whatever goes wrong. Needs no root, no app and
 no network. Exits 1 on a failed check.
@@ -19,7 +19,7 @@ import tempfile
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 SCRIPT, LIST = ROOT / 'host/app-settings.py', ROOT / 'host/app-settings.json'
 SCRATCH = pathlib.Path(tempfile.mkdtemp())
-SRV = SCRATCH / 'srv'
+SRV, JELLYFIN = SCRATCH / 'srv', SCRATCH / 'srv/jellyfin-config'
 PRIVATE = 'planted'                     # in every made-up private value, and in no output
 failures = 0
 
@@ -34,7 +34,7 @@ def ok(what, got, want=True):
 
 
 def run(*args, listfile=LIST, srv=SRV):
-    r = subprocess.run([sys.executable, '-I', '-B', SCRIPT, *args, '--list', listfile, '--srv', srv],
+    r = subprocess.run([sys.executable, '-I', '-B', SCRIPT, *args, '--list', listfile, '--srv', srv, '--jellyfin', srv / 'jellyfin-config'],
                        capture_output=True, text=True, timeout=60)
     out = r.stdout + r.stderr
     if PRIVATE in out or 'Traceback' in out:
@@ -170,16 +170,136 @@ def bazarr():
     db.commit(), db.close()
 
 
+def tdarr():
+    want = wanted('tdarr')
+    d = SRV / 'tdarr'
+    (d / 'server/Tdarr/DB2/SQL').mkdir(parents=True), (d / 'configs').mkdir()
+    (d / 'configs/Tdarr_Server_Config.json').write_text(json.dumps({'authSecretKey': PRIVATE, 'seededApiKey': PRIVATE, **part(want, 'server')}))
+    (d / 'configs/Tdarr_Node_Config.json').write_text(json.dumps({'nodeName': 'own-node', 'apiKey': PRIVATE}))
+    first, end = want['node:hours']
+    node = {k: v for k, v in part(want, 'node').items() if not k.startswith(('hours', 'transcode', 'health'))}
+    hour = {k: want['node:' + k] for k in ('transcodecpu', 'healthcheckcpu')}
+    hours = [{'_id': '%02d-%02d' % (h, (h + 1) % 24), **({k: v if first <= h < end else 0 for k, v in hour.items()})} for h in range(24)]
+    db = sqlite3.connect(d / 'server/Tdarr/DB2/SQL/database.db')
+
+    def rows(name, items):
+        table(db, name, [{'id': str(n), 'timestamp': n, 'json_data': json.dumps(i)} for n, i in enumerate(items)])
+    rows('settingsglobaljsondb', [{'tdarrKey': PRIVATE, 'notificationsDiscordWebhook': PRIVATE, **part(want, 'global')}])
+    rows('librarysettingsjsondb', [{'name': n, 'folder': '/media/' + n, 'flowId': PRIVATE, 'decisionMaker': {'settingsFlows': True},
+                                    'schedule': [{'_id': PRIVATE, 'checked': True}] * 168, **part(want, 'each')} for n in want['library:names']])
+    rows('nodejsondb', [{'_id': PRIVATE, 'nodeName': PRIVATE, 'nodePaused': True, 'scheduleEnabled': False, 'schedule': []},
+                        {'_id': 'own-node', **node, 'schedule': hours}])
+    db.commit(), db.close()
+
+
+def jellyfin():
+    want = wanted('jellyfin')
+    (JELLYFIN / 'config').mkdir(parents=True), (JELLYFIN / 'data').mkdir()
+
+    def write(path, rows):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text('<X>%s</X>' % ''.join('<%s>%s</%s>' % (k, {True: 'true', False: 'false', None: ''}.get(v, v) if isinstance(v, bool) or v is None else v, k)
+                                              for k, v in rows.items()))
+    write(JELLYFIN / 'config/system.xml', {'ServerName': PRIVATE, **part(want, 'system')})
+    write(JELLYFIN / 'config/network.xml', {'CertificatePath': PRIVATE, 'CertificatePassword': PRIVATE, **part(want, 'network')})
+    write(JELLYFIN / 'config/encoding.xml', part(want, 'encoding'))
+    write(JELLYFIN / 'config/branding.xml', {'CustomCss': ('@import url(%s);' % PRIVATE) * want['branding:imports']})
+    for n in want['libraries:names']:
+        rows = dict(part(want, 'every')) if n != 'Collections' else {}
+        rows.update({k.split('.')[1]: v for k, v in part(want, 'library').items() if k.startswith(n + '.')})
+        rows['TypeOptions'] = '<TypeOptions><Type>Movie</Type><MetadataFetchers>%s</MetadataFetchers></TypeOptions>' % ''.join(
+            '<string>%s</string>' % f for f in want.get('fetchers:' + n) or [])
+        write(JELLYFIN / 'root/default' / n / 'options.xml', rows)
+    for kind, file in (('enhanced', 'JellyfinEnhanced'), ('tweaks', 'JellyTweaks'), ('tmdb', 'Tmdb'), ('cleaner', 'SessionCleaner'),
+                       ('boxsets', 'TMDbBoxSets'), ('themes', 'ThemeSongs'), ('home', 'HomeScreenSections')):
+        write(JELLYFIN / ('plugins/configurations/Jellyfin.Plugin.%s.xml' % file), {'JellyseerrApiKey': PRIVATE, **part(want, kind)})
+    for n in range(want['plugins:count']):
+        (JELLYFIN / ('plugins/%s_%d' % (PRIVATE, n))).mkdir(parents=True)
+        (JELLYFIN / ('plugins/%s_%d/meta.json' % (PRIVATE, n))).write_text(json.dumps({'name': PRIVATE, 'autoUpdate': True, 'status': 'Active'}))
+    kinds = {'hidden': 1, 'delete_media': 10, 'collections': 21, 'subtitles': 22}
+    db = sqlite3.connect(JELLYFIN / 'data/jellyfin.db')
+    table(db, 'Users', [{'Id': n, 'Username': PRIVATE, 'Password': PRIVATE} for n in range(3)])
+    table(db, 'Permissions', [{'UserId': n, 'Kind': kinds[k], 'Value': int(v == 'everyone')} for k, v in part(want, 'rights').items() for n in range(3)])
+    db.commit(), db.close()
+
+
+def seerr():
+    want = wanted('seerr')
+    (SRV / 'seerr/config').mkdir(parents=True)
+    agents = {'discord': {'enabled': True, 'types': want['discord:types'], 'options': {'webhookUrl': PRIVATE, 'enableMentions': want['discord:enableMentions']}},
+              'email': {'enabled': False, 'options': {'authPass': PRIVATE}}}
+    quota = part(want, 'quota')
+    (SRV / 'seerr/config/settings.json').write_text(json.dumps({
+        'clientId': PRIVATE, 'sessionSecret': PRIVATE, 'main': {'apiKey': PRIVATE, 'applicationUrl': PRIVATE, **part(want, 'main'),
+                                                                'defaultQuotas': {k: {'quotaLimit': v} for k, v in quota.items()}},
+        'jellyfin': {'apiKey': PRIVATE, 'serverId': PRIVATE, **part(want, 'jellyfin'),
+                     'libraries': [{'id': PRIVATE, 'name': n, 'enabled': n in want['libraries:on']} for n in ('Movies', 'Series', 'Videos')]},
+        'radarr': [{'apiKey': PRIVATE, **part(want, 'radarr')}], 'sonarr': [{'apiKey': PRIVATE, **part(want, 'sonarr')}],
+        'network': {'proxy': {'enabled': want['network:proxy'], 'password': PRIVATE}, 'trustProxy': want['network:trustProxy']},
+        'notifications': {'agents': agents}, 'jobs': {k: {'schedule': v} for k, v in part(want, 'job').items()}}))
+
+
+LISTS = {'HaGeZi Multi': 'https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/multi.txt', 'OISD small': 'https://small.oisd.nl/',
+         'StevenBlack': 'https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts'}
+
+
+def pihole():
+    want = wanted('pihole')
+    d = SRV / 'pihole/etc-pihole'
+    d.mkdir(parents=True)
+    sections = {'webserver.api': {'pwhash': PRIVATE}, 'dns': {'hosts': PRIVATE}}
+    for k, v in part(want, 'toml').items():
+        sections.setdefault(k.rpartition('.')[0], {})[k.rpartition('.')[2]] = v
+    (d / 'pihole.toml').write_text(''.join('[%s]\n%s' % (s, ''.join('%s = %s\n' % (k, json.dumps(v)) for k, v in rows.items())) for s, rows in sections.items()))
+    db = sqlite3.connect(d / 'gravity.db')
+    table(db, 'adlist', [{'address': LISTS[n], 'enabled': 1, 'comment': PRIVATE} for n in want['lists:on']])
+    table(db, 'domainlist', [{'domain': PRIVATE, 'enabled': 1}])
+    db.commit(), db.close()
+
+
+def youtube():
+    (SRV / 'youtube-manager/data').mkdir(parents=True)
+    db = sqlite3.connect(SRV / 'youtube-manager/data/youtube.db')
+    table(db, 'subscriptions', [{'url': PRIVATE, 'enabled': 1, 'backfill_existing': 0}] * 2)
+    db.commit(), db.close()
+
+
 def fresh():
     if SRV.exists():
         shutil.rmtree(SRV)
-    arr('sonarr'), arr('radarr'), prowlarr(), qbittorrent(), jackett(), bazarr()
+    for app in (tdarr, jellyfin, seerr, pihole, youtube, prowlarr, qbittorrent, jackett, bazarr):
+        app()
+    arr('sonarr'), arr('radarr')
 
 
 def sql(app, text, *values):
-    with sqlite3.connect(SRV / app / (app + '.db')) as db:
+    path = {'tdarr': 'tdarr/server/Tdarr/DB2/SQL/database.db', 'jellyfin': 'jellyfin-config/data/jellyfin.db', 'pihole': 'pihole/etc-pihole/gravity.db',
+            'youtube': 'youtube-manager/data/youtube.db'}.get(app, '%s/%s.db' % (app, app))
+    with sqlite3.connect(SRV / path) as db:
         db.execute(text, values)
     db.close()
+
+
+def one_differs(what, name):
+    """Exactly one value differs now, and it is NAME."""
+    rc, out = run()
+    ok(what, (rc, name in out, ', 1 differ' in out), (1, True, True))
+
+
+def edit(path, old, new):
+    text = path.read_text()
+    assert old in text, (path.name, old)
+    path.write_text(text.replace(old, new, 1))
+
+
+def change(table_name, field, value, where='1'):
+    """Set one field in the JSON of Tdarr's table, in the rows that WHERE names."""
+    db = sqlite3.connect(SRV / 'tdarr/server/Tdarr/DB2/SQL/database.db')
+    found = db.execute('select id, json_data from %s where %s' % (table_name, where)).fetchall()
+    assert found, where
+    for i, text in found:
+        db.execute('update %s set json_data = ? where id = ?' % table_name, (json.dumps({**json.loads(text), field: value}), i))
+    db.commit(), db.close()
 
 
 data = json.loads(LIST.read_text())
@@ -235,13 +355,49 @@ for app in ('sonarr', 'radarr'):
     rc, out = run()
     ok('Bazarr defers the search only for the other app, not for %s: noticed' % app, (rc, '%s.defer_search_signalr' % app in out, ', 1 differ' in out), (1, True, True))
 
+# The switches that protect something, each alone.
+OWN = "json_data like '%own-node%'"
+for what, name, do in (
+        ("Tdarr's caption check is on in one library", 'each:closedCaptionScan', lambda: change('librarysettingsjsondb', 'closedCaptionScan', True, 'id = \"1\"')),
+        ('one library of Tdarr looks for no new files', 'each:scheduledScanFindNew', lambda: change('librarysettingsjsondb', 'scheduledScanFindNew', False, 'id = \"2\"')),
+        ('one library of Tdarr uses another flow', 'flow:shared', lambda: change('librarysettingsjsondb', 'flowId', PRIVATE + '2', 'id = \"0\"')),
+        ('one library of Tdarr rests for some hours', 'each:all_hours', lambda: change('librarysettingsjsondb', 'schedule', [{'checked': True}] * 167 + [{'checked': False}], 'id = \"0\"')),
+        ("the host's node is paused", 'node:nodePaused', lambda: change('nodejsondb', 'nodePaused', True, OWN)),
+        ("the hours of the host's node do not count", 'node:scheduleEnabled', lambda: change('nodejsondb', 'scheduleEnabled', False, OWN)),
+        ('Tdarr asks for no login', 'server:auth', lambda: edit(SRV / 'tdarr/configs/Tdarr_Server_Config.json', '"auth": true', '"auth": false')),
+        ('Jellyfin lets the router open a port', 'network:EnableUPnP', lambda: edit(JELLYFIN / 'config/network.xml', '<EnableUPnP>false', '<EnableUPnP>true')),
+        ('Quick Connect is on', 'system:QuickConnectAvailable', lambda: edit(JELLYFIN / 'config/system.xml', '<QuickConnectAvailable>false', '<QuickConnectAvailable>true')),
+        ('one library of Jellyfin looks for subtitles itself', 'every:SubtitleDownloadLanguages', lambda: edit(
+            JELLYFIN / 'root/default/Series/options.xml', '<SubtitleDownloadLanguages>', '<SubtitleDownloadLanguages><string>eng</string>')),
+        ('one account of Jellyfin may delete media', 'rights:delete_media', lambda: sql('jellyfin', 'update Permissions set Value = 1 where Kind = 10 and UserId = 1')),
+        ('one plugin does not update itself', 'plugins:self_update', lambda: edit(JELLYFIN / ('plugins/%s_3/meta.json' % PRIVATE), 'true', 'false')),
+        ('one plugin does not run', 'plugins:active', lambda: edit(JELLYFIN / ('plugins/%s_3/meta.json' % PRIVATE), 'Active', 'Malfunctioned')),
+        ('Theme Songs has an address', 'themes:ThemeSongUrlTemplate', lambda: edit(
+            JELLYFIN / 'plugins/configurations/Jellyfin.Plugin.ThemeSongs.xml', '<ThemeSongUrlTemplate>', '<ThemeSongUrlTemplate>' + PRIVATE)),
+        ('Seerr has a login of its own', 'main:localLogin', lambda: edit(SRV / 'seerr/config/settings.json', '"localLogin": false', '"localLogin": true')),
+        ('Seerr sends its messages elsewhere too', 'agents:others', lambda: edit(SRV / 'seerr/config/settings.json', '"enabled": false, "options": {"authPass"', '"enabled": true, "options": {"authPass"')),
+        ('Pi-hole does not block', 'dns.blocking.active', lambda: edit(SRV / 'pihole/etc-pihole/pihole.toml', 'active = true', 'active = false')),
+        ('one list of Pi-hole is off', 'lists:on', lambda: sql('pihole', "update adlist set enabled = 0 where address like '%oisd%'")),
+        ('Pi-hole has a list that the page does not name', 'lists:on', lambda: sql('pihole', 'insert into adlist (address, enabled) values (?, 1)', PRIVATE)),
+        ('one subscription is off', 'subscriptions:off', lambda: sql('youtube', 'update subscriptions set enabled = 0 where rowid = 1'))):
+    fresh()
+    do()
+    one_differs(what + ': noticed', name)
+fresh()
+change('nodejsondb', 'schedule', [{'_id': '%02d-x' % h, 'transcodecpu': int(h % 2), 'healthcheckcpu': 0} for h in range(24)], OWN)
+ok('hours with gaps: noticed', 'node:hours' in run()[1])
+
 for what, path in (('config.xml of Sonarr', 'sonarr/config.xml'), ('database of Radarr', 'radarr/radarr.db'), ('database of Prowlarr', 'prowlarr/prowlarr.db'),
                    ('settings of qBittorrent', 'qbittorrent/qBittorrent/categories.json'), ('settings of Jackett', 'jackett/config/Jackett/ServerConfig.json'),
-                   ('database of Bazarr', 'bazarr/db/bazarr.db'), ('settings of Bazarr', 'bazarr/config/config.yaml')):
+                   ('database of Bazarr', 'bazarr/db/bazarr.db'), ('settings of Bazarr', 'bazarr/config/config.yaml'),
+                   ('database of Tdarr', 'tdarr/server/Tdarr/DB2/SQL/database.db'), ('settings of Tdarr', 'tdarr/configs/Tdarr_Server_Config.json'),
+                   ('network settings of Jellyfin', 'jellyfin-config/config/network.xml'), ('database of Jellyfin', 'jellyfin-config/data/jellyfin.db'),
+                   ('plugin of Jellyfin', 'jellyfin-config/plugins/configurations/Jellyfin.Plugin.Tmdb.xml'), ('settings of Seerr', 'seerr/config/settings.json'),
+                   ('settings of Pi-hole', 'pihole/etc-pihole/pihole.toml'), ('database of YouTube Manager', 'youtube-manager/data/youtube.db')):
     fresh()
     (SRV / path).write_text('<%s "%s": {' % (PRIVATE, PRIVATE))
     rc, out = run()
-    ok('broken %s: said, and the others are still compared' % what, (rc, 'could not be read' in out, out.count('all as the page')), (2, True, 5))
+    ok('broken %s: said, and the others are still compared' % what, (rc, 'could not be read' in out, out.count('all as the page')), (2, True, len(data) - 1))
     (SRV / path).unlink()
     rc, out = run()
     ok('missing %s: the same' % what, (rc, 'could not be read' in out), (2, True))
@@ -253,7 +409,9 @@ ok('it changes nothing', {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in SRV
 
 bad = SCRATCH / 'bad.json'
 for app, name in (('sonarr', 'xml:ApiKey'), ('sonarr', 'config:hmacsalt'), ('sonarr', 'client:password'), ('qbittorrent', 'conf:WebUI\\Username'),
-                  ('jackett', 'server:AdminPassword'), ('bazarr', 'yaml:auth.apikey'), ('jackett', 'search:url'), ('sonarr', 'sources:baseUrl')):
+                  ('jackett', 'server:AdminPassword'), ('bazarr', 'yaml:auth.apikey'), ('jackett', 'search:url'), ('sonarr', 'sources:baseUrl'), ('jellyfin', 'network:CertificatePassword'),
+                  ('jellyfin', 'enhanced:JellyseerrApiKey'), ('seerr', 'main:apiKey'), ('seerr', 'discord:webhookUrl'), ('tdarr', 'global:tdarrKey'),
+                  ('tdarr', 'global:notificationsDiscordWebhook'), ('pihole', 'toml:webserver.api.pwhash')):
     bad.write_text(json.dumps({app: {'page': data[app]['page'], 'settings': [{'read': name, 'is': 1, 'page': 'x'}]}}))
     rc, out = run(listfile=bad)
     ok('a list that asks for %s is refused' % name, (rc, 'is private' in out), (2, True))

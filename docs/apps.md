@@ -25,7 +25,8 @@ flowchart TD
 6. Bazarr adds English and German subtitles.
 7. Tdarr converts the file, so that every device plays it without conversion.
 
-New episodes of a series that is known take the same way from step 3 on, without a request.
+New episodes of a series that is known take the same way from step 3 on, without a request. YouTube Manager
+puts its videos into the library by itself; Tdarr and Jellyfin treat them like the others.
 
 ## The pages
 
@@ -35,6 +36,12 @@ New episodes of a series that is known take the same way from step 3 on, without
 | Prowlarr | knows the sources, and asks them for the two | [prowlarr.md](apps/prowlarr.md) |
 | qBittorrent, Jackett | download; search by hand | [qbittorrent.md](apps/qbittorrent.md) |
 | Bazarr | subtitles | [bazarr.md](apps/bazarr.md) |
+| Tdarr | converts every file into one form | [tdarr.md](apps/tdarr.md) |
+| Jellyfin | shows the library and plays it | [jellyfin.md](apps/jellyfin.md) |
+| Seerr | takes requests | [seerr.md](apps/seerr.md) |
+| YouTube Manager | downloads videos and channels from YouTube | [youtube.md](apps/youtube.md) |
+| Pi-hole | answers names, and blocks advertising | [pihole.md](apps/pihole.md) |
+| Grafana, Discord | show how all is, and say when something needs a person | [grafana.md](apps/grafana.md) |
 
 Squid, nginx, the tunnel and the firewall are in [architecture.md](architecture.md).
 
@@ -61,6 +68,11 @@ with the steps for a host without one.
   ```
 
 It changes nothing and asks no app. It shows only settings on the list, so never a key, an account or
-the name of a source. It compares the scores and the number of rules, not which release groups a format
-or a rule holds. Where an app and its page differ, correct the one that is wrong. A change to a page
+the name of a source. Three things it does not compare:
+
+- which release groups a format or a rule of Sonarr and Radarr holds;
+- what Tdarr's flow does with a file;
+- what stands in `docker-compose.yml` or in Grafana's files, because the host takes it from there.
+
+Where an app and its page differ, correct the one that is wrong. A change to a page
 needs the same change in the list.
