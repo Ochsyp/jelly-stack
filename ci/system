@@ -6,11 +6,12 @@
 # the real Compose and image store. All three run as root, as on the host, and again under
 # en_US.UTF-8: on the Pi cron can hand the host scripts the system locale, and the runner's own
 # sorts as C does. youtube-manager, cAdvisor and Alloy run once, from their pinned images, and so
-# does Jellyfin's move from root to a normal user and back. The firewall runs once, with real
-# traffic. sudo env carries LC_ALL whatever sudoers keeps. A time limit runs inside the root shell,
-# so its KILL reaches the script and its children, not only sudo. Every check runs, also after one
-# failed, so one failure cannot hide another. It changes the runner, never this PC: it refuses to
-# run outside GitHub Actions.
+# does Jellyfin's move from root to a normal user and back. Prowlarr runs once, with the definitions
+# of this repository and made-up sources. The firewall runs once, with real traffic. sudo env
+# carries LC_ALL whatever sudoers keeps. A time limit runs inside the root shell, so its KILL
+# reaches the script and its children, not only sudo. Every check runs, also after one failed, so
+# one failure cannot hide another. It changes the runner, never this PC: it refuses to run outside
+# GitHub Actions.
 set -uo pipefail
 if [[ ${GITHUB_ACTIONS:-} != true ]]; then
     echo 'ci/system: runs on a GitHub runner only; it installs units and starts containers as root' >&2
@@ -38,6 +39,8 @@ step 'Alloy from its pinned image' \
     sudo env "PATH=$PATH" GITHUB_ACTIONS=true timeout -k 30 900 bash scripts/ci/alloy-real.sh
 step 'Jellyfin as root, as a normal user, and back' \
     sudo env "PATH=$PATH" GITHUB_ACTIONS=true timeout -k 30 600 bash scripts/ci/jellyfin-user-real.sh
+step "Prowlarr with this repository's definitions" \
+    sudo env "PATH=$PATH" GITHUB_ACTIONS=true timeout -k 30 900 bash scripts/ci/indexer-definitions-real.sh
 step 'firewall on real Docker' \
     sudo env "PATH=$PATH" GITHUB_ACTIONS=true timeout -k 30 600 bash scripts/ci/firewall-real.sh
 

@@ -1,0 +1,101 @@
+---
+# A search engine that holds the entries of many sites and answers in JSON, cut down to one site.
+#
+# Compose mounts this folder read-only into Prowlarr, which lists the file under "Add Indexer". The
+# address below is a placeholder: docs/setup.md says how a source gets its real one.
+# The site is a setting in Prowlarr.
+id: json-by-source
+name: JSON by source
+description: "One site's films and series out of a search engine with a JSON interface"
+language: en-US
+type: public
+encoding: UTF-8
+requestDelay: 5
+links:
+  - https://indexer.example.invalid/
+
+caps:
+  categorymappings:
+    - {id: 2000000, cat: TV, desc: "TV"}
+    - {id: 2001000, cat: TV/HD, desc: "TV HD"}
+    - {id: 2002000, cat: TV/SD, desc: "TV SD"}
+    - {id: 2003000, cat: TV/UHD, desc: "TV UHD"}
+    - {id: 2004000, cat: TV/Documentary, desc: "TV documentary"}
+    - {id: 2005000, cat: TV/Foreign, desc: "TV foreign"}
+    - {id: 2006000, cat: TV/Sport, desc: "TV sport"}
+    - {id: 2007000, cat: TV/Other, desc: "TV cartoon"}
+    - {id: 2008000, cat: TV/Other, desc: "TV other"}
+    - {id: 3000000, cat: Movies, desc: "Films"}
+    - {id: 3001000, cat: Movies/HD, desc: "Films HD"}
+    - {id: 3002000, cat: Movies/SD, desc: "Films SD"}
+    - {id: 3003000, cat: Movies/UHD, desc: "Films UHD"}
+    - {id: 3004000, cat: Movies/DVD, desc: "Films DVD"}
+    - {id: 3005000, cat: Movies/Foreign, desc: "Films foreign"}
+    - {id: 3006000, cat: Movies/Foreign, desc: "Films Bollywood"}
+    - {id: 3007000, cat: Movies/3D, desc: "Films 3D"}
+    - {id: 3008000, cat: Movies/Other, desc: "Films other"}
+    - {id: 6000000, cat: TV/Anime, desc: "Anime"}
+
+  modes:
+    search: [q]
+    tv-search: [q, season, ep]
+    movie-search: [q]
+
+settings:
+  - name: source
+    type: text
+    label: Name of the site, as the engine's interface writes it
+
+search:
+  paths:
+    - path: "v2/{{ if .Keywords }}search{{ else }}browse{{ end }}"
+      response:
+        type: json
+  inputs:
+    q: "{{ .Keywords }}"
+    # Never without a site: an empty setting asks for a site that does not exist and finds nothing.
+    t: "{{ if .Config.source }}{{ .Config.source }}{{ else }}no-site-set{{ end }}"
+    c: "{{ if .Categories }}{{ join .Categories \",\" }}{{ else }}2000000,3000000,6000000{{ end }}"
+    o: date
+    s: "{{ if .Keywords }}300{{ else }}100{{ end }}"
+    # New entries have no seeders in the engine's main count yet, so it calls them dead.
+    # Without `unsafe` everything older than a few months is missing. `seeders` below sorts both out.
+    $raw: "dead&unsafe"
+
+  rows:
+    selector: hits
+
+  fields:
+    category:
+      selector: categoryId
+    title:
+      selector: title
+    details:
+      selector: details
+    infohash|optional:
+      selector: hash
+    magnet|optional:
+      selector: magnetUrl
+    date:
+      selector: date
+    size:
+      selector: bytes
+    # The engine's own estimate, 0 to 1, that an entry is a trap. From 0.3 on it counts as one.
+    _safe:
+      selector: virusDetection
+      filters:
+        - name: re_replace
+          args: ["^(?:0?\\.[3-9]\\d*|[1-9]\\d*(?:\\.\\d+)?)$", ""]
+    # Empty when nobody has counted.
+    _live:
+      selector: liveSeeders
+    # 0 unless the entry can be loaded, is no trap and has a live count. The apps refuse 0.
+    seeders:
+      text: "{{ if and .Result.magnet .Result._safe .Result._live }}{{ .Result._live }}{{ else }}0{{ end }}"
+    leechers|optional:
+      selector: livePeers
+      default: 0
+    downloadvolumefactor:
+      text: 0
+    uploadvolumefactor:
+      text: 1
