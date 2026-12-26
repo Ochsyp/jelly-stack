@@ -35,6 +35,8 @@ import sys
 LOGFILE="/var/log/media-check.log"
 # An unfinished install of a release: every job stands still meanwhile.
 TRANSACTION = '/var/lib/jelly-stack/transaction'
+# What the picture check found and replaced.
+PICTURES = '/var/lib/jelly-stack/picture-check'
 # Since when something is wrong, and the switch for Tdarr.
 STATEDIR = '/var/lib/jelly-stack/media-check'
 LOCKFILE = '/run/media-check.lock'
@@ -230,6 +232,19 @@ class Job:
         self.say('INFO', 'State: ' + state + (' release=v' + release[0] if release else ''))
         self.save()
 
+    def pictures(self):
+        """What the picture check says in the daily line: nothing while it is off."""
+        if not any(os.path.exists('%s/%s' % (PICTURES, x)) for x in ('on', 'trial')):
+            return []
+        try:
+            with open(PICTURES + '/state.json') as f:
+                state = json.load(f)
+            yesterday = (now() - datetime.timedelta(days=1)).isoformat()
+            better = sum(x.get('better', '') > yesterday for x in state['items'].values())
+            return ['Poor pictures: %d left, %d replaced.' % (state['poor'], better)]
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            return []
+
     def daily_line(self):
         n = self.numbers
 
@@ -248,6 +263,7 @@ class Job:
         else:
             parts.append('Sources: not known.')
         parts.append('Tdarr: %d done, %d waiting.' % (n['tdarr_done'], n['tdarr_waiting']) if 'tdarr_done' in n else 'Tdarr: not known.')
+        parts += self.pictures()
         parts.append('Free for downloads: %s.' % ('%d GB' % n['free_gb'] if 'free_gb' in n else 'not known'))
         parts.append('Needs a hand: %s.' % '; '.join(sorted(self.hands)) if self.hands else 'Nothing needs a hand.')
         return ' '.join(parts)

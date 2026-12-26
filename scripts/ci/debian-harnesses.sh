@@ -41,7 +41,7 @@ for harness in "${harnesses[@]}"; do
   bash "scripts/ci/$harness.sh" || { echo "FAILED: $harness" >&2; status=1; }
 done
 # The Python scripts with Debian 12's Python 3.11, the Pi's.
-for harness in media-search-test media-check-test subtitle-check-test; do
+for harness in media-search-test media-check-test picture-check-test subtitle-check-test; do
   echo "== $harness under $(python3 --version)"
   python3 "scripts/ci/$harness.py" || { echo "FAILED: $harness" >&2; status=1; }
 done
