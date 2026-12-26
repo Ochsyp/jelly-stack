@@ -5,7 +5,7 @@
 #
 # Runs every config check that needs no CI runner: shell syntax, JSON, cross-file
 # consistency, the firewall, updater, preflight, install, guards, container update, image pin,
-# mount watchdog, alert path watchdog and check-local skip harnesses, plus
+# mount watchdog, alert path watchdog, media search and check-local skip harnesses, plus
 # ShellCheck, yamllint, Compose, promtool, Loki and actionlint when they are on PATH. With podman
 # or Docker, the host scripts' harnesses also run in ci/test's pinned Debian 12 image with mawk,
 # the Pi's awk; under GitHub Actions ci/test runs them instead. CI's ci/lint runs it twice, in the
@@ -83,6 +83,8 @@ check "mount watchdog harness" bash scripts/ci/mount-watchdog-test.sh
 check "alert path watchdog harness" bash scripts/ci/alert-path-watchdog-test.sh
 # Tdarr's flow against a stand-in for Sonarr and Radarr: no Tdarr, no ffmpeg.
 optional node "Tdarr flow tests" node --test scripts/ci/tdarr-flow-test.mjs
+# The media search against stand-ins for Prowlarr, Sonarr and Radarr that refuse as the real ones do.
+check "media search harness" python3 scripts/ci/media-search-test.py
 # How this script records the tools it could not find.
 check "check-local skip harness" bash scripts/ci/check-local-skip-test.sh
 # The harnesses above once more in Debian 12, with mawk, the Pi's awk, in podman or Docker.
