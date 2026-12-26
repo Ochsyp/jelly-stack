@@ -9,7 +9,8 @@
 #   - grey: the marks of HDR on a picture of 8 bit;
 #   - green: black lies below the lowest value a normal picture has. It is only listed;
 #   - too little data: 1080p below LIMIT bits per pixel;
-#   - what you wrote into Review/looks-bad.txt on the media disk.
+#   - what you wrote into Review/looks-bad.txt on the media disk. The line written once more means that
+#     the new file is bad too.
 # For each of them, except green, it asks Sonarr or Radarr for the releases and takes one only when
 # the app itself allows it and it has clearly more data than the file. The app moves the old file
 # into its recycle bin once the new one is in. Then the job looks at the new file: with less data
@@ -157,6 +158,7 @@ class Job:
         self.owner = {}                     # (app, episode or film) -> the key of its file
         self.hits = {}                      # key -> its fault now
         self.queued, self.marked = set(), set()     # paths Tdarr works on, and those its present flow made
+        self.named = {}                     # how many lines of the user's list name a file, by key
         self.unknown = []                   # lines of the user's list that fit nothing
         self.apps, self.queues, self.config, self.held, self.search = {}, {}, {}, {}, None
         self.lists, self.blocked = {}, set()    # what each app has blocked; what this run blocked
@@ -242,12 +244,14 @@ class Job:
         return broken
 
     def wishes(self):
-        """The files the user named, one a line: 'Title S01E02' or 'Title (2001)'."""
+        """How many lines name each file, by key: 'Title S01E02' or 'Title (2001)', one a line; None when that is not known."""
         try:
             with open(WISHES, encoding='utf-8', errors='replace') as f:
                 lines = [x.strip() for x in f.read(1_000_000).splitlines()]
+        except FileNotFoundError:
+            lines = []
         except OSError:
-            return set()
+            return None
         lines = [x for x in lines if x and not x.startswith('#')]
         names = collections.defaultdict(set)
         for app, query in (('sonarr', 'select e.Id, s.Title, e.SeasonNumber, e.EpisodeNumber from Episodes e join Series s on s.Id = e.SeriesId'),
@@ -261,13 +265,13 @@ class Job:
                     names[plain('%s %s' % (title, a)), None].add(key)
                 else:
                     names[plain(title), (a, b)].add(key)
-        found = set()
+        found = collections.Counter()
         for line in lines:
             m = re.match(r'(.+?)[\s,.:_-]*S(\d{1,4})\s?E(\d{1,4})\b', line, re.I)
             keys = names.get((plain(m[1]), (int(m[2]), int(m[3]))) if m else (plain(line), None), set())
             # Two films of the same name: only the year tells which one is meant.
             if len(keys) == 1:
-                found |= keys
+                found.update(keys)
             else:
                 self.unknown.append(line[:200])
         return found
@@ -298,7 +302,8 @@ class Job:
 
     def judge(self):
         """The fault of each file, by key."""
-        broken, wishes = self.read_tdarr(), self.wishes()
+        broken, self.named = self.read_tdarr(), self.wishes()
+        wishes = self.named or {}
         green, looked = set(self.state['green']), self.state['looked']
         for key, f in self.files.items():
             if not f.sound or f.path in broken:
@@ -326,6 +331,14 @@ class Job:
             if item['size'] != f.size:
                 item.update(size=f.size, since=now().isoformat())
             item['fault'] = fault
+        for key, item in self.items.items():
+            if self.named is None or key not in self.files:
+                continue
+            count = self.named.get(key, 0)
+            # A line more than before: what is there now is bad. While a download runs, it is about the file that goes.
+            if count > item.get('named', 0) and 'run' not in item:
+                item['again'] = True
+            item['named'] = count
 
     def open_items(self):
         """What is still poor. Green is only listed, and what was replaced is not judged again."""
@@ -385,6 +398,15 @@ class Job:
                 continue
             if 'run' in item:
                 self.reachable(app, lambda a, k=key, i=item: self.follow_one(a, k, i))
+            elif 'again' in item:
+                # Your word counts more than the tries so far, and than a file that --back has put back.
+                if 'better' in item:
+                    if not self.reachable(app, lambda a, i=item: self.block(a, i, i['title'], i['grab'])):
+                        continue
+                    self.say('INFO', 'You named a new file as bad; that release is blocked.')
+                for word in ('better', 'back', 'again'):
+                    item.pop(word, None)
+                item.update(tries=0, next='')
             elif 'better' in item and self.hits.get(key) == 'broken':
                 # Tdarr found out only later that the new file is broken.
                 if self.reachable(app, lambda a, i=item: self.block(a, i, i['title'], i['grab'])):
@@ -671,7 +693,8 @@ class Job:
             return sorted('    ' + self.files[k].name for k, v in self.items.items() if k in self.files and good(k, v)) or ['    None.']
         poor = self.open_items()
         lines = ['What the picture check found, as of %s.' % now().strftime('%Y-%m-%d'),
-                 'To have a file replaced, write it into looks-bad.txt in this folder, one a line: Title S01E02 or Title (2001).', '',
+                 'To have a file replaced, write it into looks-bad.txt in this folder, one a line: Title S01E02 or Title (2001).',
+                 'Is the new file bad too, or was the search given up? Then write its line once more, below the first one.', '',
                  'Look at these, their picture may be green and purple:'] + names(lambda k, v: self.hits.get(k) == 'green')
         lines += ['', 'A new file is on its way:'] + names(lambda k, v: 'run' in v)
         lines += ['', 'Better, because a new file came:'] + names(lambda k, v: 'better' in v)
