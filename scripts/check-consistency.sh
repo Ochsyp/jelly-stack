@@ -214,6 +214,8 @@ selftest "a % after two backslashes" 1 \
   "$(crond_count even-backslash "*/5 * * * * root date +'\\\\%F'$NL")"
 selftest "a script that is not tracked" 1 \
   "$(crond_count missing-script "0 3 * * * root /srv/jelly-stack/host/no-such-script.sh$NL")"
+selftest "a cron.d job that runs an untracked Python script" 1 \
+  "$(crond_count missing-python "0 3 * * * root /srv/jelly-stack/host/no-such-script.py$NL")"
 selftest "a script outside the repository" 1 \
   "$(crond_count outside-script "0 3 * * * root /srv/jelly-stack/../elsewhere/run.sh$NL")"
 selftest "a run file without its executable bit" 1 "$(script_problem sample README.md | wc -l | tr -d ' ')"
@@ -307,9 +309,9 @@ selftest "LOGFILE lines this check cannot read" 4 "$(logfile_problems "$SCRATCH/
 # Every host script, and every script cron or a unit runs, names its log in that form; then
 # every such log, and every log a cron job writes to, must be shipped.
 TARGETS="$(cron_targets alloy/config.alloy)"
-mapfile -t LOG_SCRIPTS < <({ git ls-files -- 'host/*.sh'
+mapfile -t LOG_SCRIPTS < <({ git ls-files -- 'host/*.sh' 'host/*.py'
                              cat "${CRON_FILES[@]}" "${UNIT_FILES[@]}" /dev/null | grep -v '^[[:space:]]*#' \
-                               | grep -oE '/srv/jelly-stack/[A-Za-z0-9_./-]+\.sh' | sed 's|^/srv/jelly-stack/||'
+                               | grep -oE '/srv/jelly-stack/[A-Za-z0-9_./-]+\.(sh|py)' | sed 's|^/srv/jelly-stack/||'
                            } | sort -u)
 CHECKS=$(( CHECKS + ${#LOG_SCRIPTS[@]} ))
 while read -r problem; do
@@ -751,7 +753,7 @@ IGNORED="$(tracked_ignored .)"
 # -------------------------------------------------------
 
 UPDATER=host/update-release.sh
-mapfile -t HOST_SCRIPTS < <(git ls-files -- 'host/*.sh')
+mapfile -t HOST_SCRIPTS < <(git ls-files -- 'host/*.sh' 'host/*.py')
 # The document with the table "Files on the host".
 FILES_DOC=docs/releases.md
 # The documents whose commands and paths must match the host scripts.
