@@ -9,7 +9,7 @@
 # or the mute timing. It also checks what the home dashboard's alert-path panels read: a
 # send that fails raises the counter the failed-sends panel names, and the state history
 # holds the line the daily-check panel looks for. The Logs dashboard holds the updater's two
-# warning panels. CI only: needs Docker, ports 3000 and 3100 free, and a python3 that can
+# warning panels. Made-up lines of the media check reach its two alerts and the home page. CI only: needs Docker, ports 3000 and 3100 free, and a python3 that can
 # import yaml.
 # -------------------------------------------------------
 
@@ -227,6 +227,69 @@ print(len(json.load(sys.stdin)["data"]["result"]))')" || HISTORY=0
 done
 (( HISTORY > 0 )) || die "the daily-check panel's query found no Alerting line in the state history: $QUERY"
 
+# The media check's lines, made up, must reach the two rules and the home page's panels: what
+# needs a hand as one alert with its newest count, the daily line word for word.
+python3 -c 'import json, sys, time
+now = time.time_ns()
+def stream(script, *lines):
+    return {"stream": {"job": "jelly-stack-cron", "script": script},
+            "values": [[str(now - (len(lines) - i) * 10**9), "[INFO]  [2030-01-07 08:00:00] " + x] for i, x in enumerate(lines)]}
+print(json.dumps({"streams": [
+    stream("media-check", "State: hands=0 release=v1.2.3", "Needs a hand: Sonarr cannot import a download | count=1", "Source: Alpha | paused_hours=0",
+           "Source: Beta two | paused_hours=30", "Needs a hand: Sonarr cannot import a download | count=2",
+           "Daily: Missing: 22 episodes, 1 film. Tdarr: 3 done, 5 waiting.",
+           "State: free_gb=250 hands=1 imports=2 missing_episodes=22 missing_films=1 new_episodes=3 new_films=0 "
+           "sources=2 sources_paused=1 tdarr_done=3 tdarr_failed=1 tdarr_waiting=5 release=v1.2.4"),
+    stream("media-search", "Run finished: made up."),
+    stream("image-backup", "Backup finished successfully"),
+    stream("update-containers", "Jelly Stack update complete.")]}))' |
+  curl -fsS -H 'Content-Type: application/json' --data @- "$LOKI_URL/loki/api/v1/push" >/dev/null \
+  || die "Loki refused the media check's lines"
+
+# Print "rule: summary" of each alert that fires for a rule of the media apps.
+media_alerts() {
+  api /api/prometheus/grafana/api/v1/rules | python3 -c 'import json, sys
+for g in json.load(sys.stdin)["data"]["groups"]:
+    for r in g["rules"]:
+        if r["name"].startswith(("Something needs", "Media")):
+            for a in r.get("alerts") or []:
+                if a["state"].startswith("Alerting"):
+                    print(r["name"] + ": " + a["annotations"]["summary"])' | LC_ALL=C sort
+}
+WANT="Media: daily line: Missing: 22 episodes, 1 film. Tdarr: 3 done, 5 waiting.
+Something needs a hand: Sonarr cannot import a download (count: 2)"
+SEEN=""
+for _ in $(seq 50); do
+  require_running
+  SEEN="$(media_alerts)" || SEEN=""
+  [[ "$SEEN" == "$WANT" ]] && break
+  sleep 3
+done
+[[ "$SEEN" == "$WANT" ]] || die "the media check's alerts are:"$'\n'"$SEEN"$'\n'"expected:"$'\n'"$WANT"
+
+# Each Loki query of the home page's open rows, as "title: value label", with the made-up numbers.
+PANELS="$(python3 -c 'import json, sys, urllib.parse, urllib.request
+for p in json.load(open(sys.argv[1], encoding="utf-8"))["panels"]:
+    for t in p.get("targets", []):
+        if p["datasource"]["type"] != "loki" or "$" in t["expr"]:
+            continue
+        url = sys.argv[2] + "/loki/api/v1/query?" + urllib.parse.urlencode({"query": t["expr"]})
+        found = json.load(urllib.request.urlopen(url))["data"]["result"]
+        labels = [" ".join(v for k, v in r["metric"].items() if k in ("source", "release", "what")) for r in found]
+        values = ["" if "release" in r["metric"] else r["value"][1] for r in found]
+        print(p["title"] + ": " + ", ".join(" ".join(x).strip() for x in zip(values, labels)))' "$DASHBOARD" "$LOKI_URL")" \
+  || die "a query of the home page failed"
+[[ "$PANELS" == "Media apps: 2 Sonarr cannot import a download
+Missing: 22
+Missing: 1
+New since yesterday: 3
+New since yesterday: 0
+Paused torrent sources: 30 Beta two
+Tdarr: 5
+Tdarr: 3
+Tdarr: 1
+Release: v1.2.4" ]] || die "the home page's panels show:"$'\n'"$PANELS"
+
 # A failing query must send nothing from the daily check, also when it already fired. A rule with
 # the daily check's own state settings and threshold fires on a Loki query; then Loki stops,
 # the query fails, and the rule must leave firing: with execErrState OK Grafana reports it
@@ -287,4 +350,4 @@ ERR_RULE_LOG="$(grep -F 'rule_uid=ci-error-state' <<< "$GRAFANA_LOG" || true)"
 ERRORS="$(docker logs "$NAME" 2>&1 | grep -E 'logger=provisioning' | grep -E 'level=(error|crit)' || true)"
 [[ -z "$ERRORS" ]] || die "provisioning logged errors:"$'\n'"$ERRORS"
 
-echo "Grafana smoke test: $ACTUAL alert rules, dashboards, both contact points and the mute timing provisioned, no provisioning errors; a failed send counted under $FAILED_COUNTER; the state history holds the daily-check panel's line; the Logs dashboard holds both updater-warning panels; with the daily check's settings a failed evaluation leaves firing."
+echo "Grafana smoke test: $ACTUAL alert rules, dashboards, both contact points and the mute timing provisioned, no provisioning errors; a failed send counted under $FAILED_COUNTER; the state history holds the daily-check panel's line; the Logs dashboard holds both updater-warning panels; the media check's lines reach its alerts and the home page; with the daily check's settings a failed evaluation leaves firing."

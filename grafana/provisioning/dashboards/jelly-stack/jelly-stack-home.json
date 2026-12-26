@@ -9,27 +9,89 @@
   "version": 1,
   "refresh": "1m",
   "time": { "from": "now-6h", "to": "now" },
-  "annotations": { "list": [] },
+  "annotations": {
+    "list": []
+  },
   "panels": [
     {
       "id": 1,
       "type": "row",
-      "title": "Status at a glance",
+      "title": "Needs a hand",
+      "collapsed": false,
       "gridPos": { "h": 1, "w": 24, "x": 0, "y": 0 },
       "panels": []
+    },
+    {
+      "id": 29,
+      "type": "alertlist",
+      "title": "Alerts now",
+      "description": "Every alert that fires now, except the daily messages. An empty list is good news.",
+      "gridPos": { "h": 5, "w": 10, "x": 0, "y": 1 },
+      "options": {
+        "viewMode": "list",
+        "groupMode": "default",
+        "groupBy": [],
+        "maxItems": 20,
+        "sortOrder": 3,
+        "dashboardAlerts": false,
+        "alertName": "",
+        "alertInstanceLabelFilter": "{severity!=\"info\"}",
+        "datasource": "-- Grafana --",
+        "showInstances": false,
+        "stateFilter": {
+          "firing": true,
+          "pending": false,
+          "recovering": false,
+          "noData": false,
+          "normal": false,
+          "error": true
+        }
+      }
+    },
+    {
+      "id": 44,
+      "type": "stat",
+      "title": "Media apps",
+      "description": "What the hourly media check says needs a hand, and how often.",
+      "datasource": { "type": "loki", "uid": "loki" },
+      "gridPos": { "h": 5, "w": 10, "x": 10, "y": 1 },
+      "targets": [
+        {
+          "expr": "last_over_time({job=\"jelly-stack-cron\", script=\"media-check\"} |= \"Needs a hand: \" | regexp `Needs a hand: (?P<what>.+) \\| count=(?P<count>[0-9]+)` | unwrap count [65m]) by (what)",
+          "queryType": "range",
+          "refId": "A",
+          "legendFormat": "{{what}}",
+          "step": "1m"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": ["lastNotNull"],
+          "fields": ""
+        },
+        "colorMode": "none",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "horizontal",
+        "text": { "titleSize": 18, "valueSize": 26 }
+      },
+      "fieldConfig": {
+        "defaults": { "noValue": "Nothing needs a hand" },
+        "overrides": []
+      },
+      "timeFrom": "5m",
+      "hideTimeOverride": true,
+      "interval": "1m"
     },
     {
       "id": 2,
       "type": "stat",
       "title": "Services Down",
       "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "gridPos": { "h": 4, "w": 6, "x": 0, "y": 1 },
+      "gridPos": { "h": 5, "w": 4, "x": 20, "y": 1 },
       "targets": [
-        {
-          "expr": "count(up == 0) + count(probe_success == 0)",
-          "refId": "A",
-          "instant": true
-        }
+        { "expr": "count(up == 0) + count(probe_success == 0)", "refId": "A", "instant": true }
       ],
       "fieldConfig": {
         "defaults": {
@@ -46,83 +108,369 @@
       }
     },
     {
-      "id": 3,
-      "type": "stat",
-      "title": "External Probes Down",
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "gridPos": { "h": 4, "w": 6, "x": 6, "y": 1 },
-      "targets": [
-        {
-          "expr": "count(probe_success{job=\"blackbox-external\"} == 0)",
-          "refId": "A",
-          "instant": true
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "noValue": "0",
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              { "color": "green", "value": null },
-              { "color": "red", "value": 1 }
-            ]
-          }
-        },
-        "overrides": []
-      }
+      "id": 37,
+      "type": "row",
+      "title": "Media",
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 6 },
+      "panels": []
     },
     {
-      "id": 4,
+      "id": 30,
       "type": "stat",
-      "title": "Cron / Script Errors (24h)",
+      "title": "Missing",
+      "description": "Monitored episodes and films without a file. A film that is not out yet does not count.",
       "datasource": { "type": "loki", "uid": "loki" },
-      "gridPos": { "h": 4, "w": 6, "x": 12, "y": 1 },
+      "gridPos": { "h": 4, "w": 6, "x": 0, "y": 7 },
       "targets": [
         {
-          "expr": "sum(count_over_time({job=\"jelly-stack-cron\"} |= \"[ERROR]\" [24h]))",
+          "expr": "last_over_time({job=\"jelly-stack-cron\", script=\"media-check\"} |= \" State: \" |= \" missing_episodes=\" | regexp ` missing_episodes=(?P<n>[0-9]+)` | unwrap n [3h]) by (script)",
+          "queryType": "range",
+          "refId": "A",
+          "legendFormat": "Episodes",
+          "step": "1m"
+        },
+        {
+          "expr": "last_over_time({job=\"jelly-stack-cron\", script=\"media-check\"} |= \" State: \" |= \" missing_films=\" | regexp ` missing_films=(?P<n>[0-9]+)` | unwrap n [3h]) by (script)",
+          "queryType": "range",
+          "refId": "B",
+          "legendFormat": "Films",
+          "step": "1m"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": ["lastNotNull"],
+          "fields": ""
+        },
+        "colorMode": "none",
+        "graphMode": "none",
+        "textMode": "value_and_name"
+      },
+      "fieldConfig": {
+        "defaults": { "noValue": "Not known" },
+        "overrides": []
+      },
+      "timeFrom": "5m",
+      "hideTimeOverride": true,
+      "interval": "1m"
+    },
+    {
+      "id": 31,
+      "type": "stat",
+      "title": "New since yesterday",
+      "description": "Episodes and films that came in within 24 hours.",
+      "datasource": { "type": "loki", "uid": "loki" },
+      "gridPos": { "h": 4, "w": 6, "x": 6, "y": 7 },
+      "targets": [
+        {
+          "expr": "last_over_time({job=\"jelly-stack-cron\", script=\"media-check\"} |= \" State: \" |= \" new_episodes=\" | regexp ` new_episodes=(?P<n>[0-9]+)` | unwrap n [3h]) by (script)",
+          "queryType": "range",
+          "refId": "A",
+          "legendFormat": "Episodes",
+          "step": "1m"
+        },
+        {
+          "expr": "last_over_time({job=\"jelly-stack-cron\", script=\"media-check\"} |= \" State: \" |= \" new_films=\" | regexp ` new_films=(?P<n>[0-9]+)` | unwrap n [3h]) by (script)",
+          "queryType": "range",
+          "refId": "B",
+          "legendFormat": "Films",
+          "step": "1m"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": ["lastNotNull"],
+          "fields": ""
+        },
+        "colorMode": "none",
+        "graphMode": "none",
+        "textMode": "value_and_name"
+      },
+      "fieldConfig": {
+        "defaults": { "noValue": "Not known" },
+        "overrides": []
+      },
+      "timeFrom": "5m",
+      "hideTimeOverride": true,
+      "interval": "1m"
+    },
+    {
+      "id": 32,
+      "type": "stat",
+      "title": "Paused torrent sources",
+      "description": "Each source Prowlarr has paused after failures, and for how long. A few are normal: the media search wakes them.",
+      "datasource": { "type": "loki", "uid": "loki" },
+      "gridPos": { "h": 4, "w": 6, "x": 12, "y": 7 },
+      "targets": [
+        {
+          "expr": "max by (source) (last_over_time({job=\"jelly-stack-cron\", script=\"media-check\"} |= \" Source: \" | regexp ` Source: (?P<source>.+) \\| paused_hours=(?P<hours>[0-9]+)` | unwrap hours [65m]) by (source)) > 0",
+          "queryType": "range",
+          "refId": "A",
+          "legendFormat": "{{source}}",
+          "step": "1m"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": ["lastNotNull"],
+          "fields": ""
+        },
+        "colorMode": "none",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "horizontal",
+        "text": { "titleSize": 18, "valueSize": 26 }
+      },
+      "fieldConfig": {
+        "defaults": { "noValue": "None", "unit": "h" },
+        "overrides": []
+      },
+      "timeFrom": "5m",
+      "hideTimeOverride": true,
+      "interval": "1m"
+    },
+    {
+      "id": 33,
+      "type": "stat",
+      "title": "Tdarr",
+      "description": "Files that wait, files done within 24 hours, and files it could not convert.",
+      "datasource": { "type": "loki", "uid": "loki" },
+      "gridPos": { "h": 4, "w": 6, "x": 18, "y": 7 },
+      "targets": [
+        {
+          "expr": "last_over_time({job=\"jelly-stack-cron\", script=\"media-check\"} |= \" State: \" |= \" tdarr_waiting=\" | regexp ` tdarr_waiting=(?P<n>[0-9]+)` | unwrap n [3h]) by (script)",
+          "queryType": "range",
+          "refId": "A",
+          "legendFormat": "Waiting",
+          "step": "1m"
+        },
+        {
+          "expr": "last_over_time({job=\"jelly-stack-cron\", script=\"media-check\"} |= \" State: \" |= \" tdarr_done=\" | regexp ` tdarr_done=(?P<n>[0-9]+)` | unwrap n [3h]) by (script)",
+          "queryType": "range",
+          "refId": "B",
+          "legendFormat": "Done",
+          "step": "1m"
+        },
+        {
+          "expr": "last_over_time({job=\"jelly-stack-cron\", script=\"media-check\"} |= \" State: \" |= \" tdarr_failed=\" | regexp ` tdarr_failed=(?P<n>[0-9]+)` | unwrap n [3h]) by (script)",
+          "queryType": "range",
+          "refId": "C",
+          "legendFormat": "Failed",
+          "step": "1m"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": ["lastNotNull"],
+          "fields": ""
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "Not known",
+          "color": { "mode": "fixed", "fixedColor": "text" }
+        },
+        "overrides": [
+          {
+            "matcher": { "id": "byName", "options": "Failed" },
+            "properties": [
+              {
+                "id": "color",
+                "value": { "mode": "thresholds" }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    { "color": "text", "value": null },
+                    { "color": "red", "value": 1 }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "timeFrom": "5m",
+      "hideTimeOverride": true,
+      "interval": "1m"
+    },
+    {
+      "id": 38,
+      "type": "row",
+      "title": "Safe",
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 11 },
+      "panels": []
+    },
+    {
+      "id": 34,
+      "type": "stat",
+      "title": "Last backup",
+      "description": "When the last image backup finished. It runs at 03:00.",
+      "datasource": { "type": "loki", "uid": "loki" },
+      "gridPos": { "h": 3, "w": 5, "x": 0, "y": 12 },
+      "timeFrom": "2d",
+      "targets": [
+        {
+          "expr": "sum(count_over_time({job=\"jelly-stack-cron\", script=\"image-backup\"} |= \"Backup finished successfully\" [$__auto]))",
+          "queryType": "range",
           "refId": "A"
         }
       ],
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": ["lastNotNull"],
+          "fields": "/^Time$/"
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value"
+      },
       "fieldConfig": {
         "defaults": {
-          "noValue": "0",
+          "unit": "dateTimeFromNow",
+          "noValue": "None in 2 days",
+          "color": { "mode": "thresholds" },
           "thresholds": {
             "mode": "absolute",
             "steps": [
-              { "color": "green", "value": null },
-              { "color": "red", "value": 1 }
+              { "color": "red", "value": null },
+              { "color": "text", "value": 0 }
             ]
           }
         },
         "overrides": []
-      }
+      },
+      "hideTimeOverride": true
     },
     {
-      "id": 5,
+      "id": 35,
       "type": "stat",
-      "title": "Pi-hole Ads Blocked Today",
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "gridPos": { "h": 4, "w": 6, "x": 18, "y": 1 },
+      "title": "Last container update",
+      "description": "When the last container update finished. It runs at 05:07.",
+      "datasource": { "type": "loki", "uid": "loki" },
+      "gridPos": { "h": 3, "w": 5, "x": 5, "y": 12 },
+      "timeFrom": "2d",
       "targets": [
         {
-          "expr": "pihole_ads_percentage_today",
-          "refId": "A",
-          "instant": true
+          "expr": "sum(count_over_time({job=\"jelly-stack-cron\", script=\"update-containers\"} |= \"Jelly Stack update complete\" [$__auto]))",
+          "queryType": "range",
+          "refId": "A"
         }
       ],
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": ["lastNotNull"],
+          "fields": "/^Time$/"
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value"
+      },
       "fieldConfig": {
         "defaults": {
-          "unit": "percent",
+          "unit": "dateTimeFromNow",
+          "noValue": "None in 2 days",
+          "color": { "mode": "thresholds" },
           "thresholds": {
             "mode": "absolute",
             "steps": [
-              { "color": "blue", "value": null }
+              { "color": "red", "value": null },
+              { "color": "text", "value": 0 }
             ]
           }
         },
         "overrides": []
-      }
+      },
+      "hideTimeOverride": true
+    },
+    {
+      "id": 36,
+      "type": "stat",
+      "title": "Release",
+      "description": "The installed release, as the hourly media check saw it.",
+      "datasource": { "type": "loki", "uid": "loki" },
+      "gridPos": { "h": 3, "w": 4, "x": 10, "y": 12 },
+      "targets": [
+        {
+          "expr": "topk(1, max_over_time({job=\"jelly-stack-cron\", script=\"media-check\"} |= \" State: \" | regexp ` release=(?P<release>v[0-9.]+)` | release!=\"\" | label_format at=`{{ __timestamp__ | unixEpoch }}` | unwrap at [3h]) by (release))",
+          "queryType": "range",
+          "refId": "A",
+          "legendFormat": "{{release}}",
+          "step": "1m"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": ["lastNotNull"],
+          "fields": ""
+        },
+        "colorMode": "none",
+        "graphMode": "none",
+        "textMode": "name"
+      },
+      "fieldConfig": {
+        "defaults": { "noValue": "Not known" },
+        "overrides": []
+      },
+      "timeFrom": "5m",
+      "hideTimeOverride": true,
+      "interval": "1m"
+    },
+    {
+      "id": 28,
+      "type": "stat",
+      "title": "Last daily check sent",
+      "description": "When the daily check last fired, from Grafana's alert state history in Loki. It fires every day at 07:00 UTC; a send that failed shows in the panel beside this one.",
+      "datasource": { "type": "loki", "uid": "loki" },
+      "gridPos": { "h": 3, "w": 5, "x": 14, "y": 12 },
+      "timeFrom": "2d",
+      "targets": [
+        {
+          "expr": "sum(count_over_time({from=\"state-history\"} |= \"jelly-stack-alerts-heartbeat\" | json ruleUID=\"ruleUID\", current=\"current\" | ruleUID=\"jelly-stack-alerts-heartbeat\" | current=\"Alerting\" [$__auto]))",
+          "queryType": "range",
+          "refId": "A"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": ["lastNotNull"],
+          "fields": "/^Time$/"
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "dateTimeFromNow",
+          "noValue": "None in 2 days",
+          "color": { "mode": "thresholds" },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "red", "value": null },
+              { "color": "text", "value": 0 }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "hideTimeOverride": true
     },
     {
       "id": 27,
@@ -130,7 +478,7 @@
       "title": "Alert sends failed, 24 h",
       "description": "Sends to Discord that failed in the last 24 hours. A test send from the contact point page is not counted: it shows its error on the page.",
       "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "gridPos": { "h": 4, "w": 12, "x": 0, "y": 5 },
+      "gridPos": { "h": 3, "w": 5, "x": 19, "y": 12 },
       "targets": [
         {
           "expr": "round((sum(increase(grafana_alerting_notifications_failed_total[24h]) and grafana_alerting_notifications_failed_total offset 24h) or vector(0)) + (sum(grafana_alerting_notifications_failed_total unless grafana_alerting_notifications_failed_total offset 24h) or vector(0)))",
@@ -152,30 +500,167 @@
       }
     },
     {
-      "id": 28,
+      "id": 39,
+      "type": "row",
+      "title": "Free space",
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 15 },
+      "panels": []
+    },
+    {
+      "id": 40,
       "type": "stat",
-      "title": "Last daily check sent",
-      "description": "When the daily check last fired, from Grafana's alert state history in Loki. It fires every day at 07:00 UTC; a send that failed shows in the panel beside this one.",
-      "datasource": { "type": "loki", "uid": "loki" },
-      "gridPos": { "h": 4, "w": 12, "x": 12, "y": 5 },
-      "timeFrom": "2d",
+      "title": "Downloads",
+      "description": "Free space on /mnt/downloads.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 3, "w": 6, "x": 0, "y": 16 },
       "targets": [
         {
-          "expr": "sum(count_over_time({from=\"state-history\"} |= \"jelly-stack-alerts-heartbeat\" | json ruleUID=\"ruleUID\", current=\"current\" | ruleUID=\"jelly-stack-alerts-heartbeat\" | current=\"Alerting\" [$__auto]))",
-          "queryType": "range",
-          "refId": "A"
+          "expr": "max(node_filesystem_avail_bytes{mountpoint=\"/mnt/downloads\",fstype!=\"tmpfs\"})",
+          "refId": "A",
+          "instant": true
         }
       ],
       "options": {
-        "reduceOptions": { "values": false, "calcs": ["lastNotNull"], "fields": "/^Time$/" },
-        "colorMode": "none",
+        "reduceOptions": {
+          "values": false,
+          "calcs": ["lastNotNull"],
+          "fields": ""
+        },
+        "colorMode": "value",
         "graphMode": "none",
         "textMode": "value"
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "dateTimeFromNow",
-          "noValue": "None in 2 days"
+          "noValue": "Not known",
+          "unit": "decbytes",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "text", "value": null },
+              { "color": "red", "value": 0 },
+              { "color": "text", "value": 100000000000 }
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 41,
+      "type": "stat",
+      "title": "Media",
+      "description": "Free space on /mnt/media.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 3, "w": 6, "x": 6, "y": 16 },
+      "targets": [
+        {
+          "expr": "max(node_filesystem_avail_bytes{mountpoint=\"/mnt/media\",fstype!=\"tmpfs\"})",
+          "refId": "A",
+          "instant": true
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": ["lastNotNull"],
+          "fields": ""
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "Not known",
+          "unit": "decbytes",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "text", "value": null }
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 42,
+      "type": "stat",
+      "title": "System",
+      "description": "Free space on /.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 3, "w": 6, "x": 12, "y": 16 },
+      "targets": [
+        {
+          "expr": "max(node_filesystem_avail_bytes{mountpoint=\"/\",fstype!=\"tmpfs\"})",
+          "refId": "A",
+          "instant": true
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": ["lastNotNull"],
+          "fields": ""
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "Not known",
+          "unit": "decbytes",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "text", "value": null }
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 43,
+      "type": "stat",
+      "title": "Jellyfin's settings",
+      "description": "Free space on /mnt/jellyfin-config.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 3, "w": 6, "x": 18, "y": 16 },
+      "targets": [
+        {
+          "expr": "max(node_filesystem_avail_bytes{mountpoint=\"/mnt/jellyfin-config\",fstype!=\"tmpfs\"})",
+          "refId": "A",
+          "instant": true
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": ["lastNotNull"],
+          "fields": ""
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "Not known",
+          "unit": "decbytes",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "text", "value": null }
+            ]
+          }
         },
         "overrides": []
       }
@@ -184,375 +669,541 @@
       "id": 6,
       "type": "row",
       "title": "Host (node-exporter)",
-      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 9 },
-      "panels": []
-    },
-    {
-      "id": 7,
-      "type": "gauge",
-      "title": "CPU Usage",
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "gridPos": { "h": 8, "w": 6, "x": 0, "y": 10 },
-      "targets": [
+      "collapsed": true,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 19 },
+      "panels": [
         {
-          "expr": "100 - (avg(rate(node_cpu_seconds_total{mode=\"idle\"}[5m])) * 100)",
-          "refId": "A",
-          "instant": true
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "percent",
-          "min": 0,
-          "max": 100,
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              { "color": "green", "value": null },
-              { "color": "orange", "value": 70 },
-              { "color": "red", "value": 90 }
-            ]
+          "id": 7,
+          "type": "gauge",
+          "title": "CPU Usage",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "gridPos": { "h": 8, "w": 6, "x": 0, "y": 20 },
+          "targets": [
+            {
+              "expr": "100 - (avg(rate(node_cpu_seconds_total{mode=\"idle\"}[5m])) * 100)",
+              "refId": "A",
+              "instant": true
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percent",
+              "min": 0,
+              "max": 100,
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  { "color": "green", "value": null },
+                  { "color": "orange", "value": 70 },
+                  { "color": "red", "value": 90 }
+                ]
+              }
+            },
+            "overrides": []
           }
         },
-        "overrides": []
-      }
-    },
-    {
-      "id": 8,
-      "type": "gauge",
-      "title": "Memory Usage",
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "gridPos": { "h": 8, "w": 6, "x": 6, "y": 10 },
-      "targets": [
         {
-          "expr": "(1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)) * 100",
-          "refId": "A",
-          "instant": true
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "percent",
-          "min": 0,
-          "max": 100,
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              { "color": "green", "value": null },
-              { "color": "orange", "value": 70 },
-              { "color": "red", "value": 90 }
-            ]
+          "id": 8,
+          "type": "gauge",
+          "title": "Memory Usage",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "gridPos": { "h": 8, "w": 6, "x": 6, "y": 20 },
+          "targets": [
+            {
+              "expr": "(1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)) * 100",
+              "refId": "A",
+              "instant": true
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percent",
+              "min": 0,
+              "max": 100,
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  { "color": "green", "value": null },
+                  { "color": "orange", "value": 70 },
+                  { "color": "red", "value": 90 }
+                ]
+              }
+            },
+            "overrides": []
           }
         },
-        "overrides": []
-      }
-    },
-    {
-      "id": 9,
-      "type": "gauge",
-      "title": "Disk Usage (/)",
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "gridPos": { "h": 8, "w": 6, "x": 12, "y": 10 },
-      "targets": [
         {
-          "expr": "(1 - (node_filesystem_avail_bytes{mountpoint=\"/\",fstype!=\"tmpfs\"} / node_filesystem_size_bytes{mountpoint=\"/\",fstype!=\"tmpfs\"})) * 100",
-          "refId": "A",
-          "instant": true
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "percent",
-          "min": 0,
-          "max": 100,
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              { "color": "green", "value": null },
-              { "color": "orange", "value": 70 },
-              { "color": "red", "value": 90 }
-            ]
+          "id": 9,
+          "type": "gauge",
+          "title": "Disk Usage (/)",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "gridPos": { "h": 8, "w": 6, "x": 12, "y": 20 },
+          "targets": [
+            {
+              "expr": "(1 - (node_filesystem_avail_bytes{mountpoint=\"/\",fstype!=\"tmpfs\"} / node_filesystem_size_bytes{mountpoint=\"/\",fstype!=\"tmpfs\"})) * 100",
+              "refId": "A",
+              "instant": true
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percent",
+              "min": 0,
+              "max": 100,
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  { "color": "green", "value": null },
+                  { "color": "orange", "value": 70 },
+                  { "color": "red", "value": 90 }
+                ]
+              }
+            },
+            "overrides": []
           }
         },
-        "overrides": []
-      }
-    },
-    {
-      "id": 10,
-      "type": "stat",
-      "title": "Host Uptime",
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "gridPos": { "h": 4, "w": 6, "x": 18, "y": 10 },
-      "targets": [
         {
-          "expr": "time() - node_boot_time_seconds",
-          "refId": "A",
-          "instant": true
-        }
-      ],
-      "fieldConfig": {
-        "defaults": { "unit": "s" },
-        "overrides": []
-      }
-    },
-    {
-      "id": 11,
-      "type": "stat",
-      "title": "Containers Running",
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "gridPos": { "h": 4, "w": 6, "x": 18, "y": 14 },
-      "targets": [
-        {
-          "expr": "count(container_last_seen{name!=\"\"})",
-          "refId": "A",
-          "instant": true
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [{ "color": "blue", "value": null }]
+          "id": 10,
+          "type": "stat",
+          "title": "Host Uptime",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "gridPos": { "h": 4, "w": 6, "x": 18, "y": 20 },
+          "targets": [
+            { "expr": "time() - node_boot_time_seconds", "refId": "A", "instant": true }
+          ],
+          "fieldConfig": {
+            "defaults": { "unit": "s" },
+            "overrides": []
           }
         },
-        "overrides": []
-      }
+        {
+          "id": 11,
+          "type": "stat",
+          "title": "Containers Running",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "gridPos": { "h": 4, "w": 6, "x": 18, "y": 24 },
+          "targets": [
+            { "expr": "count(container_last_seen{name!=\"\"})", "refId": "A", "instant": true }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  { "color": "blue", "value": null }
+                ]
+              }
+            },
+            "overrides": []
+          }
+        }
+      ]
     },
     {
       "id": 12,
       "type": "row",
       "title": "Containers (cAdvisor)",
-      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 18 },
-      "panels": []
-    },
-    {
-      "id": 13,
-      "type": "timeseries",
-      "title": "Top 5 Containers - CPU",
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 19 },
-      "targets": [
+      "collapsed": true,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 20 },
+      "panels": [
         {
-          "expr": "topk(5, sum by (name) (rate(container_cpu_usage_seconds_total{name!=\"\"}[5m])))",
-          "refId": "A",
-          "legendFormat": "{{name}}"
-        }
-      ],
-      "fieldConfig": { "defaults": { "unit": "percentunit" }, "overrides": [] }
-    },
-    {
-      "id": 14,
-      "type": "timeseries",
-      "title": "Top 5 Containers - Memory",
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 19 },
-      "targets": [
+          "id": 13,
+          "type": "timeseries",
+          "title": "Top 5 Containers - CPU",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "gridPos": { "h": 8, "w": 12, "x": 0, "y": 21 },
+          "targets": [
+            {
+              "expr": "topk(5, sum by (name) (rate(container_cpu_usage_seconds_total{name!=\"\"}[5m])))",
+              "refId": "A",
+              "legendFormat": "{{name}}"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": { "unit": "percentunit" },
+            "overrides": []
+          }
+        },
         {
-          "expr": "topk(5, container_memory_usage_bytes{name!=\"\"})",
-          "refId": "A",
-          "legendFormat": "{{name}}"
+          "id": 14,
+          "type": "timeseries",
+          "title": "Top 5 Containers - Memory",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "gridPos": { "h": 8, "w": 12, "x": 12, "y": 21 },
+          "targets": [
+            {
+              "expr": "topk(5, container_memory_usage_bytes{name!=\"\"})",
+              "refId": "A",
+              "legendFormat": "{{name}}"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": { "unit": "bytes" },
+            "overrides": []
+          }
         }
-      ],
-      "fieldConfig": { "defaults": { "unit": "bytes" }, "overrides": [] }
+      ]
     },
     {
       "id": 15,
       "type": "row",
       "title": "Pi-hole",
-      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 27 },
-      "panels": []
-    },
-    {
-      "id": 16,
-      "type": "stat",
-      "title": "DNS Queries Today",
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "gridPos": { "h": 4, "w": 6, "x": 0, "y": 28 },
-      "targets": [{ "expr": "pihole_dns_queries_today", "refId": "A", "instant": true }],
-      "fieldConfig": { "defaults": { "thresholds": { "mode": "absolute", "steps": [{ "color": "blue", "value": null }] } }, "overrides": [] }
-    },
-    {
-      "id": 17,
-      "type": "stat",
-      "title": "Ads Blocked Today",
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "gridPos": { "h": 4, "w": 6, "x": 6, "y": 28 },
-      "targets": [{ "expr": "pihole_ads_blocked_today", "refId": "A", "instant": true }],
-      "fieldConfig": { "defaults": { "thresholds": { "mode": "absolute", "steps": [{ "color": "blue", "value": null }] } }, "overrides": [] }
-    },
-    {
-      "id": 18,
-      "type": "stat",
-      "title": "Domains on Blocklist",
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "gridPos": { "h": 4, "w": 6, "x": 12, "y": 28 },
-      "targets": [{ "expr": "pihole_domains_being_blocked", "refId": "A", "instant": true }],
-      "fieldConfig": { "defaults": { "thresholds": { "mode": "absolute", "steps": [{ "color": "blue", "value": null }] } }, "overrides": [] }
-    },
-    {
-      "id": 19,
-      "type": "stat",
-      "title": "Pi-hole Status",
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "gridPos": { "h": 4, "w": 6, "x": 18, "y": 28 },
-      "targets": [{ "expr": "pihole_status", "refId": "A", "instant": true }],
-      "fieldConfig": {
-        "defaults": {
-          "mappings": [
-            {
-              "type": "value",
-              "options": {
-                "1": { "text": "ENABLED", "color": "green" },
-                "0": { "text": "DISABLED", "color": "red" }
-              }
-            }
+      "collapsed": true,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 21 },
+      "panels": [
+        {
+          "id": 5,
+          "type": "stat",
+          "title": "Pi-hole Ads Blocked Today",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "gridPos": { "h": 4, "w": 6, "x": 0, "y": 22 },
+          "targets": [
+            { "expr": "pihole_ads_percentage_today", "refId": "A", "instant": true }
           ],
-          "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }] }
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percent",
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  { "color": "blue", "value": null }
+                ]
+              }
+            },
+            "overrides": []
+          }
         },
-        "overrides": []
-      }
+        {
+          "id": 16,
+          "type": "stat",
+          "title": "DNS Queries Today",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "gridPos": { "h": 4, "w": 6, "x": 6, "y": 22 },
+          "targets": [
+            { "expr": "pihole_dns_queries_today", "refId": "A", "instant": true }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  { "color": "blue", "value": null }
+                ]
+              }
+            },
+            "overrides": []
+          }
+        },
+        {
+          "id": 17,
+          "type": "stat",
+          "title": "Ads Blocked Today",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "gridPos": { "h": 4, "w": 6, "x": 12, "y": 22 },
+          "targets": [
+            { "expr": "pihole_ads_blocked_today", "refId": "A", "instant": true }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  { "color": "blue", "value": null }
+                ]
+              }
+            },
+            "overrides": []
+          }
+        },
+        {
+          "id": 18,
+          "type": "stat",
+          "title": "Domains on Blocklist",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "gridPos": { "h": 4, "w": 6, "x": 18, "y": 22 },
+          "targets": [
+            { "expr": "pihole_domains_being_blocked", "refId": "A", "instant": true }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  { "color": "blue", "value": null }
+                ]
+              }
+            },
+            "overrides": []
+          }
+        },
+        {
+          "id": 19,
+          "type": "stat",
+          "title": "Pi-hole Status",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "gridPos": { "h": 4, "w": 6, "x": 0, "y": 26 },
+          "targets": [
+            { "expr": "pihole_status", "refId": "A", "instant": true }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "mappings": [
+                {
+                  "type": "value",
+                  "options": {
+                    "1": { "text": "ENABLED", "color": "green" },
+                    "0": { "text": "DISABLED", "color": "red" }
+                  }
+                }
+              ],
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  { "color": "green", "value": null }
+                ]
+              }
+            },
+            "overrides": []
+          }
+        }
+      ]
     },
     {
       "id": 20,
       "type": "row",
       "title": "Service reachability (blackbox-exporter)",
-      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 32 },
-      "panels": []
-    },
-    {
-      "id": 21,
-      "type": "table",
-      "title": "Internal Service Probes",
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 33 },
-      "targets": [
+      "collapsed": true,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 22 },
+      "panels": [
         {
-          "expr": "probe_success{job=\"blackbox-internal\"}",
-          "refId": "A",
-          "instant": true,
-          "format": "table"
-        }
-      ],
-      "transformations": [
-        { "id": "organize", "options": { "excludeByName": { "Time": true, "__name__": true, "job": true }, "indexByName": {}, "renameByName": { "instance": "Service", "Value": "Up" } } }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "custom": { "displayMode": "color-background" },
-          "mappings": [
+          "id": 3,
+          "type": "stat",
+          "title": "External Probes Down",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "gridPos": { "h": 4, "w": 24, "x": 0, "y": 23 },
+          "targets": [
             {
-              "type": "value",
+              "expr": "count(probe_success{job=\"blackbox-external\"} == 0)",
+              "refId": "A",
+              "instant": true
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "noValue": "0",
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  { "color": "green", "value": null },
+                  { "color": "red", "value": 1 }
+                ]
+              }
+            },
+            "overrides": []
+          }
+        },
+        {
+          "id": 21,
+          "type": "table",
+          "title": "Internal Service Probes",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "gridPos": { "h": 8, "w": 12, "x": 0, "y": 27 },
+          "targets": [
+            {
+              "expr": "probe_success{job=\"blackbox-internal\"}",
+              "refId": "A",
+              "instant": true,
+              "format": "table"
+            }
+          ],
+          "transformations": [
+            {
+              "id": "organize",
               "options": {
-                "1": { "text": "UP", "color": "green" },
-                "0": { "text": "DOWN", "color": "red" }
+                "excludeByName": { "Time": true, "__name__": true, "job": true },
+                "indexByName": {},
+                "renameByName": { "instance": "Service", "Value": "Up" }
               }
             }
           ],
-          "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }] }
+          "fieldConfig": {
+            "defaults": {
+              "custom": { "displayMode": "color-background" },
+              "mappings": [
+                {
+                  "type": "value",
+                  "options": {
+                    "1": { "text": "UP", "color": "green" },
+                    "0": { "text": "DOWN", "color": "red" }
+                  }
+                }
+              ],
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  { "color": "green", "value": null }
+                ]
+              }
+            },
+            "overrides": []
+          }
         },
-        "overrides": []
-      }
-    },
-    {
-      "id": 22,
-      "type": "table",
-      "title": "External Service Probes",
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 33 },
-      "targets": [
         {
-          "expr": "probe_success{job=\"blackbox-external\"}",
-          "refId": "A",
-          "instant": true,
-          "format": "table"
-        }
-      ],
-      "transformations": [
-        { "id": "organize", "options": { "excludeByName": { "Time": true, "__name__": true, "job": true }, "indexByName": {}, "renameByName": { "instance": "Service", "Value": "Up" } } }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "custom": { "displayMode": "color-background" },
-          "mappings": [
+          "id": 22,
+          "type": "table",
+          "title": "External Service Probes",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "gridPos": { "h": 8, "w": 12, "x": 12, "y": 27 },
+          "targets": [
             {
-              "type": "value",
+              "expr": "probe_success{job=\"blackbox-external\"}",
+              "refId": "A",
+              "instant": true,
+              "format": "table"
+            }
+          ],
+          "transformations": [
+            {
+              "id": "organize",
               "options": {
-                "1": { "text": "UP", "color": "green" },
-                "0": { "text": "DOWN", "color": "red" }
+                "excludeByName": { "Time": true, "__name__": true, "job": true },
+                "indexByName": {},
+                "renameByName": { "instance": "Service", "Value": "Up" }
               }
             }
           ],
-          "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }] }
-        },
-        "overrides": []
-      }
+          "fieldConfig": {
+            "defaults": {
+              "custom": { "displayMode": "color-background" },
+              "mappings": [
+                {
+                  "type": "value",
+                  "options": {
+                    "1": { "text": "UP", "color": "green" },
+                    "0": { "text": "DOWN", "color": "red" }
+                  }
+                }
+              ],
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  { "color": "green", "value": null }
+                ]
+              }
+            },
+            "overrides": []
+          }
+        }
+      ]
     },
     {
       "id": 23,
       "type": "row",
       "title": "Exporters / Agents (Prometheus self-monitoring)",
-      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 41 },
-      "panels": []
-    },
-    {
-      "id": 24,
-      "type": "table",
-      "title": "Scrape Target Health",
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "gridPos": { "h": 6, "w": 24, "x": 0, "y": 42 },
-      "targets": [
+      "collapsed": true,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 23 },
+      "panels": [
         {
-          "expr": "up{job!~\"blackbox-internal|blackbox-external\"}",
-          "refId": "A",
-          "instant": true,
-          "format": "table"
-        }
-      ],
-      "transformations": [
-        { "id": "organize", "options": { "excludeByName": { "Time": true, "__name__": true, "instance": true }, "indexByName": {}, "renameByName": { "job": "Exporter", "Value": "Up" } } }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "custom": { "displayMode": "color-background" },
-          "mappings": [
+          "id": 24,
+          "type": "table",
+          "title": "Scrape Target Health",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "gridPos": { "h": 6, "w": 24, "x": 0, "y": 24 },
+          "targets": [
             {
-              "type": "value",
+              "expr": "up{job!~\"blackbox-internal|blackbox-external\"}",
+              "refId": "A",
+              "instant": true,
+              "format": "table"
+            }
+          ],
+          "transformations": [
+            {
+              "id": "organize",
               "options": {
-                "1": { "text": "UP", "color": "green" },
-                "0": { "text": "DOWN", "color": "red" }
+                "excludeByName": { "Time": true, "__name__": true, "instance": true },
+                "indexByName": {},
+                "renameByName": { "job": "Exporter", "Value": "Up" }
               }
             }
           ],
-          "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }] }
-        },
-        "overrides": []
-      }
+          "fieldConfig": {
+            "defaults": {
+              "custom": { "displayMode": "color-background" },
+              "mappings": [
+                {
+                  "type": "value",
+                  "options": {
+                    "1": { "text": "UP", "color": "green" },
+                    "0": { "text": "DOWN", "color": "red" }
+                  }
+                }
+              ],
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  { "color": "green", "value": null }
+                ]
+              }
+            },
+            "overrides": []
+          }
+        }
+      ]
     },
     {
       "id": 25,
       "type": "row",
       "title": "Recent errors (all sources)",
-      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 48 },
-      "panels": []
-    },
-    {
-      "id": 26,
-      "type": "logs",
-      "title": "Recent Errors / Warnings",
-      "datasource": { "type": "loki", "uid": "loki" },
-      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 49 },
-      "timeFrom": "1h",
-      "options": {
-        "showTime": true,
-        "showLabels": true,
-        "wrapLogMessage": true,
-        "sortOrder": "Descending",
-        "enableLogDetails": true
-      },
-      "targets": [
+      "collapsed": true,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 24 },
+      "panels": [
         {
-          "expr": "{job=~\".+\"} != `source=http.go:490 msg=\"Received redirect\"` != `gce.go:45] Error while reading product_name` != `sysinfo.go:227] Found node without any CPU` != `caller=scheduler_processor.go` | detected_level=~\"error|warn\"",
-          "refId": "A"
+          "id": 4,
+          "type": "stat",
+          "title": "Cron / Script Errors (24h)",
+          "datasource": { "type": "loki", "uid": "loki" },
+          "gridPos": { "h": 4, "w": 24, "x": 0, "y": 25 },
+          "targets": [
+            {
+              "expr": "sum(count_over_time({job=\"jelly-stack-cron\"} |= \"[ERROR]\" [24h]))",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "noValue": "0",
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  { "color": "green", "value": null },
+                  { "color": "red", "value": 1 }
+                ]
+              }
+            },
+            "overrides": []
+          }
+        },
+        {
+          "id": 26,
+          "type": "logs",
+          "title": "Recent Errors / Warnings",
+          "datasource": { "type": "loki", "uid": "loki" },
+          "gridPos": { "h": 8, "w": 24, "x": 0, "y": 29 },
+          "timeFrom": "1h",
+          "options": {
+            "showTime": true,
+            "showLabels": true,
+            "wrapLogMessage": true,
+            "sortOrder": "Descending",
+            "enableLogDetails": true
+          },
+          "targets": [
+            {
+              "expr": "{job=~\".+\"} != `source=http.go:490 msg=\"Received redirect\"` != `gce.go:45] Error while reading product_name` != `sysinfo.go:227] Found node without any CPU` != `caller=scheduler_processor.go` | detected_level=~\"error|warn\"",
+              "refId": "A"
+            }
+          ]
         }
       ]
     }

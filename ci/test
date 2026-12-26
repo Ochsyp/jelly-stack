@@ -79,14 +79,16 @@ heartbeat_test() {
 step 'promtool unit tests of the daily check and the failed-sends panel' heartbeat_test
 
 # Loki's format_query endpoint rejects invalid LogQL, so each query in the rules, and each one of
-# the Logs dashboard without a Grafana variable, is sent to a throwaway Loki running its image's
+# the Logs and home dashboards without a Grafana variable, is sent to a throwaway Loki running its image's
 # default config. Both updater-warning panels must be among them.
 logql_checks() {
     local query rc=0
     {
         python3 scripts/ci/extract-queries.py grafana/provisioning/alerting/rules.yaml loki &&
             python3 scripts/ci/extract-queries.py \
-                grafana/provisioning/dashboards/jelly-stack/jelly-stack-logs.json loki
+                grafana/provisioning/dashboards/jelly-stack/jelly-stack-logs.json loki &&
+            python3 scripts/ci/extract-queries.py \
+                grafana/provisioning/dashboards/jelly-stack/jelly-stack-home.json loki
     } > "$tmp/logql.txt" || return 1
     [[ "$(grep -c 'script="update-release"} | level="warn"' "$tmp/logql.txt")" == 2 ]] ||
         { echo "the Logs dashboard's two updater-warning queries are not both checked"; return 1; }
@@ -103,7 +105,7 @@ logql_checks() {
     docker rm -f loki-ci > /dev/null
     return "$rc"
 }
-step "LogQL inside Grafana's rules and the Logs dashboard" logql_checks
+step "LogQL inside Grafana's rules and dashboards" logql_checks
 
 step 'blackbox config check' docker run --rm -v "$PWD/prometheus:/p:ro" \
     "$blackbox" --config.file=/p/blackbox_exporter.yml --config.check

@@ -75,6 +75,10 @@
 # until it is switched on (docs/host.md). Its own lock only: it changes nothing in Docker.
 20 1,7,10,13,16,19,22 * * * root /srv/jelly-stack/host/media-search.py
 
+# Media check every hour: it only reads, and writes into media-check.log what needs a hand, the
+# numbers of Grafana's home page and, in the run at 08:00, the daily line. Its own lock only.
+0 * * * * root /srv/jelly-stack/host/media-check.py
+
 # Subtitle check at 23:00: it looks for subtitle files that do not fit the film and lists them, and
 # changes none (docs/host.md). It stops by itself at 02:30, before the backup at 03:00, and writes
 # its own subtitle-check.log. Its own lock only: it changes nothing in Docker.
