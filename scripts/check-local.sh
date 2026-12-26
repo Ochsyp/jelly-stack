@@ -5,16 +5,15 @@
 #
 # Runs every config check that needs no CI runner: shell syntax, JSON, cross-file
 # consistency, the firewall, updater, preflight, install, guards, container update, image pin,
-# mount watchdog, alert path watchdog, media search and check-local skip harnesses, plus
-# ShellCheck, yamllint, Compose, promtool, Loki and actionlint when they are on PATH. With podman
-# or Docker, the host scripts' harnesses also run in ci/test's pinned Debian 12 image with mawk,
-# the Pi's awk; under GitHub Actions ci/test runs them instead. CI's ci/lint runs it twice, in the
-# runner's locale and under en_US.UTF-8; ci/test and ci/system run the checks this machine cannot
-# run (nginx, Squid, Alloy, blackbox, LogQL, systemd, Grafana, and on real Docker the
-# preflight, the mount watchdog and the container update, those three also under en_US.UTF-8,
-# youtube-manager, cAdvisor and Alloy from their pinned images, Jellyfin's user, and Prowlarr with
-# indexer-definitions/).
-# Exits 1 on a failure.
+# mount watchdog, alert path watchdog, media search, subtitle check and check-local
+# skip harnesses, plus ShellCheck, yamllint, Compose, promtool, Loki and actionlint when they are
+# on PATH. With podman or Docker, the host scripts' harnesses also run in ci/test's pinned Debian
+# 12 image with mawk, the Pi's awk; under GitHub Actions ci/test runs them instead. CI's ci/lint
+# runs it twice, in the runner's locale and under en_US.UTF-8; ci/test and ci/system run the checks
+# this machine cannot run (nginx, Squid, Alloy, blackbox, LogQL, systemd, Grafana, and on real
+# Docker the preflight, the mount watchdog and the container update, those three also under
+# en_US.UTF-8, youtube-manager, cAdvisor and Alloy from their pinned images, Jellyfin's user, and
+# Prowlarr with indexer-definitions/). Exits 1 on a failure.
 # -------------------------------------------------------
 
 # No -e: every check runs, and the summary counts the failures.
@@ -83,6 +82,8 @@ check "mount watchdog harness" bash scripts/ci/mount-watchdog-test.sh
 check "alert path watchdog harness" bash scripts/ci/alert-path-watchdog-test.sh
 # The media search against stand-ins for Prowlarr, Sonarr and Radarr that refuse as the real ones do.
 check "media search harness" python3 scripts/ci/media-search-test.py
+# The subtitle check on a made-up library, with a stand-in for Docker that plays its sound.
+check "subtitle check harness" python3 scripts/ci/subtitle-check-test.py
 # How this script records the tools it could not find.
 check "check-local skip harness" bash scripts/ci/check-local-skip-test.sh
 # The harnesses above once more in Debian 12, with mawk, the Pi's awk, in podman or Docker.
