@@ -12,6 +12,8 @@ names it under `### Migration`.
 
 - CI gets the images of its tests once, before the first test, from a public mirror first and with
   some tries. If one cannot be had, the stage ends there with one line instead of a long list.
+- `scripts/fetch-community-dashboards.sh` tries a refused download again for about two minutes, on
+  the host and in CI. Then one line names the dashboard and its site.
 
 ## [4.3.0] - 2026-12-26
 
