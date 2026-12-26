@@ -8,6 +8,33 @@ names it under `### Migration`.
 
 ## [Unreleased]
 
+## [4.5.0] - 2026-12-26
+
+A minor: a host on 4.4.0 installs it by itself between 04:55 and 06:15, or you install it by day
+with `sudo /usr/local/lib/jelly-stack/update-release.sh --apply v4.5.0`. Nothing is needed by hand.
+It can fetch better files for what you have. **Both new jobs are off after the install,** and only
+write down what they would do.
+
+**What you can switch on:**
+
+- **Better versions of what is below the target quality:** `media-search.py --better-on`.
+- **Better files for poor pictures:** `picture-check.py --trial 5` works for five episodes first,
+  and `--on` for everything. A new file comes only when it has clearly more data. The old one goes
+  into the app's recycle bin.
+- **Your own word counts:** write a film or an episode that looks bad into `Review/looks-bad.txt` on
+  the media disk. `Review/pictures.txt` beside it says what became of it.
+
+Both share the 20 searches a day of the media search, and come after what is missing.
+
+**What the install does:**
+
+- **Away for some seconds:** Alloy, which reads the logs. Nothing else restarts.
+- **One new cron job:** `host/picture-check.py`, half an hour after each media search. By day it
+  looks at three frames of each film, at most ten minutes in a run, to find green pictures. The
+  first round over the whole library takes some days.
+- **The way back:** `sudo /usr/local/lib/jelly-stack/update-release.sh --rollback` brings back
+  4.4.0. Run `picture-check.py --back` before it, when files were replaced that you want back.
+
 ### Added
 
 - The media search can also look for better versions of what is below the target quality, inside
@@ -1070,7 +1097,8 @@ Compared with the files the host runs now:
   whole and no new finding comes from it. Its sample addresses move from private ranges to the
   documentation ranges.
 
-[Unreleased]: https://github.com/Ochsyp/jelly-stack/compare/v4.4.0...HEAD
+[Unreleased]: https://github.com/Ochsyp/jelly-stack/compare/v4.5.0...HEAD
+[4.5.0]: https://github.com/Ochsyp/jelly-stack/compare/v4.4.0...v4.5.0
 [4.4.0]: https://github.com/Ochsyp/jelly-stack/compare/v4.3.0...v4.4.0
 [4.3.0]: https://github.com/Ochsyp/jelly-stack/compare/v4.2.1...v4.3.0
 [4.2.1]: https://github.com/Ochsyp/jelly-stack/compare/v4.2.0...v4.2.1
