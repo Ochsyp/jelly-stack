@@ -123,6 +123,7 @@ reported, so each problem has its own time:
 | An app has no torrent source that works | 2 hours |
 | A download cannot be imported | 2 hours |
 | The download disk has less than 100 GB free, so the media search stands still | 1 hour |
+| The media disk or its marker file is missing, so no YouTube video is filed | at once |
 | Tdarr could not convert a file | at once |
 | Files wait in Tdarr, and no conversion has ended | 24 hours, once you switch it on |
 

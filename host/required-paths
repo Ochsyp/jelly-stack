@@ -4,3 +4,7 @@
 # image-backup's folder: every container that mounts the media disk masks it, and Docker would
 # otherwise create it.
 ${DOCKERSTORAGEDIR}/media/.image-backup
+
+# The marker on the media disk. youtube-worker files no video while it is missing, so without it
+# the release would stop the filing (LIBRARY_SENTINEL in docker-compose.yml).
+${DOCKERSTORAGEDIR}/media/Videos/.library-mounted

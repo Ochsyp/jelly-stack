@@ -42,6 +42,9 @@ STATEDIR = '/var/lib/jelly-stack/media-check'
 LOCKFILE = '/run/media-check.lock'
 # The installed release. By day it is newer here than in the log of the nightly release check.
 VERSION = '/srv/jelly-stack/VERSION'
+# The marker youtube-worker looks for (LIBRARY_SENTINEL in docker-compose.yml). Without it the worker
+# files nothing, and says so only once an hour, which no alert on the logs would notice.
+MARKER = '/mnt/media/Videos/.library-mounted'
 TDARR_DB = '/srv/jelly-stack/tdarr/server/Tdarr/DB2/SQL/database.db'
 
 # How long something must last before it needs a hand, in hours. The runs are an hour apart.
@@ -204,6 +207,8 @@ class Job:
         if not self.unsure & set(APPS):
             self.numbers['imports'] = sum(imports.values())
         self.tdarr()
+        if not os.path.exists(MARKER):
+            self.hands['No YouTube video is filed, because the media disk or its marker file is missing'] = 1
         free = media.free_bytes()
         if free is not None:
             self.numbers['free_gb'] = free // 10**9

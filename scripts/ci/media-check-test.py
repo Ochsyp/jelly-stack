@@ -119,6 +119,7 @@ job.now = clock.now
 job.media.address = lambda app: 'http://127.0.0.1:%d' % ports[app]
 job.media.key = lambda app: KEYS[app]
 job.LOGFILE, job.STATEDIR = str(SCRATCH / 'log'), str(SCRATCH / 'state')
+job.MARKER = str(SCRATCH / 'library-mounted')
 job.VERSION, job.PICTURES = str(SCRATCH / 'VERSION'), str(SCRATCH / 'pictures')
 job.LOCKFILE, job.TRANSACTION, job.TDARR_DB = str(SCRATCH / 'lock'), str(SCRATCH / 'transaction'), str(SCRATCH / 'tdarr.db')
 
@@ -156,6 +157,7 @@ def begin(at='2030-01-07 10:00'):
     clock.at = datetime.datetime.fromisoformat(at)
     free[0] = 250 * 10**9
     (SCRATCH / 'VERSION').write_text('1.2.3\n')
+    (SCRATCH / 'library-mounted').touch()
     tdarr()
 
 
@@ -285,6 +287,11 @@ run()
 check('little space for a moment: no hand', hands(), [])
 run(hours=1)
 check('for an hour: a hand', hands(), [('The download disk has less than 100 GB free, so the media search stands still', '1')])
+
+begin()
+(SCRATCH / 'library-mounted').unlink()
+run()
+check('no marker on the media disk: at once', hands(), [('No YouTube video is filed, because the media disk or its marker file is missing', '1')])
 
 begin()
 tdarr([('Transcode error', 0), ('Transcode error', 0)])
