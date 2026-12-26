@@ -43,4 +43,6 @@ done
 # The media search with Debian 12's Python 3.11, the Pi's.
 echo "== media-search-test under $(python3 --version)"
 python3 scripts/ci/media-search-test.py || { echo "FAILED: media-search-test" >&2; status=1; }
+echo "== media-check-test under $(python3 --version)"
+python3 scripts/ci/media-check-test.py || { echo "FAILED: media-check-test" >&2; status=1; }
 exit "$status"

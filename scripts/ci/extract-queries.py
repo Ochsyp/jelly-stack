@@ -32,7 +32,8 @@ def queries(path, datasource):
 def dashboard_queries(path, datasource):
     with open(path, encoding="utf-8") as f:
         doc = json.load(f)
-    for panel in doc.get("panels", []):
+    # A closed row holds its panels itself.
+    for panel in [q for p in doc.get("panels", []) for q in [p, *p.get("panels", [])]]:
         default = panel.get("datasource", {}).get("type")
         for target in panel.get("targets", []):
             kind = target.get("datasource", {}).get("type", default)

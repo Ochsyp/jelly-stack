@@ -55,7 +55,7 @@ x-thresholds:
   # `> x` bound, where surviving the comparison implies being above zero.
   # Used by: cron-error, container-error, container-critical, disk-space,
   # mount-missing, disk-forecast, cpu-critical, memory-critical, app-log-error,
-  # alloy-dropped, tunnel-config-changed, alerts-heartbeat.
+  # alloy-dropped, tunnel-config-changed, alerts-heartbeat, media-daily.
   above_0_over_5m: &above_0_over_5m
     refId: C
     relativeTimeRange:
@@ -158,8 +158,9 @@ x-thresholds:
           type: query
       refId: C
 
-  # above_0 over an hour, matching the crash-loop rule's `changes(...[1h])`.
-  # Used by: container-crashloop.
+  # above_0 over an hour, matching the crash-loop rule's `changes(...[1h])` and
+  # the hourly media check.
+  # Used by: container-crashloop, needs-a-hand, media-check-stale.
   above_0_over_1h: &above_0_over_1h
     refId: C
     relativeTimeRange:
@@ -183,8 +184,9 @@ x-thresholds:
       refId: C
 
   # above_0 over six hours, matching the `offset 6h` in the container-vanished
-  # query: the same span the rule compares today's containers against.
-  # Used by: container-vanished.
+  # query, the same span the rule compares today's containers against, and the
+  # longest gap between two media searches.
+  # Used by: container-vanished, media-search-stale.
   above_0_over_6h: &above_0_over_6h
     refId: C
     relativeTimeRange:
@@ -271,6 +273,10 @@ deleteRules:
   - orgId: 1
     # Replaced by jelly-stack-alloy-dropped, when Alloy took over from Promtail.
     uid: jelly-stack-promtail-dropped
+  - orgId: 1
+    # Replaced by jelly-stack-needs-a-hand: it counted log lines about a source,
+    # and one that pauses for some hours says nothing about the others.
+    uid: jelly-stack-indexer-failing
 
 
 # ==============================================================================
@@ -461,43 +467,6 @@ groups:
           severity: critical
         annotations:
           summary: "[{{ or $labels.container $labels.app }}] logged a fatal or critical line -- see the Jelly Stack logs dashboard"
-        notification_settings:
-          receiver: discord
-          mute_time_intervals:
-            - nightly-maintenance
-
-      # ------------------------------------------------------------------
-      # Indexer failing                                          [warning]
-      # ------------------------------------------------------------------
-      # The *arr apps report indexer trouble at warn, so the error rule above
-      # is blind to it and a dead indexer means no downloads while nothing
-      # pages. Jackett is left out on purpose: it logs the same failures at
-      # error level, so container-error already covers it.
-      - uid: jelly-stack-indexer-failing
-        title: Indexer failing
-        condition: C
-        data:
-          - refId: A
-            relativeTimeRange:
-              from: 300
-              to: 0
-            datasourceUid: loki
-            model:
-              # A long window carrying its own bound, unlike container-error's
-              # short one: these lines appear once per RSS sync, so a count over
-              # a couple of minutes sits at zero between syncs and would never
-              # hold `for` open. Four in an hour is a repeat failure, not a blip.
-              expr: 'sum by (container) (count_over_time({container=~"prowlarr|sonarr|radarr|bazarr"} |~ "No available indexers|Unable to connect to indexer|has been disabled" [1h])) > 3'
-              queryType: instant
-              refId: A
-          - *above_0_over_5m
-        noDataState: OK
-        execErrState: Alerting
-        for: 5m
-        labels:
-          severity: warning
-        annotations:
-          summary: "[{{ $labels.container }}] repeated indexer failures in the last hour -- searches may be returning nothing"
         notification_settings:
           receiver: discord
           mute_time_intervals:
@@ -910,6 +879,132 @@ groups:
             - nightly-maintenance
 
       # ------------------------------------------------------------------
+      # Something needs a hand                                   [warning]
+      # ------------------------------------------------------------------
+      # What the hourly media check found that does not end by itself: an app
+      # without a working source, a stuck import, a failed conversion, a full
+      # download disk. The check itself waits as long as each may last, so this
+      # rule adds no time of its own. One message, and one a day while it lasts.
+      - uid: jelly-stack-needs-a-hand
+        title: "Something needs a hand"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 3600
+              to: 0
+            datasourceUid: loki
+            model:
+              # 65 minutes hold one run always and two at times; the newest counts.
+              # The text is fixed for each kind, so a new count is no new alert.
+              expr: 'last_over_time({job="jelly-stack-cron", script="media-check"} |= "Needs a hand: " | regexp `Needs a hand: (?P<what>.+) \| count=(?P<count>[0-9]+)$` | unwrap count [65m]) by (what)'
+              queryType: instant
+              refId: A
+          - *above_0_over_1h
+        noDataState: OK
+        execErrState: KeepLast
+        for: 0m
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ $labels.what }} (count: {{ printf "%.0f" $values.A.Value }})'
+        notification_settings:
+          receiver: discord
+          repeat_interval: 23h
+
+      # ------------------------------------------------------------------
+      # Media: daily line                                           [info]
+      # ------------------------------------------------------------------
+      # What came in, what is missing and what waits, once a day at 08:00 host
+      # time. The media check writes the line; its text rides in a label. The
+      # daily check's contact point adds no mention and no resolve message.
+      - uid: jelly-stack-media-daily
+        title: "Media: daily line"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: loki
+            model:
+              # Ten minutes, so that one failed evaluation does not lose the line.
+              expr: 'sum by (line) (count_over_time({job="jelly-stack-cron", script="media-check"} |= " Daily: " | regexp ` Daily: (?P<line>.+)$` [10m]))'
+              queryType: instant
+              refId: A
+          - *above_0_over_5m
+        noDataState: OK
+        execErrState: KeepLast
+        for: 0m
+        labels:
+          severity: info
+        annotations:
+          summary: '{{ $labels.line }}'
+        notification_settings:
+          receiver: discord-heartbeat
+          repeat_interval: 23h
+
+      # ------------------------------------------------------------------
+      # Media check hasn't run recently                          [warning]
+      # ------------------------------------------------------------------
+      # No finished run for three hours, so nothing above can be trusted. The two
+      # hours of waiting also cover an install, before the first run of a host.
+      - uid: jelly-stack-media-check-stale
+        title: "Media check hasn't run recently"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 3600
+              to: 0
+            datasourceUid: loki
+            model:
+              # See jelly-stack-backup-stale for the absent_over_time shape.
+              expr: 'absent_over_time({job="jelly-stack-cron", script="media-check"} |= " State: " [65m])'
+              queryType: instant
+              refId: A
+          - *above_0_over_1h
+        noDataState: OK
+        execErrState: KeepLast
+        for: 2h
+        labels:
+          severity: warning
+        annotations:
+          summary: 'media-check.py has not finished a run for three hours -- it should run every hour, so problems of the media apps go unseen'
+        notification_settings:
+          receiver: discord
+
+      # ------------------------------------------------------------------
+      # Media search hasn't run recently                         [warning]
+      # ------------------------------------------------------------------
+      # Its longest gap is six hours, from 01:20 to 07:20. Seven hours without a
+      # finished run, and six more of waiting, are two runs missed.
+      - uid: jelly-stack-media-search-stale
+        title: "Media search hasn't run recently"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 21600
+              to: 0
+            datasourceUid: loki
+            model:
+              # See jelly-stack-backup-stale for the absent_over_time shape.
+              expr: 'absent_over_time({job="jelly-stack-cron", script="media-search"} |= "Run finished: " [7h])'
+              queryType: instant
+              refId: A
+          - *above_0_over_6h
+        noDataState: OK
+        execErrState: KeepLast
+        for: 6h
+        labels:
+          severity: warning
+        annotations:
+          summary: 'media-search.py has not finished a run for 13 hours -- it should run seven times a day'
+        notification_settings:
+          receiver: discord
+
+      # ------------------------------------------------------------------
       # Nightly backup hasn't succeeded recently                [critical]
       # ------------------------------------------------------------------
       # The 03:00 image backup has not logged a success line in 26 hours.
@@ -1311,7 +1406,7 @@ groups:
         labels:
           severity: info
         annotations:
-          summary: "Alerts reach Discord. The next daily check comes tomorrow at 07:00 UTC."
+          summary: "✅ Alerts reach Discord. The next daily check comes tomorrow at 07:00 UTC."
         notification_settings:
           receiver: discord-heartbeat
           # At most once a day, whatever holds it firing past its hour.

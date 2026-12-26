@@ -25,12 +25,13 @@ excluded by `.gitignore` and never leaves the host.
 | Every 5 minutes, at :01, :06 and so on | `mount-watchdog.sh`: restarts a container that sees the empty folder under a data mount instead of the disk, with an `[ERROR]` that pages |
 | Every 5 minutes, at :02, :07 and so on | `alert-path-watchdog.sh`: posts to Discord itself when Grafana, Prometheus or Loki stop answering, or Grafana's sends fail ([alerts.md](alerts.md)) |
 | 01:20, 07:20 and every 3 hours until 22:20 | `media-search.py`: wakes paused torrent sources, clears empty downloads and searches for what is missing; it only writes down what it would do until you switch it on ([below](#the-media-search)) |
+| Every hour, at :00 | `media-check.py`: only reads, and notes what needs a hand, the numbers of Grafana's home page and, at 08:00, the daily line ([below](#the-media-check)) |
 | Boot and Docker start | `docker-waits-for-mounts.service` holds Docker back until the media disk and the two loop images have mounted, or have failed to |
 | Boot and Docker restart | `update-firewall.service` writes the `DOCKER-USER` rules |
 | Boot | `update-release-recover.service` finishes or undoes an install a power cut stopped |
 
 **One lock.** The cron jobs that change something in Docker share
-`/var/lock/jelly-stack-docker.lock`; the alert path watchdog and the media search only ask Docker
+`/var/lock/jelly-stack-docker.lock`; the alert path watchdog and the two media jobs only ask Docker
 and do without. The
 05:07 and 06:00 jobs wait up to 30 minutes for it and log an `[ERROR]` when they give up. Every run
 of the firewall script, including the boot unit's, also serialises on
@@ -98,6 +99,30 @@ do. The log holds numbers and the names of sources, no titles.
 | `sudo /srv/jelly-stack/host/media-search.py --look` | Shows what a run would do now, and changes nothing |
 | `sudo /srv/jelly-stack/host/media-search.py --on` | From the next run on it works |
 | `sudo /srv/jelly-stack/host/media-search.py --off` | It only writes down again. Downloads that run go on |
+
+## The media check
+
+Sonarr, Radarr, Prowlarr and Tdarr show their problems on their own pages, where nobody looks every
+day. `host/media-check.py` reads them once an hour and changes nothing. What ends by itself is not
+reported, so each problem has its own time:
+
+| What needs a hand | After |
+|---|---|
+| An app has no torrent source that works | 2 hours |
+| A download cannot be imported | 2 hours |
+| The download disk has less than 100 GB free, so the media search stands still | 1 hour |
+| Tdarr could not convert a file | at once |
+| Files wait in Tdarr, and no conversion has ended | 24 hours, once you switch it on |
+
+Grafana makes one alert of these ([alerts.md](alerts.md)). At 08:00 the check also writes one line
+about the last day, which comes to Discord. Its log, `/var/log/media-check.log`, holds numbers and
+the names of sources, no titles.
+
+| Command | What it does |
+|---|---|
+| `sudo /srv/jelly-stack/host/media-check.py --look` | Shows what it sees now, with the daily line, and changes nothing |
+| `sudo /srv/jelly-stack/host/media-check.py --tdarr-on` | From now on it also reports a Tdarr that stands still |
+| `sudo /srv/jelly-stack/host/media-check.py --tdarr-off` | No longer, such as while files wait on purpose |
 
 ## The backup image
 
