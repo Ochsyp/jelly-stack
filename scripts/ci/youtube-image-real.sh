@@ -51,7 +51,7 @@ value() { sed -n "s/^$1=//p" "$S/stack/.env"; }
 chown -R "$(value PUID):$(value PGID)" "$S/mnt"
 
 # As an install recreates them: nothing is built.
-if ! stack pull -q "${SERVICES[@]}" || ! stack up -d --no-deps --no-build --pull never "${SERVICES[@]}"; then
+if ! stack pull -q --policy missing "${SERVICES[@]}" || ! stack up -d --no-deps --no-build --pull never "${SERVICES[@]}"; then
   fail 'the three containers start from the images docker-compose.yml names'
   finish
 fi

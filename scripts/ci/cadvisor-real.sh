@@ -50,7 +50,7 @@ for want in 'good true' 'bad false'; do
     --health-retries 1 "$IMAGE" sleep infinity > /dev/null || fail "the ${want% *} container starts"
 done
 echo "      image store: $(docker info -f '{{.Driver}} {{.DriverStatus}}')"
-if ! stack pull -q cadvisor || ! stack up -d --no-deps --pull never cadvisor; then
+if ! stack pull -q --policy missing cadvisor || ! stack up -d --no-deps --pull never cadvisor; then
   fail 'cAdvisor starts from the image docker-compose.yml names'
   finish
 fi

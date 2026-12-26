@@ -94,7 +94,7 @@ for network in networks.values():
 networks["monitoring"]["ipam"] = {"config": [{"subnet": "203.0.113.0/24"}]}
 json.dump({"services": services, "networks": networks}, open(sys.argv[2], "w"))
 PY
-if ! docker pull -q "$IMAGE" > /dev/null || ! stack up -d --pull never; then fail 'the stand-ins start'; finish; fi
+if ! bash "$ROOT/scripts/ci/pull-images.sh" "$IMAGE" || ! stack up -d --pull never; then fail 'the stand-ins start'; finish; fi
 
 # network_of NAME: the file of the container's network, or of the one outside for the name outside.
 network_of() {

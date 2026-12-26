@@ -183,7 +183,7 @@ sh .github/standard/bin/standard-check --local &&
 - that the updater takes each option the docs give it, and that a host script names each file under
   `/etc/jelly-stack` and `/var/lib/jelly-stack` that the docs name;
 - the firewall, updater, preflight, install, guards, container update, image pin, mount watchdog,
-  alert path watchdog and check-local skip harnesses;
+  alert path watchdog, image download and check-local skip harnesses;
 - Compose, promtool, Loki and actionlint, where they are on PATH;
 - with podman or Docker, the host scripts' harnesses once more in `ci/test`'s pinned Debian 12
   image, with mawk, the Pi's awk. The first run pulls that image.
@@ -204,8 +204,8 @@ CI runs three stages of this repository's own, beside the standard's checks:
   - inside Debian 12, the harnesses of the host scripts that use awk, with mawk, the awk the Pi
     runs.
 
-  Alloy runs from the image `docker-compose.yml` pins, the others at tags bumped by hand to match
-  the Pi; Compose and systemd-analyze are the runner's own.
+  Alloy runs from the image `docker-compose.yml` pins, the others at versions bumped by hand to
+  match the Pi, each with its digest; Compose and systemd-analyze are the runner's own.
 - **`ci/system`** runs the preflight, the mount watchdog and the container update on real Docker
   as root, in the runner's locale and under en_US.UTF-8, on amd64. It also starts youtube-manager,
   its worker and the token provider from their pinned images, cAdvisor, whose metrics it checks, and
@@ -215,6 +215,11 @@ CI runs three stages of this repository's own, beside the standard's checks:
   Jellyfin moves from root to a normal user and back, as [docs/setup.md](docs/setup.md#jellyfins-user)
   says. Prowlarr runs with the files of `indexer-definitions/` against made-up sources
   (`scripts/ci/indexer-definitions-fake.py`).
+
+`ci/test` and `ci/system` first pull every image their tests need (`scripts/ci/pull-images.sh`):
+from Google's public mirror of Docker Hub, then from Docker Hub, with four tries over some minutes.
+If an image cannot be had, the stage ends there with one line that names it. Start the job again
+later.
 
 `ci/test` and `ci/system` install files as root and start containers, so they refuse to run
 outside GitHub Actions. All three also run every Monday (`CI_WEEKLY=yes`).
