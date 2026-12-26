@@ -44,7 +44,7 @@ finish() {
 }
 cleanup() {
   docker rm -f squid jellyfin "$USER_C" > /dev/null 2>&1
-  docker image rm "$PIN" "$OLD" "$USED" "$TAGGED" "$OTHER" "$LOCAL" > /dev/null 2>&1
+  docker image rm "$LOCAL" > /dev/null 2>&1
   rm -rf -- "$S"
 }
 trap cleanup EXIT
@@ -71,7 +71,8 @@ sed -e "s|\"/var/log/update-containers.log\"|\"$LOG\"|; s|^cd /srv/jelly-stack\$
 for line in "LOGFILE=\"$LOG\"" "cd \"$S/stack\"" "TRANSACTION=\"$S/transaction\"" '  sleep 0'; do
   grep -qxF -- "$line" "$S/update-containers.sh" || fail "host/update-containers.sh has no line to point at the scratch folder: $line"
 done
-for image in "$OLD" "$USED" "$TAGGED" "$OTHER"; do docker pull -q "$image" > /dev/null || fail "docker pull $image"; done
+# The updater removed two of them if this ran before.
+bash "$ROOT/scripts/ci/pull-images.sh" "$PIN" "$OLD" "$USED" "$TAGGED" "$OTHER" || fail 'the images are here'
 docker tag "$TAGGED" "$LOCAL" || fail 'docker tag'
 docker run -d --init --name "$USER_C" --network none "$USED" sleep infinity > /dev/null || fail 'docker run'
 echo "      image store: $(docker info -f '{{.Driver}} {{.DriverStatus}}')"

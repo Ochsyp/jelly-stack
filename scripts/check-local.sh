@@ -5,7 +5,7 @@
 #
 # Runs every config check that needs no CI runner: shell syntax, JSON, cross-file
 # consistency, the firewall, updater, preflight, install, guards, container update, image pin,
-# mount watchdog, alert path watchdog, media search, subtitle check and check-local
+# mount watchdog, alert path watchdog, image download, media search, subtitle check and check-local
 # skip harnesses, plus ShellCheck, yamllint, Compose, promtool, Loki and actionlint when they are
 # on PATH. With podman or Docker, the host scripts' harnesses also run in ci/test's pinned Debian
 # 12 image with mawk, the Pi's awk; under GitHub Actions ci/test runs them instead. CI's ci/lint
@@ -80,6 +80,8 @@ check "image pin harness" bash scripts/ci/check-image-pin-test.sh
 check "mount watchdog harness" bash scripts/ci/mount-watchdog-test.sh
 # The dead-man against stub Docker, curl and clock: when it posts to Discord, and never the webhook.
 check "alert path watchdog harness" bash scripts/ci/alert-path-watchdog-test.sh
+# How CI gets its images: the mirror, the tries, and the one line when an image cannot be had.
+check "image download harness" bash scripts/ci/pull-images-test.sh
 # The media search against stand-ins for Prowlarr, Sonarr and Radarr that refuse as the real ones do.
 check "media search harness" python3 scripts/ci/media-search-test.py
 # The subtitle check on a made-up library, with a stand-in for Docker that plays its sound.
