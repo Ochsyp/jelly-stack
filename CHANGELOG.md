@@ -13,6 +13,9 @@ names it under `### Migration`.
 - The media search can also look for better versions of what is below the target quality, inside
   its 20 searches a day. It is off after the install: `media-search.py --look` shows what it would
   do, and `--better-on` switches it on ([docs/host.md](docs/host.md#the-media-search)).
+- `host/picture-check.py` finds episodes and films without sound, with wrong colours or with far too
+  little data, and fetches a better file. It is off after the install: `--look` shows what it would
+  do, and `--trial 5` tries it with five episodes ([docs/host.md](docs/host.md#the-picture-check)).
 
 ### Changed
 

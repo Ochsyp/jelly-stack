@@ -89,6 +89,8 @@ check "dashboard download harness" bash scripts/ci/fetch-dashboards-test.sh
 # The media search against stand-ins for Prowlarr, Sonarr and Radarr that refuse as the real ones do.
 check "media search harness" python3 scripts/ci/media-search-test.py
 check "media check harness" python3 scripts/ci/media-check-test.py
+# The picture check on a made-up library, with stand-ins for the same apps and their databases.
+check "picture check harness" python3 scripts/ci/picture-check-test.py
 # The subtitle check on a made-up library, with a stand-in for Docker that plays its sound.
 check "subtitle check harness" python3 scripts/ci/subtitle-check-test.py
 # How this script records the tools it could not find.

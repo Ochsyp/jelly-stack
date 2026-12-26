@@ -119,7 +119,7 @@ job.now = clock.now
 job.media.address = lambda app: 'http://127.0.0.1:%d' % ports[app]
 job.media.key = lambda app: KEYS[app]
 job.LOGFILE, job.STATEDIR = str(SCRATCH / 'log'), str(SCRATCH / 'state')
-job.VERSION = str(SCRATCH / 'VERSION')
+job.VERSION, job.PICTURES = str(SCRATCH / 'VERSION'), str(SCRATCH / 'pictures')
 job.LOCKFILE, job.TRANSACTION, job.TDARR_DB = str(SCRATCH / 'lock'), str(SCRATCH / 'transaction'), str(SCRATCH / 'tdarr.db')
 
 
@@ -208,6 +208,22 @@ run()
 check('a second run at 08:00: not again', 'Daily:' in run.text, False)
 run(hours=24)
 check('the next day again', run.text.count('Daily:'), 1)
+
+(SCRATCH / 'pictures').mkdir()
+begin('2030-01-07 08:00')
+(SCRATCH / 'pictures/state.json').write_text(json.dumps({'poor': 214, 'items': {'a': {'better': '2030-01-06T09:00:00'}, 'b': {'better': '2030-01-06T07:00:00'}, 'c': {}}}))
+run()
+check('the picture check is off: not in the daily line', 'Daily:' in run.text and 'ictures' not in run.text)
+for name in ('on', 'trial'):
+    (SCRATCH / 'pictures' / name).touch()
+    run(hours=24 if name == 'trial' else 0, *['--look'])
+    check('the picture check is %s: one part of the daily line' % name, re.findall(r'Poor pictures: [^.]*\.', run.text), ['Poor pictures: 214 left, %d replaced.' % (name == 'on')])
+    (SCRATCH / 'pictures' / name).unlink()
+(SCRATCH / 'pictures/on').touch()
+(SCRATCH / 'pictures/state.json').write_text('{"poor')
+run('--look')
+check('its state cannot be read: the daily line comes without it', 'Daily:' in run.text and 'ictures' not in run.text)
+shutil.rmtree(SCRATCH / 'pictures')
 
 begin('2030-01-07 08:00')
 world.down = {'prowlarr', 'sonarr', 'radarr'}

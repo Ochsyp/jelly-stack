@@ -25,6 +25,7 @@ excluded by `.gitignore` and never leaves the host.
 | Every 5 minutes, at :01, :06 and so on | `mount-watchdog.sh`: restarts a container that sees the empty folder under a data mount instead of the disk, with an `[ERROR]` that pages |
 | Every 5 minutes, at :02, :07 and so on | `alert-path-watchdog.sh`: posts to Discord itself when Grafana, Prometheus or Loki stop answering, or Grafana's sends fail ([alerts.md](alerts.md)) |
 | 01:20, 07:20 and every 3 hours until 22:20 | `media-search.py`: wakes paused torrent sources, clears empty downloads, searches for what is missing and for better versions; until you switch it on, it only writes ([below](#the-media-search)) |
+| 01:50, 07:50 and every 3 hours until 22:50 | `picture-check.py`: finds films without sound, with wrong colours or with far too little data, and fetches better ones; until you switch it on, it only writes ([below](#the-picture-check)) |
 | Every hour, at :00 | `media-check.py`: only reads, and notes what needs a hand, the numbers of Grafana's home page and, at 08:00, the daily line ([below](#the-media-check)) |
 | 23:00 until 02:30 at the latest | `subtitle-check.py`: finds subtitle files that do not fit the film and lists them ([below](#the-subtitle-check)) |
 | Boot and Docker start | `docker-waits-for-mounts.service` holds Docker back until the media disk and the two loop images have mounted, or have failed to |
@@ -32,10 +33,10 @@ excluded by `.gitignore` and never leaves the host.
 | Boot | `update-release-recover.service` finishes or undoes an install a power cut stopped |
 
 **One lock.** The cron jobs that change something in Docker share
-`/var/lock/jelly-stack-docker.lock`; the alert path watchdog, the two media jobs and the subtitle
-check change nothing in Docker and do without. The 05:07 and 06:00 jobs wait up to 30 minutes for it
-and log an `[ERROR]` when they give up. Every run of the firewall script, including the boot unit's,
-also serialises on `/run/jelly-stack-firewall.lock`.
+`/var/lock/jelly-stack-docker.lock`. The alert path watchdog, the two media jobs, the picture check
+and the subtitle check change nothing in Docker and do without. The 05:07 and 06:00 jobs wait up to
+30 minutes for the lock and log an `[ERROR]` when they give up. Every run of the firewall script,
+including the boot unit's, also serialises on `/run/jelly-stack-firewall.lock`.
 
 ## Cron, units and fstab
 
@@ -134,6 +135,61 @@ the names of sources, no titles.
 | `sudo /srv/jelly-stack/host/media-check.py --look` | Shows what it sees now, with the daily line, and changes nothing |
 | `sudo /srv/jelly-stack/host/media-check.py --tdarr-on` | From now on it also reports a Tdarr that stands still |
 | `sudo /srv/jelly-stack/host/media-check.py --tdarr-off` | No longer, such as while files wait on purpose |
+
+## The picture check
+
+`host/picture-check.py` looks for episodes and films with one of these faults, and fetches a better
+file. The worst come first:
+
+| Fault | How it is found |
+|---|---|
+| Broken | The file has no sound at all, or Tdarr's last job for it ended with `BROKEN:` |
+| Grey | It has the marks of HDR, but only 8 bit |
+| Green | Black lies below what a normal picture has. It is listed, and replaced only when you say so |
+| Your own word | It stands in `Review/looks-bad.txt` on the media disk, one a line: `Title S01E02` or `Title (2001)` |
+| Too little data | 1080p below 0.03 bits per pixel, which is about 1.5 Mbit/s |
+
+It leaves out extras and videos, because no app can search for them.
+
+**What it does with a hit:**
+
+1. **It asks Sonarr or Radarr for the releases.** Where several episodes of a season are poor, one
+   search covers them all.
+2. **It takes one only when it is clearly better.** The app itself must allow it. It needs at least
+   half as much data again as the file has, and more than the limit above. For a broken file any
+   release the app allows will do.
+3. **The app replaces the file.** The old one goes into the app's recycle bin, and only when the new
+   one is in. Without a recycle bin the job does not start.
+4. **It looks at the new file.** With less data than promised, or without sound, it blocks that
+   release and takes another one. After three tries the file is only listed. When a search finds
+   nothing better, that is a try too, and the next one comes 30 days later.
+
+A file that Tdarr's present flow made is judged by its download, because a quiet film may need little
+data.
+
+**Its limits:**
+
+- it shares the 20 searches a day of [the media search](#the-media-search), comes after what is
+  missing, starts 3 in one run, and leaves 5 of the 20;
+- it holds back when the media search does: with 20 downloads waiting, no source that works, or a
+  download disk that is nearly full;
+- a file must have been seen unchanged for 20 hours, and Tdarr must not be working on it.
+
+**What it writes:** the list `Review/pictures.txt` on the media disk names the green pictures, the
+files on their way, the replaced ones and those it gave up. The log, `/var/log/picture-check.log`,
+holds numbers only. Once it is on, the daily line says how many poor pictures are left.
+
+| Command | What it does |
+|---|---|
+| `sudo /srv/jelly-stack/host/picture-check.py --look` | Shows what a run would do now, and changes nothing |
+| `sudo /srv/jelly-stack/host/picture-check.py --status` | Shows how many of each fault there are, and the list |
+| `sudo /srv/jelly-stack/host/picture-check.py --trial 5` | It works for five episodes in all, and for nothing else |
+| `sudo /srv/jelly-stack/host/picture-check.py --on` | From the next run on it works for everything |
+| `sudo /srv/jelly-stack/host/picture-check.py --off` | It only writes down again. Downloads that run go on |
+| `sudo /srv/jelly-stack/host/picture-check.py --back` | Switches it off, stops its downloads, and puts the old files back that are still in a recycle bin |
+
+**After `--back`** the files that came back are left alone, also when you switch it on again. To have
+one replaced after all, use the app's own search.
 
 ## The subtitle check
 
