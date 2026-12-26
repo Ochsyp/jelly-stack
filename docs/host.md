@@ -24,7 +24,7 @@ excluded by `.gitignore` and never leaves the host.
 | Every 5 minutes | `pihole-exporter-watchdog.sh` and the cron heartbeat |
 | Every 5 minutes, at :01, :06 and so on | `mount-watchdog.sh`: restarts a container that sees the empty folder under a data mount instead of the disk, with an `[ERROR]` that pages |
 | Every 5 minutes, at :02, :07 and so on | `alert-path-watchdog.sh`: posts to Discord itself when Grafana, Prometheus or Loki stop answering, or Grafana's sends fail ([alerts.md](alerts.md)) |
-| 01:20, 07:20 and every 3 hours until 22:20 | `media-search.py`: wakes paused torrent sources, clears empty downloads and searches for what is missing; it only writes down what it would do until you switch it on ([below](#the-media-search)) |
+| 01:20, 07:20 and every 3 hours until 22:20 | `media-search.py`: wakes paused torrent sources, clears empty downloads, searches for what is missing and for better versions; until you switch it on, it only writes ([below](#the-media-search)) |
 | Every hour, at :00 | `media-check.py`: only reads, and notes what needs a hand, the numbers of Grafana's home page and, at 08:00, the daily line ([below](#the-media-check)) |
 | 23:00 until 02:30 at the latest | `subtitle-check.py`: finds subtitle files that do not fit the film and lists them ([below](#the-subtitle-check)) |
 | Boot and Docker start | `docker-waits-for-mounts.service` holds Docker back until the media disk and the two loop images have mounted, or have failed to |
@@ -70,21 +70,26 @@ runs is tracked with its executable bit, and that every host log has an Alloy ta
 ## The media search
 
 Sonarr and Radarr take new releases by themselves. They do not look again for what they once missed,
-and a source they paused after failures can stay paused for days. `host/media-search.py` does three
+and a source they paused after failures can stay paused for days. `host/media-search.py` does four
 things about that, in this order:
 
 1. **Paused sources:** it tests each one, first in Prowlarr, then in Sonarr or Radarr where the app
-   paused it too. A good test ends the pause at once.
+   paused it too. A good test ends the pause at once. A source whose pause ran out is tested as well,
+   before any search, because its next failure would start the next long pause.
 2. **Downloads of 0 bytes:** they held only programs, which qBittorrent leaves out. Three hours after
    it first saw one, it removes it, blocks that release and lets the app search again.
 3. **Missing episodes and films:** once a week, from Sunday on, it searches for each season, episode
    and film that is missing. It does so once more when a paused source works again, at most once a day.
+4. **Better versions:** it searches for what is below the target quality of its profile, each once in
+   30 days. Where every file of a season is below, one search covers the season; elsewhere each
+   episode has its own. This part has a switch of its own.
 
 The first round starts with the first run after you switch it on.
 
 **Its limits:**
 
-- 20 searches a day for everything together, 3 for missing items in one run;
+- 20 searches a day for everything together, and 3 in one run for missing items and better versions;
+- better versions come last, and leave 5 of the 20 searches for the rest of the day;
 - 8 tests a day of one source in one app;
 - no search while 20 downloads wait in that app, no source works, or less than 100 GB would stay
   free on the download disk;
@@ -94,11 +99,17 @@ The first round starts with the first run after you switch it on.
 **After the install it changes nothing.** It writes into `/var/log/media-search.log` what it would
 do. The log holds numbers and the names of sources, no titles.
 
+**A better version replaces the file.** Sonarr and Radarr move the old one into their recycle bin, if
+one is set, and Tdarr converts the new one like any other. So switch this part on only when Tdarr
+keeps up with new files.
+
 | Command | What it does |
 |---|---|
 | `sudo /srv/jelly-stack/host/media-search.py --look` | Shows what a run would do now, and changes nothing |
 | `sudo /srv/jelly-stack/host/media-search.py --on` | From the next run on it works |
 | `sudo /srv/jelly-stack/host/media-search.py --off` | It only writes down again. Downloads that run go on |
+| `sudo /srv/jelly-stack/host/media-search.py --better-on` | From the next run on it also searches for better versions |
+| `sudo /srv/jelly-stack/host/media-search.py --better-off` | It no longer does. Downloads that run go on |
 
 ## The media check
 
