@@ -24,9 +24,9 @@
     {
       "id": 29,
       "type": "alertlist",
-      "title": "Needs a hand now",
-      "description": "Every alert that fires now. An empty list is good news. The daily messages are left out.",
-      "gridPos": { "h": 5, "w": 16, "x": 0, "y": 1 },
+      "title": "Alerts now",
+      "description": "Every alert that fires now, except the daily messages. An empty list is good news.",
+      "gridPos": { "h": 5, "w": 10, "x": 0, "y": 1 },
       "options": {
         "viewMode": "list",
         "groupMode": "default",
@@ -37,7 +37,7 @@
         "alertName": "",
         "alertInstanceLabelFilter": "{severity!=\"info\"}",
         "datasource": "-- Grafana --",
-        "showInstances": true,
+        "showInstances": false,
         "stateFilter": {
           "firing": true,
           "pending": false,
@@ -49,44 +49,51 @@
       }
     },
     {
+      "id": 44,
+      "type": "stat",
+      "title": "Media apps",
+      "description": "What the hourly media check says needs a hand, and how often.",
+      "datasource": { "type": "loki", "uid": "loki" },
+      "gridPos": { "h": 5, "w": 10, "x": 10, "y": 1 },
+      "targets": [
+        {
+          "expr": "last_over_time({job=\"jelly-stack-cron\", script=\"media-check\"} |= \"Needs a hand: \" | regexp `Needs a hand: (?P<what>.+) \\| count=(?P<count>[0-9]+)` | unwrap count [65m]) by (what)",
+          "queryType": "range",
+          "refId": "A",
+          "legendFormat": "{{what}}"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": ["lastNotNull"],
+          "fields": ""
+        },
+        "colorMode": "none",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "horizontal"
+      },
+      "fieldConfig": {
+        "defaults": { "noValue": "Nothing needs a hand" },
+        "overrides": []
+      },
+      "timeFrom": "5m",
+      "hideTimeOverride": true,
+      "interval": "1m"
+    },
+    {
       "id": 2,
       "type": "stat",
       "title": "Services Down",
       "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "gridPos": { "h": 5, "w": 4, "x": 16, "y": 1 },
+      "gridPos": { "h": 5, "w": 4, "x": 20, "y": 1 },
       "targets": [
         { "expr": "count(up == 0) + count(probe_success == 0)", "refId": "A", "instant": true }
       ],
       "fieldConfig": {
         "defaults": {
           "noValue": "0",
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              { "color": "green", "value": null },
-              { "color": "red", "value": 1 }
-            ]
-          }
-        },
-        "overrides": []
-      }
-    },
-    {
-      "id": 27,
-      "type": "stat",
-      "title": "Alert sends failed, 24 h",
-      "description": "Sends to Discord that failed in the last 24 hours. A test send from the contact point page is not counted: it shows its error on the page.",
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "gridPos": { "h": 5, "w": 4, "x": 20, "y": 1 },
-      "targets": [
-        {
-          "expr": "round((sum(increase(grafana_alerting_notifications_failed_total[24h]) and grafana_alerting_notifications_failed_total offset 24h) or vector(0)) + (sum(grafana_alerting_notifications_failed_total unless grafana_alerting_notifications_failed_total offset 24h) or vector(0)))",
-          "instant": true,
-          "refId": "A"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
           "thresholds": {
             "mode": "absolute",
             "steps": [
@@ -116,13 +123,13 @@
       "targets": [
         {
           "expr": "last_over_time({job=\"jelly-stack-cron\", script=\"media-check\"} |= \" State: \" |= \" missing_episodes=\" | regexp ` missing_episodes=(?P<n>[0-9]+)` | unwrap n [3h]) by (script)",
-          "queryType": "instant",
+          "queryType": "range",
           "refId": "A",
           "legendFormat": "Episodes"
         },
         {
           "expr": "last_over_time({job=\"jelly-stack-cron\", script=\"media-check\"} |= \" State: \" |= \" missing_films=\" | regexp ` missing_films=(?P<n>[0-9]+)` | unwrap n [3h]) by (script)",
-          "queryType": "instant",
+          "queryType": "range",
           "refId": "B",
           "legendFormat": "Films"
         }
@@ -140,7 +147,10 @@
       "fieldConfig": {
         "defaults": { "noValue": "Not known" },
         "overrides": []
-      }
+      },
+      "timeFrom": "5m",
+      "hideTimeOverride": true,
+      "interval": "1m"
     },
     {
       "id": 31,
@@ -152,13 +162,13 @@
       "targets": [
         {
           "expr": "last_over_time({job=\"jelly-stack-cron\", script=\"media-check\"} |= \" State: \" |= \" new_episodes=\" | regexp ` new_episodes=(?P<n>[0-9]+)` | unwrap n [3h]) by (script)",
-          "queryType": "instant",
+          "queryType": "range",
           "refId": "A",
           "legendFormat": "Episodes"
         },
         {
           "expr": "last_over_time({job=\"jelly-stack-cron\", script=\"media-check\"} |= \" State: \" |= \" new_films=\" | regexp ` new_films=(?P<n>[0-9]+)` | unwrap n [3h]) by (script)",
-          "queryType": "instant",
+          "queryType": "range",
           "refId": "B",
           "legendFormat": "Films"
         }
@@ -176,7 +186,10 @@
       "fieldConfig": {
         "defaults": { "noValue": "Not known" },
         "overrides": []
-      }
+      },
+      "timeFrom": "5m",
+      "hideTimeOverride": true,
+      "interval": "1m"
     },
     {
       "id": 32,
@@ -188,7 +201,7 @@
       "targets": [
         {
           "expr": "max by (source) (last_over_time({job=\"jelly-stack-cron\", script=\"media-check\"} |= \" Source: \" | regexp ` Source: (?P<source>.+) \\| paused_hours=(?P<hours>[0-9]+)` | unwrap hours [65m]) by (source)) > 0",
-          "queryType": "instant",
+          "queryType": "range",
           "refId": "A",
           "legendFormat": "{{source}}"
         }
@@ -201,12 +214,16 @@
         },
         "colorMode": "none",
         "graphMode": "none",
-        "textMode": "value_and_name"
+        "textMode": "value_and_name",
+        "orientation": "horizontal"
       },
       "fieldConfig": {
         "defaults": { "noValue": "None", "unit": "h" },
         "overrides": []
-      }
+      },
+      "timeFrom": "5m",
+      "hideTimeOverride": true,
+      "interval": "1m"
     },
     {
       "id": 33,
@@ -218,19 +235,19 @@
       "targets": [
         {
           "expr": "last_over_time({job=\"jelly-stack-cron\", script=\"media-check\"} |= \" State: \" |= \" tdarr_waiting=\" | regexp ` tdarr_waiting=(?P<n>[0-9]+)` | unwrap n [3h]) by (script)",
-          "queryType": "instant",
+          "queryType": "range",
           "refId": "A",
           "legendFormat": "Waiting"
         },
         {
           "expr": "last_over_time({job=\"jelly-stack-cron\", script=\"media-check\"} |= \" State: \" |= \" tdarr_done=\" | regexp ` tdarr_done=(?P<n>[0-9]+)` | unwrap n [3h]) by (script)",
-          "queryType": "instant",
+          "queryType": "range",
           "refId": "B",
           "legendFormat": "Done"
         },
         {
           "expr": "last_over_time({job=\"jelly-stack-cron\", script=\"media-check\"} |= \" State: \" |= \" tdarr_failed=\" | regexp ` tdarr_failed=(?P<n>[0-9]+)` | unwrap n [3h]) by (script)",
-          "queryType": "instant",
+          "queryType": "range",
           "refId": "C",
           "legendFormat": "Failed"
         }
@@ -271,7 +288,10 @@
             ]
           }
         ]
-      }
+      },
+      "timeFrom": "5m",
+      "hideTimeOverride": true,
+      "interval": "1m"
     },
     {
       "id": 38,
@@ -287,7 +307,7 @@
       "title": "Last backup",
       "description": "When the last image backup finished. It runs at 03:00.",
       "datasource": { "type": "loki", "uid": "loki" },
-      "gridPos": { "h": 3, "w": 6, "x": 0, "y": 12 },
+      "gridPos": { "h": 3, "w": 5, "x": 0, "y": 12 },
       "timeFrom": "2d",
       "targets": [
         {
@@ -309,7 +329,8 @@
       "fieldConfig": {
         "defaults": { "unit": "dateTimeFromNow", "noValue": "None in 2 days" },
         "overrides": []
-      }
+      },
+      "hideTimeOverride": true
     },
     {
       "id": 35,
@@ -317,7 +338,7 @@
       "title": "Last container update",
       "description": "When the last container update finished. It runs at 05:07.",
       "datasource": { "type": "loki", "uid": "loki" },
-      "gridPos": { "h": 3, "w": 6, "x": 6, "y": 12 },
+      "gridPos": { "h": 3, "w": 5, "x": 5, "y": 12 },
       "timeFrom": "2d",
       "targets": [
         {
@@ -339,7 +360,8 @@
       "fieldConfig": {
         "defaults": { "unit": "dateTimeFromNow", "noValue": "None in 2 days" },
         "overrides": []
-      }
+      },
+      "hideTimeOverride": true
     },
     {
       "id": 36,
@@ -347,11 +369,11 @@
       "title": "Release",
       "description": "The installed release, as the check at 04:57 saw it. A release installed by day shows from the next night on.",
       "datasource": { "type": "loki", "uid": "loki" },
-      "gridPos": { "h": 3, "w": 6, "x": 12, "y": 12 },
+      "gridPos": { "h": 3, "w": 4, "x": 10, "y": 12 },
       "targets": [
         {
           "expr": "topk(1, max_over_time({job=\"jelly-stack-cron\", script=\"update-release\"} |= \"Release check complete: \" | regexp `jelly-stack (?P<release>v[0-9.]+) installed` | label_format at=`{{ __timestamp__ | unixEpoch }}` | unwrap at [50h]) by (release))",
-          "queryType": "instant",
+          "queryType": "range",
           "refId": "A",
           "legendFormat": "{{release}}"
         }
@@ -369,7 +391,10 @@
       "fieldConfig": {
         "defaults": { "noValue": "Not known" },
         "overrides": []
-      }
+      },
+      "timeFrom": "5m",
+      "hideTimeOverride": true,
+      "interval": "1m"
     },
     {
       "id": 28,
@@ -377,7 +402,7 @@
       "title": "Last daily check sent",
       "description": "When the daily check last fired, from Grafana's alert state history in Loki. It fires every day at 07:00 UTC; a send that failed shows in the panel beside this one.",
       "datasource": { "type": "loki", "uid": "loki" },
-      "gridPos": { "h": 3, "w": 6, "x": 18, "y": 12 },
+      "gridPos": { "h": 3, "w": 5, "x": 14, "y": 12 },
       "timeFrom": "2d",
       "targets": [
         {
@@ -398,6 +423,34 @@
       },
       "fieldConfig": {
         "defaults": { "unit": "dateTimeFromNow", "noValue": "None in 2 days" },
+        "overrides": []
+      },
+      "hideTimeOverride": true
+    },
+    {
+      "id": 27,
+      "type": "stat",
+      "title": "Alert sends failed, 24 h",
+      "description": "Sends to Discord that failed in the last 24 hours. A test send from the contact point page is not counted: it shows its error on the page.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 3, "w": 5, "x": 19, "y": 12 },
+      "targets": [
+        {
+          "expr": "round((sum(increase(grafana_alerting_notifications_failed_total[24h]) and grafana_alerting_notifications_failed_total offset 24h) or vector(0)) + (sum(grafana_alerting_notifications_failed_total unless grafana_alerting_notifications_failed_total offset 24h) or vector(0)))",
+          "instant": true,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "red", "value": 1 }
+            ]
+          }
+        },
         "overrides": []
       }
     },
@@ -441,7 +494,8 @@
           "thresholds": {
             "mode": "absolute",
             "steps": [
-              { "color": "red", "value": null },
+              { "color": "text", "value": null },
+              { "color": "red", "value": 0 },
               { "color": "text", "value": 100000000000 }
             ]
           }

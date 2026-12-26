@@ -277,11 +277,12 @@ for p in json.load(open(sys.argv[1], encoding="utf-8"))["panels"]:
             continue
         url = sys.argv[2] + "/loki/api/v1/query?" + urllib.parse.urlencode({"query": t["expr"]})
         found = json.load(urllib.request.urlopen(url))["data"]["result"]
-        labels = [" ".join(v for k, v in r["metric"].items() if k in ("source", "release")) for r in found]
+        labels = [" ".join(v for k, v in r["metric"].items() if k in ("source", "release", "what")) for r in found]
         values = ["" if "release" in r["metric"] else r["value"][1] for r in found]
         print(p["title"] + ": " + ", ".join(" ".join(x).strip() for x in zip(values, labels)))' "$DASHBOARD" "$LOKI_URL")" \
   || die "a query of the home page failed"
-[[ "$PANELS" == "Missing: 22
+[[ "$PANELS" == "Media apps: 2 Sonarr cannot import a download
+Missing: 22
 Missing: 1
 New since yesterday: 3
 New since yesterday: 0
