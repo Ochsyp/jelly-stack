@@ -60,7 +60,8 @@
           "expr": "last_over_time({job=\"jelly-stack-cron\", script=\"media-check\"} |= \"Needs a hand: \" | regexp `Needs a hand: (?P<what>.+) \\| count=(?P<count>[0-9]+)` | unwrap count [65m]) by (what)",
           "queryType": "range",
           "refId": "A",
-          "legendFormat": "{{what}}"
+          "legendFormat": "{{what}}",
+          "step": "1m"
         }
       ],
       "options": {
@@ -72,7 +73,8 @@
         "colorMode": "none",
         "graphMode": "none",
         "textMode": "value_and_name",
-        "orientation": "horizontal"
+        "orientation": "horizontal",
+        "text": { "titleSize": 18, "valueSize": 26 }
       },
       "fieldConfig": {
         "defaults": { "noValue": "Nothing needs a hand" },
@@ -125,13 +127,15 @@
           "expr": "last_over_time({job=\"jelly-stack-cron\", script=\"media-check\"} |= \" State: \" |= \" missing_episodes=\" | regexp ` missing_episodes=(?P<n>[0-9]+)` | unwrap n [3h]) by (script)",
           "queryType": "range",
           "refId": "A",
-          "legendFormat": "Episodes"
+          "legendFormat": "Episodes",
+          "step": "1m"
         },
         {
           "expr": "last_over_time({job=\"jelly-stack-cron\", script=\"media-check\"} |= \" State: \" |= \" missing_films=\" | regexp ` missing_films=(?P<n>[0-9]+)` | unwrap n [3h]) by (script)",
           "queryType": "range",
           "refId": "B",
-          "legendFormat": "Films"
+          "legendFormat": "Films",
+          "step": "1m"
         }
       ],
       "options": {
@@ -164,13 +168,15 @@
           "expr": "last_over_time({job=\"jelly-stack-cron\", script=\"media-check\"} |= \" State: \" |= \" new_episodes=\" | regexp ` new_episodes=(?P<n>[0-9]+)` | unwrap n [3h]) by (script)",
           "queryType": "range",
           "refId": "A",
-          "legendFormat": "Episodes"
+          "legendFormat": "Episodes",
+          "step": "1m"
         },
         {
           "expr": "last_over_time({job=\"jelly-stack-cron\", script=\"media-check\"} |= \" State: \" |= \" new_films=\" | regexp ` new_films=(?P<n>[0-9]+)` | unwrap n [3h]) by (script)",
           "queryType": "range",
           "refId": "B",
-          "legendFormat": "Films"
+          "legendFormat": "Films",
+          "step": "1m"
         }
       ],
       "options": {
@@ -203,7 +209,8 @@
           "expr": "max by (source) (last_over_time({job=\"jelly-stack-cron\", script=\"media-check\"} |= \" Source: \" | regexp ` Source: (?P<source>.+) \\| paused_hours=(?P<hours>[0-9]+)` | unwrap hours [65m]) by (source)) > 0",
           "queryType": "range",
           "refId": "A",
-          "legendFormat": "{{source}}"
+          "legendFormat": "{{source}}",
+          "step": "1m"
         }
       ],
       "options": {
@@ -215,7 +222,8 @@
         "colorMode": "none",
         "graphMode": "none",
         "textMode": "value_and_name",
-        "orientation": "horizontal"
+        "orientation": "horizontal",
+        "text": { "titleSize": 18, "valueSize": 26 }
       },
       "fieldConfig": {
         "defaults": { "noValue": "None", "unit": "h" },
@@ -237,19 +245,22 @@
           "expr": "last_over_time({job=\"jelly-stack-cron\", script=\"media-check\"} |= \" State: \" |= \" tdarr_waiting=\" | regexp ` tdarr_waiting=(?P<n>[0-9]+)` | unwrap n [3h]) by (script)",
           "queryType": "range",
           "refId": "A",
-          "legendFormat": "Waiting"
+          "legendFormat": "Waiting",
+          "step": "1m"
         },
         {
           "expr": "last_over_time({job=\"jelly-stack-cron\", script=\"media-check\"} |= \" State: \" |= \" tdarr_done=\" | regexp ` tdarr_done=(?P<n>[0-9]+)` | unwrap n [3h]) by (script)",
           "queryType": "range",
           "refId": "B",
-          "legendFormat": "Done"
+          "legendFormat": "Done",
+          "step": "1m"
         },
         {
           "expr": "last_over_time({job=\"jelly-stack-cron\", script=\"media-check\"} |= \" State: \" |= \" tdarr_failed=\" | regexp ` tdarr_failed=(?P<n>[0-9]+)` | unwrap n [3h]) by (script)",
           "queryType": "range",
           "refId": "C",
-          "legendFormat": "Failed"
+          "legendFormat": "Failed",
+          "step": "1m"
         }
       ],
       "options": {
@@ -375,7 +386,8 @@
           "expr": "topk(1, max_over_time({job=\"jelly-stack-cron\", script=\"update-release\"} |= \"Release check complete: \" | regexp `jelly-stack (?P<release>v[0-9.]+) installed` | label_format at=`{{ __timestamp__ | unixEpoch }}` | unwrap at [50h]) by (release))",
           "queryType": "range",
           "refId": "A",
-          "legendFormat": "{{release}}"
+          "legendFormat": "{{release}}",
+          "step": "1m"
         }
       ],
       "options": {
