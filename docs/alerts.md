@@ -10,6 +10,8 @@ arrives there, when it stays quiet, how to test it, and what to do when nothing 
 - The daily check, "Alerts work: daily check", posts one line every day at 07:00 UTC (08:00 CET,
   09:00 CEST). It shows that Prometheus, the rule evaluation and the send to Discord all work. No
   mute holds it, and it sends no resolve message.
+- Errors in a container's log page only when they go on for 20 minutes, and a busy CPU after 30.
+  Tdarr's share of the CPU does not count. A line at the level fatal or critical pages at once.
 - The home dashboard shows "Alert sends failed, 24 h" and "Last daily check sent".
 - The host checks the alert path itself every 5 minutes (`host/alert-path-watchdog.sh`) and
   posts straight to the webhook, past Grafana and Squid:
@@ -22,7 +24,8 @@ arrives there, when it stays quiet, how to test it, and what to do when nothing 
 
 ## Quiet during maintenance
 
-The availability, error-log, load and disk-I/O rules are muted during the nightly windows:
+The availability, error-log, dropped-log, load and disk-I/O rules are muted during the nightly
+windows:
 
 - 02:55-04:30 for the image backup;
 - 04:55-07:00 for the updates.
