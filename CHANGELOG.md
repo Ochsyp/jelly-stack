@@ -16,6 +16,8 @@ names it under `### Migration`.
 - `host/picture-check.py` finds episodes and films without sound, with wrong colours or with far too
   little data, and fetches a better file. It is off after the install: `--look` shows what it would
   do, and `--trial 5` tries it with five episodes ([docs/host.md](docs/host.md#the-picture-check)).
+- When a file from `looks-bad.txt` got a new one that is bad too, write its line once more. The
+  picture check then blocks that release and searches for another one.
 
 ### Changed
 
