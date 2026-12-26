@@ -33,11 +33,34 @@ names it under `### Migration`.
     libraries `sonarr_url`, `sonarr_api_key`, `radarr_url` and `radarr_api_key`.
 - `scripts/build-tdarr-flow.mjs` builds that file from the steps in `examples/tdarr/one-format/`,
   and `scripts/ci/tdarr-flow-test.mjs` tests them.
+- An hourly check of Sonarr, Radarr, Prowlarr and Tdarr. Grafana sends one alert for what needs a
+  hand, such as a download that cannot be imported, and repeats it once a day.
+- One line a day in Discord, at 08:00: what is new, what is missing, the torrent sources, Tdarr and
+  the free space.
+- An alert when the media check or the media search no longer runs.
+- A nightly check finds subtitle files that do not fit the film and lists them in
+  `Review/subtitles-that-do-not-fit.txt` on the media disk. It works from 23:00 to 02:30 and
+  changes no subtitle. `sudo /srv/jelly-stack/host/subtitle-check.py --look` shows how far it is.
+
+### Changed
+
+- Grafana's home page starts with what needs a hand, the media numbers, the last backup and update,
+  and the free space. Its old panels stay below, in closed rows.
+- Fewer alerts about what passes by itself:
+  - a container's errors page after 20 minutes instead of 5;
+  - a busy CPU pages after 30 minutes instead of 10;
+  - dropped log lines are muted in the nightly windows.
+
+### Removed
+
+- The alert "Indexer failing". It also came when one torrent source paused for a while.
 
 ### Fixed
 
 - CI gets the images of its tests once, before the first test, from a public mirror first and with
   some tries. If one cannot be had, the stage ends there with one line instead of a long list.
+- `scripts/fetch-community-dashboards.sh` tries a refused download again for about two minutes, on
+  the host and in CI. Then one line names the dashboard and its site.
 
 ## [4.3.0] - 2026-12-26
 

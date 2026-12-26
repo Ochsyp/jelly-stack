@@ -25,16 +25,17 @@ excluded by `.gitignore` and never leaves the host.
 | Every 5 minutes, at :01, :06 and so on | `mount-watchdog.sh`: restarts a container that sees the empty folder under a data mount instead of the disk, with an `[ERROR]` that pages |
 | Every 5 minutes, at :02, :07 and so on | `alert-path-watchdog.sh`: posts to Discord itself when Grafana, Prometheus or Loki stop answering, or Grafana's sends fail ([alerts.md](alerts.md)) |
 | 01:20, 07:20 and every 3 hours until 22:20 | `media-search.py`: wakes paused torrent sources, clears empty downloads and searches for what is missing; it only writes down what it would do until you switch it on ([below](#the-media-search)) |
+| Every hour, at :00 | `media-check.py`: only reads, and notes what needs a hand, the numbers of Grafana's home page and, at 08:00, the daily line ([below](#the-media-check)) |
+| 23:00 until 02:30 at the latest | `subtitle-check.py`: finds subtitle files that do not fit the film and lists them ([below](#the-subtitle-check)) |
 | Boot and Docker start | `docker-waits-for-mounts.service` holds Docker back until the media disk and the two loop images have mounted, or have failed to |
 | Boot and Docker restart | `update-firewall.service` writes the `DOCKER-USER` rules |
 | Boot | `update-release-recover.service` finishes or undoes an install a power cut stopped |
 
 **One lock.** The cron jobs that change something in Docker share
-`/var/lock/jelly-stack-docker.lock`; the alert path watchdog and the media search only ask Docker
-and do without. The
-05:07 and 06:00 jobs wait up to 30 minutes for it and log an `[ERROR]` when they give up. Every run
-of the firewall script, including the boot unit's, also serialises on
-`/run/jelly-stack-firewall.lock`.
+`/var/lock/jelly-stack-docker.lock`; the alert path watchdog, the two media jobs and the subtitle
+check change nothing in Docker and do without. The 05:07 and 06:00 jobs wait up to 30 minutes for it
+and log an `[ERROR]` when they give up. Every run of the firewall script, including the boot unit's,
+also serialises on `/run/jelly-stack-firewall.lock`.
 
 ## Cron, units and fstab
 
@@ -98,6 +99,58 @@ do. The log holds numbers and the names of sources, no titles.
 | `sudo /srv/jelly-stack/host/media-search.py --look` | Shows what a run would do now, and changes nothing |
 | `sudo /srv/jelly-stack/host/media-search.py --on` | From the next run on it works |
 | `sudo /srv/jelly-stack/host/media-search.py --off` | It only writes down again. Downloads that run go on |
+
+## The media check
+
+Sonarr, Radarr, Prowlarr and Tdarr show their problems on their own pages, where nobody looks every
+day. `host/media-check.py` reads them once an hour and changes nothing. What ends by itself is not
+reported, so each problem has its own time:
+
+| What needs a hand | After |
+|---|---|
+| An app has no torrent source that works | 2 hours |
+| A download cannot be imported | 2 hours |
+| The download disk has less than 100 GB free, so the media search stands still | 1 hour |
+| Tdarr could not convert a file | at once |
+| Files wait in Tdarr, and no conversion has ended | 24 hours, once you switch it on |
+
+Grafana makes one alert of these ([alerts.md](alerts.md)). At 08:00 the check also writes one line
+about the last day, which comes to Discord. Its log, `/var/log/media-check.log`, holds numbers and
+the names of sources, no titles.
+
+| Command | What it does |
+|---|---|
+| `sudo /srv/jelly-stack/host/media-check.py --look` | Shows what it sees now, with the daily line, and changes nothing |
+| `sudo /srv/jelly-stack/host/media-check.py --tdarr-on` | From now on it also reports a Tdarr that stands still |
+| `sudo /srv/jelly-stack/host/media-check.py --tdarr-off` | No longer, such as while files wait on purpose |
+
+## The subtitle check
+
+A subtitle file made for another version of an episode comes too early or too late. Bazarr moves a new
+file by one amount, but it does not see that a file still does not fit. `host/subtitle-check.py` does:
+
+1. **It compares** the English with the German file of each episode and film. Two files that fit each
+   other are taken as right.
+2. **Where they do not fit, it finds the wrong one.** A file Bazarr took out of the film itself is
+   right. Otherwise three pieces of sound of 4 minutes decide.
+3. **Where there is only one of the two languages,** it compares that file with the sound.
+
+**It changes no subtitle.** The files that do not fit, and how many seconds they are off, are in the
+list `Review/subtitles-that-do-not-fit.txt` on the media disk. The log,
+`/var/log/subtitle-check.log`, holds numbers only.
+
+**It keeps out of the way:** it works from 23:00 to 02:30, on one file at a time, with the lowest
+priority. It leaves out files that changed in the last day, and it stands still while a release is
+being installed. The first round takes some nights; after that it looks only at what is new or changed.
+
+**What it cannot tell:**
+
+- Two files that are off by the same amount fit each other, so it takes both as right.
+- A file that is off by more than a minute is found only if the other language fits the sound. It is
+  then listed without the number of seconds.
+- Music and effects can cover the speech. Then the file counts as unclear and is not listed.
+
+`sudo /srv/jelly-stack/host/subtitle-check.py --look` shows how far it is, and changes nothing.
 
 ## The backup image
 
