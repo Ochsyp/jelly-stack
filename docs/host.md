@@ -167,6 +167,10 @@ It leaves out extras and videos, because no app can search for them.
 A file that Tdarr's present flow made is judged by its download, because a quiet film may need little
 data.
 
+**Still bad?** Write the line into `looks-bad.txt` once more, below the first one. The job then blocks
+the release it had taken and starts again with three new tries. This also works for a file it had
+replaced for another reason, for one it gave up, and for one that `--back` put back.
+
 **Its limits:**
 
 - it shares the 20 searches a day of [the media search](#the-media-search), comes after what is
@@ -189,7 +193,7 @@ holds numbers only. Once it is on, the daily line says how many poor pictures ar
 | `sudo /srv/jelly-stack/host/picture-check.py --back` | Switches it off, stops its downloads, and puts the old files back that are still in a recycle bin |
 
 **After `--back`** the files that came back are left alone, also when you switch it on again. To have
-one replaced after all, use the app's own search.
+one replaced after all, write it into `looks-bad.txt`, or once more if it stands there.
 
 ## The subtitle check
 
