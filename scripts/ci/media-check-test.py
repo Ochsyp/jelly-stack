@@ -227,10 +227,10 @@ run(hours=1)
 check('for two hours: a hand', hands(), [('Sonarr has no source that works', '1')])
 world.down = {'sonarr'}
 run(hours=1)
-check('Sonarr does not answer: not named', hands(), [])
+check('Sonarr does not answer: still named', hands(), [('Sonarr has no source that works', '1')])
 world.down = set()
 run(hours=1)
-check('it answers again, still without a source: named at once', hands(), [('Sonarr has no source that works', '1')])
+check('it answers again, still without a source: named', hands(), [('Sonarr has no source that works', '1')])
 world.out = set()
 run(hours=1)
 world.out = {'sonarr'}

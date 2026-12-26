@@ -109,11 +109,15 @@ class Job:
         os.replace(part, STATEDIR + '/state.json')
 
     def lasting(self, kind, keys):
-        """Those of KEYS that have been wrong for long enough. What is no longer wrong is forgotten."""
+        """Those of KEYS that have been wrong for long enough. What is no longer wrong is forgotten,
+        and what an app that does not answer now had before stays."""
         for k in list(self.since):
             its_kind, key = k.split(' ', 1)
-            if its_kind == kind and key not in keys and key.split(' ')[0] not in self.unsure:
-                del self.since[k]
+            if its_kind == kind and key not in keys:
+                if key.split(' ')[0] in self.unsure:
+                    keys = keys | {key}
+                else:
+                    del self.since[k]
         # Five minutes less, because a run may start a little earlier than the one before.
         limit = now() - datetime.timedelta(hours=WAIT[kind], minutes=-5)
         return sorted(k for k in keys if self.since.setdefault('%s %s' % (kind, k), now()) <= limit)

@@ -21,8 +21,8 @@ contactPoints:
             {{ end }}
         disableResolveMessage: false
 
-  # The daily check (jelly-stack-alerts-heartbeat): one quiet line a day, no
-  # resolve message when the hour ends.
+  # The daily check (jelly-stack-alerts-heartbeat) and the media apps' daily line
+  # (jelly-stack-media-daily): one quiet line a day each, no resolve message.
   - orgId: 1
     name: discord-heartbeat
     receivers:
@@ -32,5 +32,5 @@ contactPoints:
           url: $__env{DISCORD_WEBHOOK_URL}
           use_discord_username: false
           title: '{{ .CommonLabels.alertname }}'
-          message: '✅ {{ .CommonAnnotations.summary }}'
+          message: '{{ .CommonAnnotations.summary }}'
         disableResolveMessage: true
