@@ -133,14 +133,14 @@ job.media.free_bytes = lambda: free[0]
 
 
 def tdarr(files=(), jobs=()):
-    """files: (decision, hours on hold); jobs: (hours ago or None while it runs, status)."""
+    """files: (decision, hours on hold); jobs: (hours ago or None while it runs, status, 'healthcheck' for one)."""
     pathlib.Path(job.TDARR_DB).unlink(missing_ok=True)
     db = sqlite3.connect(job.TDARR_DB)
     db.execute('create table filejsondb(id, transcode_decision_maker, hold_until)')
     db.execute('create table jobsjsondb(id, json_data)')
     at = clock.now().timestamp()
     db.executemany('insert into filejsondb values (?, ?, ?)', [(TITLE, d, (at + h * 3600) * 1000 if h else None) for d, h in files])
-    db.executemany('insert into jobsjsondb values (1, ?)', [(json.dumps({'file': TITLE, 'end': 0 if h is None else int((at - h * 3600) * 1000), 'status': s}),) for h, s in jobs])
+    db.executemany('insert into jobsjsondb values (1, ?)', [(json.dumps({'file': TITLE, 'end': 0 if h is None else int((at - h * 3600) * 1000), 'status': s, 'job': {'type': (kind or ['transcode'])[0]}}),) for h, s, *kind in jobs])
     db.execute("insert into jobsjsondb values (2, 'not json')")
     db.commit()
     db.close()
@@ -279,6 +279,9 @@ check('Tdarr stands still, not switched on: no hand', hands(), [])
 check('--tdarr-on', run('--tdarr-on'), 0)
 run()
 check('switched on: a hand', hands(), [('Tdarr stands still while files wait', '1')])
+tdarr([('Queued', 0)], [(25, 'Transcode success'), (1, 'Success', 'healthcheck')])
+run()
+check('only health checks run: still a hand', hands(), [('Tdarr stands still while files wait', '1')])
 tdarr([('Queued', 0)], [(23, 'Transcode cancelled')])
 run()
 check('a job ended 23 hours ago: no hand', hands(), [])

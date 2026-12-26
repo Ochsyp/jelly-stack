@@ -159,7 +159,7 @@ class Job:
         return out, stuck
 
     def tdarr(self):
-        """What waits, what failed, what was done in 24 hours and when a job last ended. A file that waits for another node on purpose is on hold."""
+        """What waits, what failed, what was done in 24 hours and when a conversion last ended. A file that waits for another node on purpose is on hold."""
         yesterday = (now().timestamp() - 86400) * 1000
         try:
             db = sqlite3.connect('file:%s?mode=ro' % TDARR_DB, uri=True, timeout=30)
@@ -168,7 +168,8 @@ class Job:
                                         'where coalesce(hold_until, 0) <= ? group by 1', (now().timestamp() * 1000,)))
                 last, done = db.execute(
                     "select max(ended), sum(ended >= ? and status = 'Transcode success') from (select json_extract(json_data, '$.end') as ended, "
-                    "json_extract(json_data, '$.status') as status from jobsjsondb where json_valid(json_data))", (yesterday,)).fetchone()
+                    "json_extract(json_data, '$.status') as status from jobsjsondb "
+                    "where json_valid(json_data) and json_extract(json_data, '$.job.type') = 'transcode')", (yesterday,)).fetchone()
             finally:
                 db.close()
         except sqlite3.Error:
