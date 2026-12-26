@@ -8,6 +8,12 @@ names it under `### Migration`.
 
 ## [Unreleased]
 
+### Added
+
+- A nightly check finds subtitle files that do not fit the film and lists them in
+  `Review/subtitles-that-do-not-fit.txt` on the media disk. It works from 23:00 to 02:30 and
+  changes no subtitle. `sudo /srv/jelly-stack/host/subtitle-check.py --look` shows how far it is.
+
 ## [4.3.0] - 2026-12-26
 
 A minor: a host on 4.2.1 installs it by itself between 04:55 and 06:15, or you install it by day
