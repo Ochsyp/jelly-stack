@@ -48,6 +48,7 @@ loki.source.file "files" {
     { __path__ = "/host-logs/pihole-exporter-watchdog.log", job = "jelly-stack-cron", script = "pihole-exporter-watchdog" },
     { __path__ = "/host-logs/mount-watchdog.log", job = "jelly-stack-cron", script = "mount-watchdog" },
     { __path__ = "/host-logs/alert-path-watchdog.log", job = "jelly-stack-cron", script = "alert-path-watchdog" },
+    { __path__ = "/host-logs/media-search.log", job = "jelly-stack-cron", script = "media-search" },
     { __path__ = "/host-logs/update-release.log", job = "jelly-stack-cron", script = "update-release" },
     // Not a script -- a 5-minute heartbeat written straight from crontab, and the only entry
     // frequent enough to feed jelly-stack-cron-canary.

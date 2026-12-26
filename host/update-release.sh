@@ -798,7 +798,7 @@ crond_problems() {
     }' "$file"
   while read -r rel; do
     script_problem "$name" "$rel"
-  done < <(grep -v '^[[:space:]]*#' "$file" | grep -oE '/srv/jelly-stack/[A-Za-z0-9_./-]+\.sh' \
+  done < <(grep -v '^[[:space:]]*#' "$file" | grep -oE '/srv/jelly-stack/[A-Za-z0-9_./-]+\.(sh|py)' \
              | sed 's|^/srv/jelly-stack/||' | sort -u)
   while read -r path; do
     rel="host/${path##*/}"

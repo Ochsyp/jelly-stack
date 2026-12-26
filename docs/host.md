@@ -24,12 +24,14 @@ excluded by `.gitignore` and never leaves the host.
 | Every 5 minutes | `pihole-exporter-watchdog.sh` and the cron heartbeat |
 | Every 5 minutes, at :01, :06 and so on | `mount-watchdog.sh`: restarts a container that sees the empty folder under a data mount instead of the disk, with an `[ERROR]` that pages |
 | Every 5 minutes, at :02, :07 and so on | `alert-path-watchdog.sh`: posts to Discord itself when Grafana, Prometheus or Loki stop answering, or Grafana's sends fail ([alerts.md](alerts.md)) |
+| 01:20, 07:20 and every 3 hours until 22:20 | `media-search.py`: wakes paused torrent sources, clears empty downloads and searches for what is missing; it only writes down what it would do until you switch it on ([below](#the-media-search)) |
 | Boot and Docker start | `docker-waits-for-mounts.service` holds Docker back until the media disk and the two loop images have mounted, or have failed to |
 | Boot and Docker restart | `update-firewall.service` writes the `DOCKER-USER` rules |
 | Boot | `update-release-recover.service` finishes or undoes an install a power cut stopped |
 
 **One lock.** The cron jobs that change something in Docker share
-`/var/lock/jelly-stack-docker.lock`; the alert path watchdog only asks Docker and does without. The
+`/var/lock/jelly-stack-docker.lock`; the alert path watchdog and the media search only ask Docker
+and do without. The
 05:07 and 06:00 jobs wait up to 30 minutes for it and log an `[ERROR]` when they give up. Every run
 of the firewall script, including the boot unit's, also serialises on
 `/run/jelly-stack-firewall.lock`.
@@ -63,6 +65,39 @@ A host that still runs the jobs from root's crontab uses the same lines without 
 
 `scripts/check-consistency.sh` checks the cron file's form, that every script cron or a unit
 runs is tracked with its executable bit, and that every host log has an Alloy target.
+
+## The media search
+
+Sonarr and Radarr take new releases by themselves. They do not look again for what they once missed,
+and a source they paused after failures can stay paused for days. `host/media-search.py` does three
+things about that, in this order:
+
+1. **Paused sources:** it tests each one, first in Prowlarr, then in Sonarr or Radarr where the app
+   paused it too. A good test ends the pause at once.
+2. **Downloads of 0 bytes:** they held only programs, which qBittorrent leaves out. Three hours after
+   it first saw one, it removes it, blocks that release and lets the app search again.
+3. **Missing episodes and films:** once a week, from Sunday on, it searches for each season, episode
+   and film that is missing. It does so once more when a paused source works again, at most once a day.
+
+The first round starts with the first run after you switch it on.
+
+**Its limits:**
+
+- 20 searches a day for everything together, 3 for missing items in one run;
+- 8 tests a day of one source in one app;
+- no search while 20 downloads wait in that app, no source works, or less than 100 GB would stay
+  free on the download disk;
+- more than 5 downloads of 0 bytes at once: it touches none and logs an `[ERROR]`, because something
+  else is wrong then.
+
+**After the install it changes nothing.** It writes into `/var/log/media-search.log` what it would
+do. The log holds numbers and the names of sources, no titles.
+
+| Command | What it does |
+|---|---|
+| `sudo /srv/jelly-stack/host/media-search.py --look` | Shows what a run would do now, and changes nothing |
+| `sudo /srv/jelly-stack/host/media-search.py --on` | From the next run on it works |
+| `sudo /srv/jelly-stack/host/media-search.py --off` | It only writes down again. Downloads that run go on |
 
 ## The backup image
 

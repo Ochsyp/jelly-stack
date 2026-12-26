@@ -15,6 +15,9 @@ names it under `### Migration`.
   Prowlarr is away for some seconds during the install.
 - CI runs the real Prowlarr with these files against made-up sources, on a new host, on a host
   with its own copies of the files, and on the way back.
+- `host/media-search.py`, from cron seven times a day, wakes paused torrent sources, removes
+  downloads of 0 bytes and searches once a week for what is missing. It only writes down what it
+  would do until you switch it on ([docs/host.md](docs/host.md)).
 
 ### Changed
 
