@@ -46,7 +46,7 @@ Five public sources are on:
 - **The two JSON kinds are this repository's own**
   ([setup.md](../setup.md#torrent-sources-with-a-json-interface)). They need no browser, so they still
   work when the first source does not. Each is asked at most 1000 times a day, so that a fault cannot
-  flood the site.
+  flood the site, and gets 30 seconds for an answer.
 - **No private source.** Such sites ask for uploads, and the upload is off
   ([qbittorrent.md](qbittorrent.md#no-upload)).
 

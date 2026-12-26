@@ -36,6 +36,7 @@ Uploading is not allowed here. qBittorrent has no switch for that, so each limit
 | Upload slots, in all and for each torrent | 1 |
 | Torrents that upload at a time | 1 |
 | Ratio at which a torrent stops | 0, so at once when it is finished |
+| Alternative speed limits, and their schedule | off. The upload in them is 1 KiB/s too |
 
 Please leave these as they are. In the speed limit, 0 means "no limit".
 
@@ -49,7 +50,7 @@ Please leave these as they are. In the speed limit, 0 means "no limit".
 | Protocol | TCP only | TCP and µTP | the [TRaSH guide](https://trash-guides.info/) recommends it |
 | Torrent management | automatic | manual | the category decides the folder |
 | Folder for unfinished downloads | on | off | the apps never see half a file |
-| Excluded file names | 27 patterns | none | see below |
+| Excluded file names | on, 27 patterns | off | see below |
 
 **Program files are never loaded.** Some releases brought them. The 27 patterns cover:
 

@@ -33,6 +33,8 @@ APPS = {'sonarr': 'Sonarr', 'radarr': 'Radarr', 'prowlarr': 'Prowlarr', 'qbittor
         'jackett': 'Jackett', 'bazarr': 'Bazarr'}
 PRIVATE = re.compile(r'key|pass|token|secret|user|salt|cookie|url|host|address|mail', re.I)
 NOT_PRIVATE = {'xml:AllowedHosts'}      # compared with "empty"; its names are never shown
+# qBittorrent writes a switch only once someone has touched it. Until then it is off.
+SWITCHES = {'ExcludedFileNamesEnabled', 'Session\\UseAlternativeGlobalSpeedLimit', 'Session\\BandwidthSchedulerEnabled'}
 OWN_SOURCES = ('json-by-imdb', 'json-by-source')        # indexer-definitions/
 
 
@@ -136,6 +138,12 @@ def prowlarr(srv, app, names):
     tag = {r['Label']: r['Id'] for r in ask('select Id, Label from Tags')}
     feed = {r['Id']: bool(r['EnableRss']) for r in ask('select Id, EnableRss from AppSyncProfiles')}
 
+    def own(name):
+        """The value both kinds of source of this repository have, or None."""
+        found = {(s.get('baseSettings') or {}).get(name) for s in (json.loads(r['Settings']) for r in rows)
+                 if s.get('definitionFile') in OWN_SOURCES}
+        return found.pop() if len(found) == 1 else None
+
     def tagged(label):
         return sum(tag.get(label) in json.loads(r['Tags']) for r in rows)
 
@@ -151,8 +159,7 @@ def prowlarr(srv, app, names):
             return {'count': lambda: len(rows), 'priorities': lambda: [r['Priority'] for r in rows],
                     'solver': lambda: tagged('flaresolverr'), 'films': lambda: tagged('movies'),
                     'own': lambda: sum(json.loads(r['Settings']).get('definitionFile') in OWN_SOURCES for r in rows),
-                    'own_limit': lambda: min(((json.loads(r['Settings']).get('baseSettings') or {}).get('queryLimit') or 0) for r in rows
-                                             if json.loads(r['Settings']).get('definitionFile') in OWN_SOURCES),
+                    'own_limit': lambda: own('queryLimit'), 'own_timeout': lambda: own('queryTimeout'),
                     'first_feed': lambda: feed[rows[0]['AppProfileId']],
                     'other_feeds_off': lambda: sum(not feed[r['AppProfileId']] for r in rows[1:])}[what]()
         raise BadList(name)
@@ -172,7 +179,7 @@ def qbittorrent(srv, app, names):
     def one(name):
         kind, what = name.split(':', 1)
         if kind == 'conf':
-            return plain(conf.get(what))
+            return plain(conf.get(what, 'false' if what in SWITCHES else None))
         if name == 'excluded:names':
             return sorted(x.strip() for x in conf.get('Session\\ExcludedFileNames', '').split(',') if x.strip())
         if name == 'categories:names':

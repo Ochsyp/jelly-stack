@@ -23,7 +23,7 @@ flowchart TD
   F --> G
 ```
 
-1. Bazarr learns of a new file from Sonarr or Radarr.
+1. Bazarr learns of a new file from Sonarr or Radarr. It looks for subtitles in its next run, not at once.
 2. A text track inside the film counts as a source of its own. It fits best, because it belongs to the
    film.
 3. Otherwise Bazarr asks the sites. Each answer gets a score: how well it matches the release.
@@ -38,8 +38,9 @@ flowchart TD
 |---|---|---|
 | Lowest score, episodes and films | 90 and 80 | the [TRaSH guide](https://trash-guides.info/)'s values. A lower one brings files for other versions |
 | Fit to the sound below | 96 and 86 | the guide's values. A file with a higher score was made for this very release |
-| Correct the speed while fitting | on | some files are made for 25 pictures a second, the film for 24 |
+| Correct the speed while fitting | on, only between the usual speeds | some files are made for 25 pictures a second, the film for 24 |
 | Search for missing ones | every 6 hours | the app's default |
+| "Defer searching", for Sonarr and for Radarr | on | a new file waits for the next of these runs. That gives Tdarr time to convert it first |
 | Search less often for old gaps | after 3 weeks only once a week | the sites limit the requests of a day |
 | Look for a better file | every 12 hours, for 7 days | the app's default |
 | Count tracks inside the film as done | off | Bazarr writes them as a file, so that every film has the same form |

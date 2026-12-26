@@ -114,7 +114,7 @@ def prowlarr():
     for n, prio in enumerate(s['priorities']):
         tags = [1] * (n < s['solver']) + [2] * (n < s['films'])
         rows.append({'Name': PRIVATE, 'Enable': 1, 'Priority': prio, 'Tags': json.dumps(tags), 'AppProfileId': 1 if n else 2,
-                     'Settings': json.dumps({'apiKey': PRIVATE, 'baseUrl': PRIVATE, 'baseSettings': {'queryLimit': s['own_limit']},
+                     'Settings': json.dumps({'apiKey': PRIVATE, 'baseUrl': PRIVATE, 'baseSettings': {'queryLimit': s['own_limit'], 'queryTimeout': s['own_timeout']},
                                              'definitionFile': 'json-by-imdb' if n < s['own'] else PRIVATE})})
     table(db, 'Indexers', rows)
     table(db, 'Tags', [{'Id': 1, 'Label': 'flaresolverr'}, {'Id': 2, 'Label': 'movies'}])
@@ -128,9 +128,11 @@ def qbittorrent():
     want = wanted('qbittorrent')
     d = SRV / 'qbittorrent/qBittorrent'
     d.mkdir(parents=True)
-    lines = ['%s=%s' % (k, {True: 'true', False: 'false'}.get(v, v) if isinstance(v, bool) else v) for k, v in part(want, 'conf').items()]
+    # The last line is the one qBittorrent does not know: it must never stand in for the real switch.
+    lines = ['%s=%s' % (k, {True: 'true', False: 'false'}.get(v, v) if isinstance(v, bool) else v) for k, v in part(want, 'conf').items() if not k.endswith(('UseAlternativeGlobalSpeedLimit', 'BandwidthSchedulerEnabled'))]
     (d / 'qBittorrent.conf').write_text('\n'.join(['[Preferences]', 'WebUI\\Password_PBKDF2="%s"' % PRIVATE, 'WebUI\\Username=' + PRIVATE, *lines,
-                                                   'Session\\ExcludedFileNames=' + ', '.join(want['excluded:names'])]))
+                                                   'Session\\ExcludedFileNames=' + ', '.join(want['excluded:names']),
+                                                   'Session\\ExcludedFileNamesEnabled=true']) + '\n')
     (d / 'categories.json').write_text(json.dumps({c: {'save_path': ''} for c in want['categories:names']}))
 
 
@@ -213,6 +215,25 @@ ok('a format that is not on the list is counted, not named', (rc, 'scores not on
 fresh()
 sql('radarr', 'update Movies set QualityProfileId = 1 where rowid = 1')
 ok('a film with another profile is noticed', (run()[0], 'profile:others' in run()[1]), (1, True))
+
+CONF, YAML = SRV / 'qbittorrent/qBittorrent/qBittorrent.conf', SRV / 'bazarr/config/config.yaml'
+fresh()
+CONF.write_text(CONF.read_text().replace('\nExcludedFileNamesEnabled=true', '\nExcludedFileNamesEnabled=false'))
+rc, out = run()
+ok('only the switch of the excluded names is off: noticed', (rc, 'ExcludedFileNamesEnabled: the page says on, the app has off' in out, ', 1 differ' in out), (1, True, True))
+CONF.write_text(CONF.read_text().replace('\nExcludedFileNamesEnabled=false', ''))
+rc, out = run()
+ok('  and also when it is missing, which means off', (rc, 'ExcludedFileNamesEnabled: the page says on, the app has off' in out, ', 1 differ' in out), (1, True, True))
+fresh()
+CONF.write_text(CONF.read_text() + 'Session\\UseAlternativeGlobalSpeedLimit=true\n')
+rc, out = run()
+ok('the second set of speed limits is on: noticed', (rc, ', 1 differ' in out), (1, True))
+for app in ('sonarr', 'radarr'):
+    fresh()
+    before, after = YAML.read_text().split('\n%s:\n' % app)
+    YAML.write_text(before + '\n%s:\n' % app + after.replace('defer_search_signalr: true', 'defer_search_signalr: false', 1))
+    rc, out = run()
+    ok('Bazarr defers the search only for the other app, not for %s: noticed' % app, (rc, '%s.defer_search_signalr' % app in out, ', 1 differ' in out), (1, True, True))
 
 for what, path in (('config.xml of Sonarr', 'sonarr/config.xml'), ('database of Radarr', 'radarr/radarr.db'), ('database of Prowlarr', 'prowlarr/prowlarr.db'),
                    ('settings of qBittorrent', 'qbittorrent/qBittorrent/categories.json'), ('settings of Jackett', 'jackett/config/Jackett/ServerConfig.json'),

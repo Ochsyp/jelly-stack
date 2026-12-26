@@ -61,5 +61,6 @@ with the steps for a host without one.
   ```
 
 It changes nothing and asks no app. It shows only settings on the list, so never a key, an account or
-the name of a source. Where an app and its page differ, correct the one that is wrong. A change to a page
+the name of a source. It compares the scores and the number of rules, not which release groups a format
+or a rule holds. Where an app and its page differ, correct the one that is wrong. A change to a page
 needs the same change in the list.
