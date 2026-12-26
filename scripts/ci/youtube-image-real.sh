@@ -5,8 +5,8 @@
 #
 # Starts the web page, the worker and the token provider as docker-compose.yml defines them, from
 # their pinned images, on empty folders. It proves what no stub can: both containers turn healthy,
-# the page answers under the name .env gives it and under no other, and the provider is the
-# release of the worker's plugin. It downloads no video. For CI: it needs root and Docker, takes
+# the page answers under the name .env gives it and under no other, the provider is the release of
+# the worker's plugin, and the worker files nothing without the marker of the media disk. It downloads no video. For CI: it needs root and Docker, takes
 # the containers' real names and two networks, and pulls two images. Exits 1 on a failed check.
 #
 #   sudo env "PATH=$PATH" GITHUB_ACTIONS=true bash scripts/ci/youtube-image-real.sh
@@ -48,6 +48,7 @@ chmod 755 "$S"
 sed -e "s|^DOCKERCONFDIR=.*|DOCKERCONFDIR=$S/stack|; s|^DOCKERSTORAGEDIR=.*|DOCKERSTORAGEDIR=$S/mnt|" \
   "$ROOT/.env.example" > "$S/stack/.env"
 value() { sed -n "s/^$1=//p" "$S/stack/.env"; }
+: > "$S/mnt/media/Videos/.library-mounted"
 chown -R "$(value PUID):$(value PGID)" "$S/mnt"
 
 # As an install recreates them: nothing is built.
@@ -90,6 +91,16 @@ fi
 if [[ -n "$components" && ! "$components" =~ not\ installed|unknown|not\ found ]]; then pass 'the worker finds its components'; else fail 'the worker misses a component'; fi
 version="$(sed -nE 's|^ +image: ghcr\.io/ochsyp/youtube-manager:([0-9.]+)@.*|\1|p' "$ROOT/docker-compose.yml" | head -n 1)"
 if [[ -n "$version" && "$components" == *"youtube-manager $version,"* ]]; then pass "the worker runs release $version"; else fail "the worker does not run release '$version'"; fi
+
+# Whether the worker would file a video, asked with the environment docker-compose.yml gives it.
+ready() {
+  docker exec -u "$(value PUID):$(value PGID)" youtube-worker python -c 'from youtube_manager import organizer; print(organizer.library_ready())' 2>/dev/null | tail -n 1
+}
+got="$(ready)"
+if [[ "$got" == True ]]; then pass 'the worker files videos while the marker is on the media disk'; else fail "the worker with the marker: '$got'"; fi
+rm -f -- "$S/mnt/media/Videos/.library-mounted"
+got="$(ready)"
+if [[ "$got" == False ]]; then pass 'without the marker it files nothing'; else fail "the worker without the marker: '$got'"; fi
 
 owner="$(stat -c '%u:%g' "$S/stack/youtube-manager/data/youtube.db" 2>&1)"
 if [[ "$owner" == "$(value PUID):$(value PGID)" ]]; then pass "the database belongs to $owner"; else fail "the database: $owner"; fi

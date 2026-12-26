@@ -956,6 +956,32 @@ printf '%s\n' 'services:' '  youtube-worker:' '    stop_grace_period: "60s"' > "
 selftest "stop_grace_of reads a quoted value" 60s "$(stop_grace_of "$SCRATCH/compose-quoted.yml" youtube-worker)"
 expect_equal "docker-compose.yml youtube-worker stop_grace_period" "$(stop_grace_of docker-compose.yml youtube-worker)" 60s
 
+# Print the value of environment variable $3 of service $2 in Compose file $1, or nothing.
+env_of() {
+  awk -v svc="  $2:" -v key="$3" '$0 == svc { f = 1; next } /^[^ #]/ || /^  [^ #]/ { f = 0 }
+    f && index($0, "      - " key "=") == 1 { print substr($0, length(key) + 10) }' "$1"
+}
+printf '%s\n' 'services:' '  a:' '    environment:' '      - KEY=x;y=z' '      # - OFF=1' '  b:' \
+  '    environment:' '      - KEY=other' > "$SCRATCH/compose-env.yml"
+selftest "env_of reads the service's own value" 'x;y=z' "$(env_of "$SCRATCH/compose-env.yml" a KEY)"
+selftest "env_of ignores a comment" '' "$(env_of "$SCRATCH/compose-env.yml" a OFF)"
+
+# The marker on the media disk: without it youtube-worker files nothing, so host/required-paths
+# must name the file that LIBRARY_SENTINEL means through the worker's /media mount.
+SENTINEL="$(env_of docker-compose.yml youtube-worker LIBRARY_SENTINEL)"
+WORKER_MEDIA="$(awk '$0 == "  youtube-worker:" { f = 1; next } /^  [^ #]/ { f = 0 }
+  f && /^      - .*:\/media$/ { sub(/:\/media$/, "", $2); print $2 }' docker-compose.yml)"
+expect_equal "host/required-paths: the marker youtube-worker looks for" \
+  "$(grep -xF -- "$WORKER_MEDIA/${SENTINEL#/media/}" host/required-paths)" "$WORKER_MEDIA/.library-mounted"
+expect_equal "host/media-check.py MARKER" "$(sed -n "s/^MARKER = '\(.*\)'$/\1/p" host/media-check.py)" \
+  "$(env_value DOCKERSTORAGEDIR)/media/Videos/.library-mounted"
+
+# Pi-hole's settings that a rebuilt host would lack: with no upstream server no name resolves.
+for key in FTLCONF_dns_upstreams FTLCONF_dns_dnssec FTLCONF_database_maxDBdays; do
+  CHECKS=$(( CHECKS + 1 ))
+  [[ -n "$(env_of docker-compose.yml pihole "$key")" ]] || fail "docker-compose.yml pihole: $key is not set"
+done
+
 # The images this repository pins: youtube-manager, which both of its services run, the PO-token
 # provider, which must be the release of the image's plugin, and cAdvisor and Alloy, which could
 # take over the host. Print a problem for each service ($2 and on) of Compose file $1 whose image is

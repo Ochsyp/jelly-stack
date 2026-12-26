@@ -151,6 +151,9 @@ services:
       - JELLYFIN_URL=${JELLYFIN_URL}
       - JELLYFIN_TOKEN=${JELLYFIN_TOKEN}
       - POT_PROVIDER_URL=http://bgutil-provider:4416
+      # A file on the media disk, as the worker sees it. While it is missing the worker files nothing,
+      # so an unmounted disk gets no videos. host/required-paths names the same file on the host.
+      - LIBRARY_SENTINEL=/media/.library-mounted
     volumes:
       - ${DOCKERCONFDIR}/youtube-manager/data:/app/data
       - ${DOCKERSTORAGEDIR}/media/Videos:/media
@@ -542,6 +545,12 @@ services:
       - NO_PROXY=${NO_PROXY}
       - FTLCONF_webserver_api_password=${PIHOLE_PASSWORD}
       - FTLCONF_dns_listeningMode=all
+      # A value set here cannot be changed on Pi-hole's page. The upstream servers and DNSSEC stand
+      # here because a rebuilt Pi-hole has no upstream server, and then no name resolves.
+      - FTLCONF_dns_upstreams=1.1.1.1;1.0.0.1
+      - FTLCONF_dns_dnssec=true
+      # Days the query log goes back. Pi-hole's default is 91.
+      - FTLCONF_database_maxDBdays=30
       # Load average counts ffmpeg threads queued under tdarr-node's CPU cap, so it
       # reads as overload while the stack stays responsive. jelly-stack-cpu-critical
       # and jelly-stack-disk-busy alert on real saturation instead.

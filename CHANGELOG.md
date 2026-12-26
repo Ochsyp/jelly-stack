@@ -8,6 +8,18 @@ names it under `### Migration`.
 
 ## [Unreleased]
 
+### Migration
+
+**Before the install,** make the marker file. The preflight refuses the release without it, and the
+installed release keeps running:
+
+```bash
+mountpoint /mnt/media && sudo install -D -m 0644 /dev/null /mnt/media/Videos/.library-mounted
+```
+
+**If Pi-hole uses other upstream servers than Cloudflare's,** note them first: the install sets
+`1.1.1.1` and `1.0.0.1`.
+
 ### Added
 
 - A new flow for Tdarr, `examples/tdarr/one-format.json`, for its import page. Nothing uses it until
@@ -33,6 +45,16 @@ names it under `### Migration`.
     libraries `sonarr_url`, `sonarr_api_key`, `radarr_url` and `radarr_api_key`.
 - `scripts/build-tdarr-flow.mjs` builds that file from the steps in `examples/tdarr/one-format/`,
   and `scripts/ci/tdarr-flow-test.mjs` tests them.
+- `youtube-worker` files a video only while a marker file is on the media disk. Without the disk,
+  videos would otherwise land on the system disk. The hourly media check says when the marker is
+  missing.
+
+### Changed
+
+- Pi-hole's upstream servers and DNSSEC now stand in `docker-compose.yml`, so that a rebuilt host
+  resolves names at once. Its page can no longer change them.
+- Pi-hole keeps its query log for 30 days instead of 91. It deletes the older entries in its first
+  night.
 
 ## [4.5.0] - 2026-12-26
 

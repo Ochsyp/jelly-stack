@@ -41,6 +41,14 @@ These have no `.example`, and must exist before the first `docker compose up` to
   sudo install -d -o root -g root -m 0700 /mnt/media/.image-backup
   ```
 
+- **The marker on the media disk.** youtube-worker files a video only while this file is there, so
+  nothing lands on the system disk when the media disk is missing. Make it with the disk mounted. While
+  it is missing, no release installs:
+
+  ```bash
+  mountpoint /mnt/media && sudo install -D -m 0644 /dev/null /mnt/media/Videos/.library-mounted
+  ```
+
 - **The folders four services write to,** each owned by the user its service runs as. Docker creates
   a missing folder as root, and these services do not start when they cannot write. Put the values
   of `.env` in place of `PUID` and `PGID`; the other numbers are fixed in the images:
