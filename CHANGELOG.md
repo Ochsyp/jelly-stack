@@ -8,6 +8,13 @@ names it under `### Migration`.
 
 ## [Unreleased]
 
+### Changed
+
+- Fewer alerts about what passes by itself:
+  - a container's errors page after 20 minutes instead of 5;
+  - a busy CPU pages after 30 minutes instead of 10;
+  - dropped log lines are muted in the nightly windows.
+
 ### Fixed
 
 - CI gets the images of its tests once, before the first test, from a public mirror first and with
