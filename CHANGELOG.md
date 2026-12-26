@@ -8,6 +8,18 @@ names it under `### Migration`.
 
 ## [Unreleased]
 
+### Migration
+
+**Before the install,** make the marker file. The preflight refuses the release without it, and the
+installed release keeps running:
+
+```bash
+mountpoint /mnt/media && sudo install -D -m 0644 /dev/null /mnt/media/Videos/.library-mounted
+```
+
+**If Pi-hole uses other upstream servers than Cloudflare's,** note them first: the install sets
+`1.1.1.1` and `1.0.0.1`.
+
 ### Added
 
 - `youtube-worker` files a video only while a marker file is on the media disk. Without the disk,
@@ -20,18 +32,6 @@ names it under `### Migration`.
   resolves names at once. Its page can no longer change them.
 - Pi-hole keeps its query log for 30 days instead of 91. It deletes the older entries in its first
   night.
-
-### Migration
-
-**Before the install,** make the marker file. The preflight refuses the release without it, and the
-installed release keeps running:
-
-```bash
-mountpoint /mnt/media && sudo install -D -m 0644 /dev/null /mnt/media/Videos/.library-mounted
-```
-
-**If Pi-hole uses other upstream servers than Cloudflare's,** note them first: the install sets
-`1.1.1.1` and `1.0.0.1`.
 
 ## [4.5.0] - 2026-12-26
 
