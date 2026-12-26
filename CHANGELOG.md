@@ -20,6 +20,10 @@ names it under `### Migration`.
 
 - Grafana's home page starts with what needs a hand, the media numbers, the last backup and update,
   and the free space. Its old panels stay below, in closed rows.
+- Fewer alerts about what passes by itself:
+  - a container's errors page after 20 minutes instead of 5;
+  - a busy CPU pages after 30 minutes instead of 10;
+  - dropped log lines are muted in the nightly windows.
 
 ### Removed
 
