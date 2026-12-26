@@ -235,16 +235,14 @@ def stream(script, *lines):
     return {"stream": {"job": "jelly-stack-cron", "script": script},
             "values": [[str(now - (len(lines) - i) * 10**9), "[INFO]  [2030-01-07 08:00:00] " + x] for i, x in enumerate(lines)]}
 print(json.dumps({"streams": [
-    stream("media-check", "Needs a hand: Sonarr cannot import a download | count=1", "Source: Alpha | paused_hours=0",
+    stream("media-check", "State: hands=0 release=v1.2.3", "Needs a hand: Sonarr cannot import a download | count=1", "Source: Alpha | paused_hours=0",
            "Source: Beta two | paused_hours=30", "Needs a hand: Sonarr cannot import a download | count=2",
            "Daily: Missing: 22 episodes, 1 film. Tdarr: 3 done, 5 waiting.",
            "State: free_gb=250 hands=1 imports=2 missing_episodes=22 missing_films=1 new_episodes=3 new_films=0 "
-           "sources=2 sources_paused=1 tdarr_done=3 tdarr_failed=1 tdarr_waiting=5"),
+           "sources=2 sources_paused=1 tdarr_done=3 tdarr_failed=1 tdarr_waiting=5 release=v1.2.4"),
     stream("media-search", "Run finished: made up."),
     stream("image-backup", "Backup finished successfully"),
-    stream("update-containers", "Jelly Stack update complete."),
-    stream("update-release", "Release check complete: jelly-stack v1.2.3 installed.",
-           "Release check complete: jelly-stack v1.2.4 installed.")]}))' |
+    stream("update-containers", "Jelly Stack update complete.")]}))' |
   curl -fsS -H 'Content-Type: application/json' --data @- "$LOKI_URL/loki/api/v1/push" >/dev/null \
   || die "Loki refused the media check's lines"
 

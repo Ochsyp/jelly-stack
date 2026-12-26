@@ -333,12 +333,23 @@
           "calcs": ["lastNotNull"],
           "fields": "/^Time$/"
         },
-        "colorMode": "none",
+        "colorMode": "value",
         "graphMode": "none",
         "textMode": "value"
       },
       "fieldConfig": {
-        "defaults": { "unit": "dateTimeFromNow", "noValue": "None in 2 days" },
+        "defaults": {
+          "unit": "dateTimeFromNow",
+          "noValue": "None in 2 days",
+          "color": { "mode": "thresholds" },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "red", "value": null },
+              { "color": "text", "value": 0 }
+            ]
+          }
+        },
         "overrides": []
       },
       "hideTimeOverride": true
@@ -364,12 +375,23 @@
           "calcs": ["lastNotNull"],
           "fields": "/^Time$/"
         },
-        "colorMode": "none",
+        "colorMode": "value",
         "graphMode": "none",
         "textMode": "value"
       },
       "fieldConfig": {
-        "defaults": { "unit": "dateTimeFromNow", "noValue": "None in 2 days" },
+        "defaults": {
+          "unit": "dateTimeFromNow",
+          "noValue": "None in 2 days",
+          "color": { "mode": "thresholds" },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "red", "value": null },
+              { "color": "text", "value": 0 }
+            ]
+          }
+        },
         "overrides": []
       },
       "hideTimeOverride": true
@@ -378,12 +400,12 @@
       "id": 36,
       "type": "stat",
       "title": "Release",
-      "description": "The installed release, as the check at 04:57 saw it. A release installed by day shows from the next night on.",
+      "description": "The installed release, as the hourly media check saw it.",
       "datasource": { "type": "loki", "uid": "loki" },
       "gridPos": { "h": 3, "w": 4, "x": 10, "y": 12 },
       "targets": [
         {
-          "expr": "topk(1, max_over_time({job=\"jelly-stack-cron\", script=\"update-release\"} |= \"Release check complete: \" | regexp `jelly-stack (?P<release>v[0-9.]+) installed` | label_format at=`{{ __timestamp__ | unixEpoch }}` | unwrap at [50h]) by (release))",
+          "expr": "topk(1, max_over_time({job=\"jelly-stack-cron\", script=\"media-check\"} |= \" State: \" | regexp ` release=(?P<release>v[0-9.]+)` | release!=\"\" | label_format at=`{{ __timestamp__ | unixEpoch }}` | unwrap at [3h]) by (release))",
           "queryType": "range",
           "refId": "A",
           "legendFormat": "{{release}}",
@@ -429,12 +451,23 @@
           "calcs": ["lastNotNull"],
           "fields": "/^Time$/"
         },
-        "colorMode": "none",
+        "colorMode": "value",
         "graphMode": "none",
         "textMode": "value"
       },
       "fieldConfig": {
-        "defaults": { "unit": "dateTimeFromNow", "noValue": "None in 2 days" },
+        "defaults": {
+          "unit": "dateTimeFromNow",
+          "noValue": "None in 2 days",
+          "color": { "mode": "thresholds" },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "red", "value": null },
+              { "color": "text", "value": 0 }
+            ]
+          }
+        },
         "overrides": []
       },
       "hideTimeOverride": true

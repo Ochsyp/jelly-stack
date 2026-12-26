@@ -119,6 +119,7 @@ job.now = clock.now
 job.media.address = lambda app: 'http://127.0.0.1:%d' % ports[app]
 job.media.key = lambda app: KEYS[app]
 job.LOGFILE, job.STATEDIR = str(SCRATCH / 'log'), str(SCRATCH / 'state')
+job.VERSION = str(SCRATCH / 'VERSION')
 job.LOCKFILE, job.TRANSACTION, job.TDARR_DB = str(SCRATCH / 'lock'), str(SCRATCH / 'transaction'), str(SCRATCH / 'tdarr.db')
 
 
@@ -154,6 +155,7 @@ def begin(at='2030-01-07 10:00'):
         (SCRATCH / name).unlink(missing_ok=True)
     clock.at = datetime.datetime.fromisoformat(at)
     free[0] = 250 * 10**9
+    (SCRATCH / 'VERSION').write_text('1.2.3\n')
     tdarr()
 
 
@@ -186,7 +188,7 @@ world.missing, world.new = {'sonarr': 22, 'radarr': 4}, {'sonarr': [(1, 'downloa
 tdarr([('Queued', 0), ('Queued', 5), ('Transcode success', 0)], [(1, 'Transcode success'), (30, 'Transcode success'), (2, 'Not required'), (None, '')])
 check('all is well: exit status', run(), 0)
 check('all is well: the numbers', state(), {'missing_episodes': '22', 'missing_films': '3', 'new_episodes': '2', 'new_films': '1', 'sources': '3', 'sources_paused': '0', 'imports': '0',
-                                          'tdarr_waiting': '1', 'tdarr_failed': '0', 'tdarr_done': '1', 'free_gb': '250', 'hands': '0'})
+                                          'tdarr_waiting': '1', 'tdarr_failed': '0', 'tdarr_done': '1', 'free_gb': '250', 'hands': '0', 'release': 'v1.2.3'})
 check('all is well: nothing needs a hand, no daily line', (hands(), 'Daily:' in run.text), ([], False))
 check('each source has its line', re.findall(r'Source: (.*) \| paused_hours=(\d+)', run.text), [('Alpha', '0'), ('Beta   two', '0'), ('Gamma', '0')])
 check('every line can be read by Alloy', [x for x in run.text.splitlines() if not re.match(r'^\[INFO\]  \[2030-01-07 10:00:00\] \S', x)], [])
@@ -211,6 +213,7 @@ begin('2030-01-07 08:00')
 world.down = {'prowlarr', 'sonarr', 'radarr'}
 free[0] = None
 pathlib.Path(job.TDARR_DB).unlink()
+(SCRATCH / 'VERSION').unlink()
 check('nothing answers: exit status', run(), 0)
 check('nothing answers: warnings, no error', (run.text.count('[WARN]'), run.text.count('[ERROR]')), (4, 0))
 check('nothing answers: the daily line says so', re.findall(r'Daily: (.*)', run.text), [

@@ -38,6 +38,8 @@ TRANSACTION = '/var/lib/jelly-stack/transaction'
 # Since when something is wrong, and the switch for Tdarr.
 STATEDIR = '/var/lib/jelly-stack/media-check'
 LOCKFILE = '/run/media-check.lock'
+# The installed release. By day it is newer here than in the log of the nightly release check.
+VERSION = '/srv/jelly-stack/VERSION'
 TDARR_DB = '/srv/jelly-stack/tdarr/server/Tdarr/DB2/SQL/database.db'
 
 # How long something must last before it needs a hand, in hours. The runs are an hour apart.
@@ -219,7 +221,13 @@ class Job:
             self.daily = today
         # The last line of a run: when it no longer comes, this job no longer works.
         self.numbers['hands'] = len(self.hands)
-        self.say('INFO', 'State: ' + ' '.join('%s=%d' % x for x in sorted(self.numbers.items())))
+        state = ' '.join('%s=%d' % x for x in sorted(self.numbers.items()))
+        try:
+            with open(VERSION) as f:
+                release = re.fullmatch(r'\d+\.\d+\.\d+', f.read().strip())
+        except OSError:
+            release = None
+        self.say('INFO', 'State: ' + state + (' release=v' + release[0] if release else ''))
         self.save()
 
     def daily_line(self):
