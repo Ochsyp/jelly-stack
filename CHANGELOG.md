@@ -33,6 +33,44 @@ names it under `### Migration`.
     libraries `sonarr_url`, `sonarr_api_key`, `radarr_url` and `radarr_api_key`.
 - `scripts/build-tdarr-flow.mjs` builds that file from the steps in `examples/tdarr/one-format/`,
   and `scripts/ci/tdarr-flow-test.mjs` tests them.
+- The media search can also look for better versions of what is below the target quality, inside
+  its 20 searches a day. It is off after the install: `media-search.py --look` shows what it would
+  do, and `--better-on` switches it on ([docs/host.md](docs/host.md#the-media-search)).
+
+### Changed
+
+- The media search tests a source whose pause has just run out before it searches there. A search
+  that failed at such a source paused it again for up to 24 hours.
+
+## [4.4.0] - 2026-12-26
+
+A minor: a host on 4.3.0 installs it by itself between 04:55 and 06:15, or you install it by day
+with `sudo /usr/local/lib/jelly-stack/update-release.sh --apply v4.4.0`. Nothing is needed by hand.
+It tells you when a media app needs a hand, and it finds subtitles that do not fit.
+
+**What is new to see:**
+
+- **Grafana's home page** starts with what needs a hand. Below that stand the media numbers, the
+  last backup and update, and the free space. The numbers come after the next full hour.
+- **One line a day in Discord, at 08:00:** what is new, what is missing, the torrent sources, Tdarr
+  and the free space.
+- **One new alert, "Something needs a hand":** for example, a download that cannot be imported, or a
+  film that Tdarr could not convert. It comes once, then once a day while it lasts.
+- **A list of subtitles that do not fit the film,** `Review/subtitles-that-do-not-fit.txt` on the
+  media disk. It comes after the first night and grows for some nights. No subtitle is changed.
+
+**What the install does:**
+
+- **Away for a minute or two:** Grafana, and Alloy, which reads the logs. No media app restarts, so
+  a film goes on playing and Tdarr goes on converting.
+- **Two new cron jobs:** `host/media-check.py` every hour, and `host/subtitle-check.py` from 23:00
+  to 02:30. Both change nothing in the apps. With `--look` each shows at once what it knows.
+- **The way back:** `sudo /usr/local/lib/jelly-stack/update-release.sh --rollback` brings back
+  4.3.0. Grafana keeps the four new alert rules, and after three hours "Media check hasn't run
+  recently" comes. A silence in Grafana quiets it. The list and the notes of both jobs stay.
+
+### Added
+
 - An hourly check of Sonarr, Radarr, Prowlarr and Tdarr. Grafana sends one alert for what needs a
   hand, such as a download that cannot be imported, and repeats it once a day.
 - One line a day in Discord, at 08:00: what is new, what is missing, the torrent sources, Tdarr and
@@ -1050,7 +1088,8 @@ Compared with the files the host runs now:
   whole and no new finding comes from it. Its sample addresses move from private ranges to the
   documentation ranges.
 
-[Unreleased]: https://github.com/Ochsyp/jelly-stack/compare/v4.3.0...HEAD
+[Unreleased]: https://github.com/Ochsyp/jelly-stack/compare/v4.4.0...HEAD
+[4.4.0]: https://github.com/Ochsyp/jelly-stack/compare/v4.3.0...v4.4.0
 [4.3.0]: https://github.com/Ochsyp/jelly-stack/compare/v4.2.1...v4.3.0
 [4.2.1]: https://github.com/Ochsyp/jelly-stack/compare/v4.2.0...v4.2.1
 [4.2.0]: https://github.com/Ochsyp/jelly-stack/compare/v4.1.1...v4.2.0

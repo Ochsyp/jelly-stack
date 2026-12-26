@@ -58,6 +58,9 @@ class World:
         self.long = set()                   # apps that report their pauses as older than 6 hours
         self.queue = {'sonarr': [], 'radarr': []}
         self.missing = {'sonarr': [], 'radarr': []}
+        self.below = {'sonarr': [], 'radarr': []}
+        self.files = {}                     # episodes with a file, by series and season
+        self.no_lists = set()               # apps that do not give the list of what is below the target
         self.asked, self.commands, self.removed = [], [], []
         self.down, self.hang = set(), set()
         self.cut = set()                    # apps that close the connection in the middle of an answer
@@ -177,6 +180,15 @@ class Handler(BaseHTTPRequestHandler):
             if query.get('monitored') != 'true':
                 return self.answer(400, {})
             return self.answer(200, {'totalRecords': len(world.missing[app]), 'records': world.missing[app]})
+        if (method, part) == ('GET', ['wanted', 'cutoff']):
+            if query.get('monitored') != 'true' or app in world.no_lists:
+                return self.answer(400, {})
+            return self.answer(200, {'totalRecords': len(world.below[app]), 'records': world.below[app]})
+        if (app, method, part) == ('sonarr', 'GET', ['series']):
+            kinds = {e['seriesId']: e['series']['seriesType'] for e in world.below[app]}
+            return self.answer(200, [{'id': i, 'title': TITLE, 'seriesType': kinds.get(i, 'standard'), 'seasons': [
+                {'seasonNumber': season, 'monitored': True, 'statistics': {'episodeFileCount': n}} for (series, season), n in world.files.items() if series == i] + [
+                {'seasonNumber': 99, 'monitored': False}]} for i in sorted({i for i, _ in world.files})])
         if (method, part) == ('POST', ['command']):
             if app in world.no_commands:
                 return self.answer(500, {})
@@ -307,6 +319,35 @@ for _ in range(9):
 check('never more than 8 tests of one source on one day', len(world.asked) == 8, len(world.asked))
 run(hours=24)
 check('the next day it is tested again', len(world.asked) == 9, len(world.asked))
+
+# Prowlarr names a pause only while it runs, although one more failure starts the next one.
+fresh()
+quiet_week()
+run('--off')
+world.paused['prowlarr'] = {1}
+run(hours=3)
+run('--on')
+world.paused['prowlarr'] = set()
+world.dead = {1}
+world.missing['sonarr'] = SEASON
+run(hours=24 * 7)
+check('a source whose pause ran out is tested before the first search', world.asked == [('test in prowlarr', 1)] and len(world.commands) == 1, (world.asked, world.commands))
+check('and counts as paused until a test succeeds', '1 of 3 sources paused' in run.log and world.paused['prowlarr'] == {1}, run.log)
+world.dead = set()
+run(hours=3)
+check('a good test brings it back and starts one more round', world.asked[1:] == [('test in prowlarr', 1)] and len(world.commands) == 2, (world.asked, world.commands))
+run(hours=3)
+check('after that it is not tested again', len(world.asked) == 2, world.asked)
+
+fresh()
+quiet_week()
+world.paused['prowlarr'] = {1}
+world.dead = {1}
+run(hours=3)
+del world.sources[1]
+world.paused['prowlarr'] = set()
+run(hours=3)
+check('a source that was removed is forgotten', world.asked == [('test in prowlarr', 1)] and '0 of 2 sources paused' in run.log and '[WARN]' not in run.log, (world.asked, run.log))
 
 fresh()
 world.missing['sonarr'] = SEASON
@@ -491,6 +532,146 @@ world.queue['sonarr'] = []
 run(hours=3)
 check('and what was held back is made up for', world.commands[1:] == [{'name': 'SeasonSearch', 'seriesId': 1, 'seasonNumber': 2}], world.commands)
 
+# --- better versions -------------------------------------------------------------------------------
+def season(series, number, below, files=None, kind='standard', searched=None):
+    """A season with FILES files, of which the first BELOW are below the target quality."""
+    world.files[series, number] = files or below
+    world.below['sonarr'] += [dict(episode(series, number, n, kind), **({'lastSearchTime': searched} if searched else {})) for n in range(1, below + 1)]
+
+
+def film(number, searched=None):
+    world.below['radarr'].append(dict({'id': number, 'title': TITLE}, **({'lastSearchTime': searched} if searched else {})))
+
+
+def better(*args, on=True):
+    fresh()
+    if on:
+        run('--better-on')
+
+
+SEASONS = lambda numbers: [{'name': 'SeasonSearch', 'seriesId': i, 'seasonNumber': 1} for i in numbers]
+
+better(on=False)
+season(1, 1, 10)
+film(7)
+run()
+check('better versions: after the install it only says what it would do', world.commands == [] and 'Would start 2 of 2 searches for better versions' in run.log and '--better-on' in run.log, (world.commands, run.log))
+run('--better-on')
+check('--better-on says so', 'on' in run.out, run.out)
+run('--look')
+check('better versions: --look starts nothing', world.commands == [] and 'Would start 2 of 2 searches for better versions' in run.out and '--better-on' not in run.out, run.out)
+run(hours=3)
+check('switched on, it searches for them', len(world.commands) == 2 and 'Started 2 of 2 searches for better versions' in run.log, (world.commands, run.log))
+run('--better-off')
+season(2, 1, 5)
+run(hours=3)
+check('--better-off stops it', len(world.commands) == 2, world.commands)
+
+better()
+run('--off')
+season(1, 1, 10)
+run()
+check('with the media search off nothing better is searched for', world.commands == [], world.commands)
+run('--better-on')
+check('--better-on says when the media search itself is off', '--on' in run.out.replace('--better-on', ''), run.out)
+
+better()
+season(1, 1, 10)
+season(2, 1, 2, files=8)
+season(3, 1, 1)
+season(4, 0, 2)
+season(5, 1, 2, kind='anime')
+film(7)
+for _ in range(4):
+    run(hours=3)
+check('a season in one go only where every file is below the target', sorted(map(str, world.commands)) == sorted(map(str, SEASONS([1]) + [
+    {'name': 'EpisodeSearch', 'episodeIds': [i]} for i in (20101, 20102, 30101, 40001, 40002, 50101, 50102)] + [{'name': 'MoviesSearch', 'movieIds': [7]}])), world.commands)
+
+better()
+for i in range(1, 50):
+    season(i, 1, 10)
+run()
+check('better versions: at most 3 searches in one run', len(world.commands) == 3, world.commands)
+for _ in range(7):
+    run(hours=2)
+check('better versions leave 5 of the 20 searches for the rest of the day', clock[0].date() == SATURDAY.date() and len(world.commands) == 15, (clock[0], len(world.commands)))
+world.queue['sonarr'] = empty('sonarr', 1)
+run(hours=0.1)
+run(hours=2.6)
+check('so an empty download is still searched for again', [r[1]['skipRedownload'] for r in world.removed] == ['false'], (clock[0], world.removed))
+
+better()
+world.missing['sonarr'] = [episode(i, 1, 1) for i in (91, 92)]
+season(1, 1, 10)
+season(2, 1, 10)
+run()
+check('what is missing goes first, 3 searches together', len(world.commands) == 3 and [c['name'] for c in world.commands] == ['EpisodeSearch', 'EpisodeSearch', 'SeasonSearch'], world.commands)
+
+better()
+season(1, 1, 10)
+run()
+run(hours=24 * 29)
+check('each one again only after 30 days', len(world.commands) == 1, world.commands)
+run(hours=24)
+check('and then again', len(world.commands) == 2, world.commands)
+world.below['sonarr'] = world.below['sonarr'][:6]
+run(hours=24)
+check('the rest of a season that has just been searched for waits too', len(world.commands) == 2, world.commands)
+run(hours=24 * 30)
+check('and is then searched for one by one', len(world.commands) == 5, world.commands)
+
+better()
+season(1, 1, 10)
+run()
+below, world.below['sonarr'] = world.below['sonarr'], []
+run(hours=3)
+world.below['sonarr'] = below
+run(hours=3)
+check('one that left the list and came back is not searched for at once', len(world.commands) == 1, world.commands)
+
+better()
+season(1, 1, 5, searched='2026-12-23T10:00:00Z')
+season(2, 1, 5, searched='2026-02-01T10:00:00Z')
+season(3, 1, 5)
+season(4, 1, 5, searched='2026-10-01T10:00:00Z')
+run()
+check('the ones the app has not searched for longest come first', world.commands == SEASONS([3, 2, 4]), world.commands)
+
+better()
+season(1, 1, 5)
+season(2, 1, 2, files=8)
+film(7)
+film(8)
+world.queue['sonarr'] = [dict(entry('sonarr', 1)[0], episodeId=10103), dict(entry('sonarr', 2)[0], episodeId=20101)]
+world.queue['radarr'] = [dict(entry('radarr', 3)[0], movieId=7)]
+run()
+check('what is being downloaded is left out, and so is its whole season', sorted(map(str, world.commands)) == sorted(map(str, [{'name': 'EpisodeSearch', 'episodeIds': [20102]}, {'name': 'MoviesSearch', 'movieIds': [8]}])), world.commands)
+
+for what, change in HOLDS:
+    better()
+    season(1, 1, 5)
+    change()
+    run()
+    check('nothing better is searched for while %s, and the log says why' % what, world.commands == [] and 'No search for better versions in Sonarr now: ' in run.log and '[ERROR]' not in run.log, (world.commands, run.log))
+
+for fault, change in (('gives no list', lambda: world.no_lists.add('sonarr')), ('is down', lambda: world.down.add('sonarr')), ('refuses the search', lambda: world.no_commands.add('sonarr'))):
+    better()
+    season(1, 1, 5)
+    film(7)
+    change()
+    run()
+    check('Sonarr %s: a warning, and the film is searched for' % fault, world.commands == [{'name': 'MoviesSearch', 'movieIds': [7]}] and '[WARN]' in run.log and '[ERROR]' not in run.log, (world.commands, run.log))
+    world.no_lists.clear(), world.down.clear(), world.no_commands.clear()
+    run(hours=3)
+    check('Sonarr %s: later the season too' % fault, world.commands[1:] == SEASONS([1]), world.commands)
+
+better()
+season(1, 1, 10)
+state = SCRATCH / 'var/lib/jelly-stack/media-search/state.json'
+state.write_text(json.dumps({'day': SATURDAY.date().isoformat(), 'searches': 14, 'week': '2026-12-20', 'round': '2026-12-20T07:20:00', 'searched': {}}))
+run()
+check('the state of the release before is read on', len(world.commands) == 1 and '15 of 20' in run.log, (world.commands, run.log))
+
 # --- faults ----------------------------------------------------------------------------------------
 for app in KEYS:
     for fault in ('down', 'hang', 'cut'):
@@ -566,7 +747,7 @@ check('--look changes nothing when it is on', (len(world.asked), len(world.comma
 run('--off')
 run(hours=48)
 check('--off stops it', (len(world.asked), len(world.commands)) == asked, world.asked)
-check('any other option is refused', run('--now') == 64 and run('--on', '--off') == 64, run.out)
+check('any other option is refused', run('--now') == 64 and run('--on', '--off') == 64 and run('--look', '--better-on') == 64, run.out)
 
 # --- secrets, titles, rights -----------------------------------------------------------------------
 text = '\n'.join(everything) + ''.join(p.read_text() for p in (SCRATCH / 'var').rglob('*') if p.is_file())

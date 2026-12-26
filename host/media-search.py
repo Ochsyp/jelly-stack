@@ -6,13 +6,16 @@
 # Sonarr and Radarr find new releases by themselves, but they do not look again for what they once
 # missed, and a source they paused after failures can stay paused for days. This job, from cron
 # seven times a day, does in this order:
-#   - test each source that Prowlarr has paused, then the same source in an app that has paused it
-#     itself: a good test ends a pause at once, a failed one makes it longer, so Prowlarr comes
-#     first and nothing is tested more than MAX_TESTS times a day;
+#   - test each source that Prowlarr has paused, also when the pause has run out since, then the
+#     same source in an app that has paused it itself: a good test ends a pause at once, a failed
+#     one makes it longer, so Prowlarr comes first and nothing is tested more than MAX_TESTS times
+#     a day;
 #   - remove downloads that are finished with 0 bytes, block that release and search again. They
 #     held only programs, which qBittorrent leaves out, and the app would wait for ever;
 #   - search for what is missing: one round a week, from Sunday on, and one more when a paused
-#     source works again, at most once a day.
+#     source works again, at most once a day;
+#   - search for a better version of what is below the target quality, each once in 30 days. It has
+#     a switch of its own and takes only what the others leave.
 # All searches together stay below MAX_SEARCHES a day. It holds back while an app has many
 # downloads waiting, no source works, or the download disk would run full.
 #
@@ -25,6 +28,8 @@
 #   sudo /srv/jelly-stack/host/media-search.py --look    # show what it would do now, change nothing
 #   sudo /srv/jelly-stack/host/media-search.py --on      # from now on it works
 #   sudo /srv/jelly-stack/host/media-search.py --off     # from now on it only writes down
+#   sudo /srv/jelly-stack/host/media-search.py --better-on     # from now on also better versions
+#   sudo /srv/jelly-stack/host/media-search.py --better-off    # no better versions any more
 # -------------------------------------------------------
 
 import datetime
@@ -45,7 +50,7 @@ import xml.etree.ElementTree as ET
 LOGFILE="/var/log/media-search.log"
 # An unfinished install of a release: every job that changes something stands still meanwhile.
 TRANSACTION = '/var/lib/jelly-stack/transaction'
-# The switch, today's counters, the open round and the empty downloads seen so far.
+# The two switches, today's counters, the paused sources, the last searches and the empty downloads.
 STATEDIR = '/var/lib/jelly-stack/media-search'
 LOCKFILE = '/run/media-search.lock'
 STACKDIR = '/srv/jelly-stack'
@@ -54,7 +59,9 @@ DOWNLOADS = '/mnt/downloads'
 NETWORK = 'jelly-stack_jelly_internal'
 
 MAX_SEARCHES = 20       # a day, for everything together
-MAX_PER_RUN = 3         # searches for missing items in one run
+MAX_PER_RUN = 3         # searches for missing items and better versions in one run
+KEEP_FOR_REST = 5       # searches a day that better versions leave for the others
+BETTER_AFTER = 30       # days until the same better version is searched for again
 MAX_TESTS = 8           # a day, for one source in one app
 MAX_EMPTY = 5           # more empty downloads at once mean something else is wrong
 EMPTY_AFTER = 2.5       # hours; the runs are 3 hours apart
@@ -144,6 +151,7 @@ class App:
 class Job:
     def __init__(self, live, look):
         self.live, self.look = live, look       # live: it acts; look: it writes no file at all
+        self.better = os.path.exists(STATEDIR + '/better-on')
         self.today = now().date().isoformat()
         self.apps, self.paused, self.back = {}, 0, False
         self.load()
@@ -156,7 +164,7 @@ class Job:
             write_log(line)
 
     def load(self):
-        empty = {'day': self.today, 'searches': 0, 'tests': {}, 'week': '', 'extra': '', 'round': '', 'searched': {}, 'empty': {}, 'alarm': ''}
+        empty = {'day': self.today, 'searches': 0, 'tests': {}, 'paused': [], 'week': '', 'extra': '', 'round': '', 'searched': {}, 'better': {}, 'empty': {}, 'alarm': ''}
         self.state = dict(empty)
         try:
             with open(STATEDIR + '/state.json') as f:
@@ -227,9 +235,13 @@ class Job:
     def wake_prowlarr(self, prowlarr):
         """The sources by id, and the ids of those that work."""
         sources = {s['id']: s for s in prowlarr.get('indexer') if s['enable']}
-        paused = {s['indexerId'] for s in prowlarr.get('indexerstatus')} & set(sources)
+        # Prowlarr names a pause only while it runs. A source whose pause ran out has not shown yet that it works,
+        # and its next failure starts the next long pause, so it stays on this list until a test succeeds.
+        paused = ({s['indexerId'] for s in prowlarr.get('indexerstatus')} | set(self.state['paused'])) & set(sources)
         self.paused = len(paused)
         awake = {i for i in sorted(paused) if self.test(prowlarr, sources[i], sources[i]['name'])}
+        self.state['paused'] = sorted(paused - awake)
+        self.save()
         return sources, set(sources) - paused | awake
 
     def wake_app(self, app, prowlarr, works):
@@ -351,20 +363,76 @@ class Job:
             if any(k.startswith(app) for k in due):
                 self.say('INFO', 'Not searching in %s now: %s.' % (NAME[app], reason))
                 due = [k for k in due if not k.startswith(app)]
-        count = 0
-        for k in due[:min(MAX_PER_RUN, self.left())]:
-            if k.split(' ')[0] not in self.apps:
-                continue
-            if self.live:
-                self.spend(1)
-                if self.reachable(k.split(' ')[0], lambda a, c=searches[k]: a.api('POST', 'command', c)) is None:
-                    continue
-                self.state['searched'][k] = now().isoformat()
-                self.save()
-            count += 1
+        count = self.start(due[:MAX_PER_RUN], searches, 'searched', self.live)
         if count:
             self.say('INFO', '%s %d of %d searches for missing items that are due.' % ('Started' if self.live else 'Would start', count, len(due)))
-        return len(searches)
+        return len(searches), count
+
+    def start(self, keys, searches, kind, live):
+        """Start these searches while the day has some left, and remember when; the number started."""
+        count = 0
+        for k in keys[:max(0, self.left())]:
+            app = k.split(' ')[0]
+            if app not in self.apps:
+                continue
+            if live:
+                self.spend(1)
+                if self.reachable(app, lambda a, c=searches[k]: a.api('POST', 'command', c)) is None:
+                    continue
+                self.state[kind][k] = now().isoformat()
+                self.save()
+            count += 1
+        return count
+
+    # --- better versions ---------------------------------------------------------------------------
+    def below_target(self, app, queue):
+        """The searches for what is below the target quality, by what to remember each by: the command, the key of
+        its season, and when the app itself last searched for it."""
+        records = app.get('wanted/cutoff?page=1&pageSize=5000&monitored=true')['records']
+        if app.app == 'radarr':
+            waiting = {r.get('movieId') for records_ in queue.values() for r in records_}
+            return {'radarr %d' % m['id']: ({'name': 'MoviesSearch', 'movieIds': [m['id']]}, '', m.get('lastSearchTime') or '') for m in records if m['id'] not in waiting}
+        waiting = {r.get('episodeId') for records_ in queue.values() for r in records_}
+        kinds, files, seasons = {}, {}, {}
+        for s in app.get('series') if records else []:
+            kinds[s['id']] = str(s.get('seriesType')).lower()
+            files.update({(s['id'], n['seasonNumber']): (n.get('statistics') or {}).get('episodeFileCount') for n in s.get('seasons') or []})
+        for e in records:
+            seasons.setdefault((e['seriesId'], e['seasonNumber']), []).append(e)
+        searches = {}
+        for (series, season), episodes in seasons.items():
+            whole = 'sonarr %d season %d' % (series, season)
+            free = [e for e in episodes if e['id'] not in waiting]
+            # Sonarr takes a season's pack only when it improves every file, and a season search would also bring
+            # other versions of the episodes that are good enough.
+            if len(episodes) > 1 and season > 0 and kinds.get(series) != 'anime' and files.get((series, season)) == len(episodes):
+                if len(free) == len(episodes):
+                    searches[whole] = ({'name': 'SeasonSearch', 'seriesId': series, 'seasonNumber': season}, whole, min(e.get('lastSearchTime') or '' for e in episodes))
+            else:
+                searches.update({'sonarr episode %d' % e['id']: ({'name': 'EpisodeSearch', 'episodeIds': [e['id']]}, whole, e.get('lastSearchTime') or '') for e in free})
+        return searches
+
+    def improve(self, queues, held, started):
+        room = min(MAX_PER_RUN - started, self.left() - KEEP_FOR_REST)
+        if room <= 0:
+            return
+        for app, reason in held.items():
+            if self.better:
+                self.say('INFO', 'No search for better versions in %s now: %s.' % (NAME[app], reason))
+        found = {}
+        for app, queue in queues.items():
+            if app not in held:
+                found.update(self.reachable(app, lambda a, q=queue: self.below_target(a, q)) or {})
+        # What is improved leaves the list by itself. Its time stays, because it can come back when a download fails.
+        limit = (now() - datetime.timedelta(days=BETTER_AFTER)).isoformat()
+        done = self.state['better'] = {k: v for k, v in self.state['better'].items() if v > limit}
+        due = sorted((k for k, (_, season, _) in found.items() if k not in done and season not in done), key=lambda k: (found[k][2], k))
+        self.save()
+        live = self.live and self.better
+        count = self.start(due[:room], {k: command for k, (command, _, _) in found.items()}, 'better', live)
+        if count:
+            self.say('INFO', '%s %d of %d searches for better versions that are due%s.' % (
+                'Started' if live else 'Would start', count, len(due), '' if self.better else '; --better-on switches that on'))
 
     # --- one run -----------------------------------------------------------------------------------
     def run(self):
@@ -384,7 +452,8 @@ class Job:
         queues = {app: queue for app, queue in queues.items() if queue is not None}
         held = self.hold(queues, works)
         self.clear_empty(queues, held)
-        missing = self.search(queues, held)
+        missing, started = self.search(queues, held)
+        self.improve(queues, held, started)
         self.say('INFO', 'Run finished: %d of %d sources paused at the start, %d searches missing items need, %d of %d searches used today.' % (
             self.paused, len(sources), missing, self.state['searches'], MAX_SEARCHES))
 
@@ -410,26 +479,31 @@ def write_log(line):
         f.write(line + '\n')
 
 
-def switch(on):
-    path = STATEDIR + '/on'
-    if on:
+def switch(name):
+    """--on, --off, --better-on and --better-off: a file in the state folder is the switch."""
+    path = STATEDIR + ('/better-on' if name.startswith('--better') else '/on')
+    if name.endswith('on'):
         open(path, 'w').close()
-        print('The media search is on: it works from its next run.')
-    else:
-        if os.path.exists(path):
-            os.remove(path)
-        print('The media search is off: it only writes down what it would do. Downloads that run go on.')
+    elif os.path.exists(path):
+        os.remove(path)
+    print({'--on': 'The media search is on: it works from its next run.',
+           '--off': 'The media search is off: it only writes down what it would do. Downloads that run go on.',
+           '--better-on': 'The search for better versions is on, from the next run.',
+           '--better-off': 'The search for better versions is off. Downloads that run go on.'}[name])
+    if name == '--better-on' and not os.path.exists(STATEDIR + '/on'):
+        print('The media search itself is off, so nothing is searched for until you run it with --on.')
 
 
 def main(args):
-    if args not in ([], ['--look'], ['--on'], ['--off']):
-        print('Usage: media-search.py [--look | --on | --off]', file=sys.stderr)
+    switches = (['--on'], ['--off'], ['--better-on'], ['--better-off'])
+    if args not in ([], ['--look']) + switches:
+        print('Usage: media-search.py [--look | --on | --off | --better-on | --better-off]', file=sys.stderr)
         return 64
     look = args == ['--look']
     try:
         os.makedirs(STATEDIR, mode=0o700, exist_ok=True)
-        if args in (['--on'], ['--off']):
-            switch(args == ['--on'])
+        if args in switches:
+            switch(args[0])
             return 0
         if os.path.exists(TRANSACTION):
             if look:
