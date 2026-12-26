@@ -26,6 +26,11 @@ mountpoint /mnt/media && sudo install -D -m 0644 /dev/null /mnt/media/Videos/.li
   videos would otherwise land on the system disk. The hourly media check says when the marker is
   missing.
 
+- Documents for the apps, from [docs/apps.md](docs/apps.md) on: how Sonarr, Radarr, Prowlarr,
+  qBittorrent, Jackett and Bazarr are set up, and why.
+- `host/app-settings.py` compares those documents with the apps. It only reads, and shows no key, no
+  account and no name of a source ([docs/apps.md](docs/apps.md#keeping-the-pages-true)).
+
 ### Changed
 
 - Pi-hole's upstream servers and DNSSEC now stand in `docker-compose.yml`, so that a rebuilt host

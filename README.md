@@ -130,7 +130,7 @@ These steps leave two cron jobs and one unit without their program:
 | `docker-compose.yml`, `.env.example` | all services, networks and shared defaults; every variable Compose and the scripts read |
 | `examples/` | sanitised seed configs for Jackett and Tdarr, which rewrite their own files |
 | `grafana/` | provisioning: data sources, dashboards, alert rules |
-| `host/` | the update scripts, the release updater, the watchdogs, cron jobs, systemd units and a reference copy of `/etc/fstab` |
+| `host/` | the update scripts, the release updater, the watchdogs, cron jobs, the list of the apps' settings, systemd units and a reference copy of `/etc/fstab` |
 | `nginx/` | the reverse proxy |
 | `prometheus/` | scrape and probe config, with the probe targets' examples |
 | `scripts/` | `check-local.sh`, the consistency checks, the dashboard fetch, and the test harnesses in `ci/` |
@@ -155,6 +155,7 @@ The files that `.github/standard/MANIFEST` lists come from the
 |---|---|
 | [docs/architecture.md](docs/architecture.md) | networks, the way out, the way in, monitoring |
 | [docs/setup.md](docs/setup.md) | secrets, files only the host has, Tdarr's login, Jellyfin's user |
+| [docs/apps.md](docs/apps.md) | what each app does, and how it is set up and why |
 | [docs/host.md](docs/host.md) | folders, nightly jobs, units, the backup image |
 | [docs/alerts.md](docs/alerts.md) | what pages, quiet hours, tests |
 | [docs/releases.md](docs/releases.md) | how a release reaches the host, how to stop one, commands |
