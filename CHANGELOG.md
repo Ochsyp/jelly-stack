@@ -10,12 +10,16 @@ names it under `### Migration`.
 
 ### Added
 
-- Prowlarr knows two more kinds of torrent source. Both ask an open JSON interface, so they need no
+- Prowlarr knows two more kinds of torrent source, which ask an open JSON interface and need no
   FlareSolverr. The files name no site; [docs/setup.md](docs/setup.md) says how to add one.
-  Prowlarr is away for some seconds during the install. Definitions of your own in
-  `prowlarr/Definitions/Custom` are hidden from now on: copy them into `indexer-definitions/`.
-- CI runs the real Prowlarr with these files against made-up sources: good, empty and broken
-  answers, a new host, a host with its own copies of the files, and the way back.
+  Prowlarr is away for some seconds during the install.
+- CI runs the real Prowlarr with these files against made-up sources, on a new host, on a host
+  with its own copies of the files, and on the way back.
+
+### Changed
+
+- Definitions of your own in `prowlarr/Definitions/Custom` are hidden from now on: copy them into
+  `indexer-definitions/`.
 
 ## [4.2.1] - 2026-12-25
 

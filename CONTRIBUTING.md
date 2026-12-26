@@ -211,6 +211,7 @@ CI runs three stages of this repository's own, beside the standard's checks:
   its worker and the token provider from their pinned images, cAdvisor, whose metrics it checks, and
   Alloy, whose lines it compares with `scripts/ci/alloy-lines.py`. Real traffic goes through the
   firewall's rules, and what they must stop is tried too.
+
   Jellyfin moves from root to a normal user and back, as [docs/setup.md](docs/setup.md#jellyfins-user)
   says. Prowlarr runs with the files of `indexer-definitions/` against made-up sources
   (`scripts/ci/indexer-definitions-fake.py`).
