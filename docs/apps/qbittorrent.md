@@ -3,7 +3,7 @@
 qBittorrent downloads what Sonarr and Radarr choose. Jackett belongs to it: it fills the search page
 inside qBittorrent, for searches by hand.
 
-- **Nothing is uploaded on purpose.** See [No upload](#no-upload).
+- **The upload is as good as off.** See [No upload](#no-upload).
 - **qBittorrent reaches the internet directly,** without Squid. The firewall keeps it out of the home
   network ([architecture.md](../architecture.md#the-way-out)).
 - **The settings live in both apps' own files.** The nightly backup image holds them

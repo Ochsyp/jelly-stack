@@ -17,7 +17,7 @@ flowchart LR
   R[Radarr] --> P
   P --> K{Kind of source}
   K -->|checks for a browser| F[FlareSolverr]
-  K -->|web page or JSON| Q[Squid]
+  K -->|all others| Q[Squid]
   F --> Q
   Q --> I[The site]
 ```
@@ -36,9 +36,9 @@ Five public sources are on:
 | Priority | Kind | Sonarr | Radarr | Newest entries |
 |---|---|---|---|---|
 | 10 | site behind a browser check, through FlareSolverr | yes | yes | no, searches only |
-| 11 | web page | yes | yes | yes |
+| 11 | comes with Prowlarr | yes | yes | yes |
 | 11 | JSON by source | yes | yes | yes |
-| 25 | web page | yes | yes | yes |
+| 25 | comes with Prowlarr | yes | yes | yes |
 | 25 | JSON by IMDb id | yes | no, it holds only series | yes |
 
 - **A lower number counts first,** but only between releases that are otherwise equal. Quality and score
