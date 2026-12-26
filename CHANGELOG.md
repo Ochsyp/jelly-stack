@@ -8,6 +8,12 @@ names it under `### Migration`.
 
 ## [Unreleased]
 
+### Added
+
+- The media search can also look for better versions of what is below the target quality, inside
+  its 20 searches a day. It is off after the install: `media-search.py --look` shows what it would
+  do, and `--better-on` switches it on ([docs/host.md](docs/host.md#the-media-search)).
+
 ## [4.4.0] - 2026-12-26
 
 A minor: a host on 4.3.0 installs it by itself between 04:55 and 06:15, or you install it by day
