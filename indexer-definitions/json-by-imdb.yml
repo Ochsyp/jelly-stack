@@ -1,0 +1,81 @@
+---
+# A source of series that answers in JSON and finds a show by its IMDb id, not by its name.
+#
+# Compose mounts this folder read-only into Prowlarr, which lists the file under "Add Indexer". The
+# address below is a placeholder: docs/setup.md says how a source gets its real one.
+id: json-by-imdb
+name: JSON by IMDb id
+description: "Series from a source with a JSON interface: its newest entries, and one show by its IMDb id"
+language: en-US
+type: public
+encoding: UTF-8
+requestDelay: 5
+links:
+  - https://indexer.example.invalid/
+
+caps:
+  categories:
+    1: TV
+
+  modes:
+    search: [q]
+    # The source cannot search by name. Prowlarr offers it to the apps all the same, and Sonarr tries it
+    # when the id finds nothing: it then gets those of the newest entries that share words with the name.
+    tv-search: [season, ep, imdbid]
+
+settings: []
+
+search:
+  # The feed is one request: without an id all three paths are the same address, which Prowlarr asks
+  # only once. A page past the last one has no list at all and ends with its own number; anything
+  # else without a list is an error.
+  paths:
+    - path: "api/get-torrents?limit=100&page=1{{ if .Query.IMDBIDShort }}&imdb_id={{ .Query.IMDBIDShort }}{{ else }}{{ end }}"
+      response:
+        type: json
+        noResultsMessage: '"page":1}'
+    - path: "api/get-torrents?limit=100&page={{ if .Query.IMDBIDShort }}2&imdb_id={{ .Query.IMDBIDShort }}{{ else }}1{{ end }}"
+      response:
+        type: json
+        noResultsMessage: '"page":2}'
+    - path: "api/get-torrents?limit=100&page={{ if .Query.IMDBIDShort }}3&imdb_id={{ .Query.IMDBIDShort }}{{ else }}1{{ end }}"
+      response:
+        type: json
+        noResultsMessage: '"page":3}'
+
+  rows:
+    selector: torrents
+    # A search for words looks through the newest entries only.
+    filters:
+      - name: andmatch
+
+  fields:
+    category:
+      text: 1
+    _title:
+      selector: title
+    # A source may end each title with its own name, which would hide who made the release. So the last
+    # word goes when the source's address begins with it.
+    title:
+      text: "{{ .Result._title }}|{{ .Config.sitelink }}"
+      filters:
+        - name: re_replace
+          args: ['(?i)(?:(?:[ .]+|(?=\[))\[?([a-z0-9]{3,})(?:x?\.[a-z]+)?\]?)\|https?://(?:www\.)?\1.*$|\|https?://.*$', ""]
+    infohash:
+      selector: hash
+    magnet:
+      selector: magnet_url
+    # The source's IMDb id is not passed on. Sonarr would accept a release by the id alone, and one
+    # wrong id at the source would bring a wrong show. Without it the title has to match.
+    date:
+      selector: date_released_unix
+    size:
+      selector: size_bytes
+    seeders:
+      selector: seeds
+    leechers:
+      selector: peers
+    downloadvolumefactor:
+      text: 0
+    uploadvolumefactor:
+      text: 1

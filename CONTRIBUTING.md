@@ -212,7 +212,8 @@ CI runs three stages of this repository's own, beside the standard's checks:
   Alloy, whose lines it compares with `scripts/ci/alloy-lines.py`. Real traffic goes through the
   firewall's rules, and what they must stop is tried too.
   Jellyfin moves from root to a normal user and back, as [docs/setup.md](docs/setup.md#jellyfins-user)
-  says.
+  says. Prowlarr runs with the files of `indexer-definitions/` against made-up sources
+  (`scripts/ci/indexer-definitions-fake.py`).
 
 `ci/test` and `ci/system` install files as root and start containers, so they refuse to run
 outside GitHub Actions. All three also run every Monday (`CI_WEEKLY=yes`).
