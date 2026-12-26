@@ -5,7 +5,7 @@
 #
 # Runs every config check that needs no CI runner: shell syntax, JSON, cross-file
 # consistency, the firewall, updater, preflight, install, guards, container update, image pin,
-# mount watchdog, alert path watchdog, image download, media search, media check and
+# mount watchdog, alert path watchdog, image and dashboard download, media search, media check and
 # check-local skip harnesses, plus
 # ShellCheck, yamllint, Compose, promtool, Loki and actionlint when they are on PATH. With podman
 # or Docker, the host scripts' harnesses also run in ci/test's pinned Debian 12 image with mawk,
@@ -84,6 +84,8 @@ check "mount watchdog harness" bash scripts/ci/mount-watchdog-test.sh
 check "alert path watchdog harness" bash scripts/ci/alert-path-watchdog-test.sh
 # How CI gets its images: the mirror, the tries, and the one line when an image cannot be had.
 check "image download harness" bash scripts/ci/pull-images-test.sh
+# The same for the community dashboards, which the host downloads too.
+check "dashboard download harness" bash scripts/ci/fetch-dashboards-test.sh
 # The media search against stand-ins for Prowlarr, Sonarr and Radarr that refuse as the real ones do.
 check "media search harness" python3 scripts/ci/media-search-test.py
 check "media check harness" python3 scripts/ci/media-check-test.py

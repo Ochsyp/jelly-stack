@@ -32,10 +32,26 @@ DASHBOARDS=(
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
+# Download $2 as $1. Its site can be away for a moment, so it is tried again for about two minutes;
+# then one line names it.
+download() {
+  local file="$1" url="$2" wait site
+  for wait in 0 10 30 60; do
+    if (( wait )); then
+      echo "$file: no download, next try in $wait s" >&2
+      sleep "$wait"
+    fi
+    curl -fsSL --max-time 60 -o "$TMP/$file" "$url" 2> "$TMP/answer" && return
+  done
+  site="${url#https://}"
+  echo "ERROR: could not download $file from ${site%%/*} in four tries. The last answer: $(tail -n 1 "$TMP/answer")" >&2
+  return 1
+}
+
 # Prepare every dashboard first, so a failed download installs none of them.
 for entry in "${DASHBOARDS[@]}"; do
   read -r file url sha256 input rows <<< "$entry"
-  curl -fsSL --max-time 60 -o "$TMP/$file" "$url"
+  download "$file" "$url" || exit 1
   if ! echo "$sha256  $TMP/$file" | sha256sum -c --status; then
     echo "ERROR: $file does not match its pinned SHA-256." >&2
     exit 1
