@@ -40,9 +40,9 @@ for harness in "${harnesses[@]}"; do
   echo "== $harness under $version"
   bash "scripts/ci/$harness.sh" || { echo "FAILED: $harness" >&2; status=1; }
 done
-# The media search with Debian 12's Python 3.11, the Pi's.
-echo "== media-search-test under $(python3 --version)"
-python3 scripts/ci/media-search-test.py || { echo "FAILED: media-search-test" >&2; status=1; }
-echo "== media-check-test under $(python3 --version)"
-python3 scripts/ci/media-check-test.py || { echo "FAILED: media-check-test" >&2; status=1; }
+# The Python scripts with Debian 12's Python 3.11, the Pi's.
+for harness in media-search-test media-check-test subtitle-check-test; do
+  echo "== $harness under $(python3 --version)"
+  python3 "scripts/ci/$harness.py" || { echo "FAILED: $harness" >&2; status=1; }
+done
 exit "$status"

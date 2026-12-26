@@ -79,6 +79,11 @@
 # numbers of Grafana's home page and, in the run at 08:00, the daily line. Its own lock only.
 0 * * * * root /srv/jelly-stack/host/media-check.py
 
+# Subtitle check at 23:00: it looks for subtitle files that do not fit the film and lists them, and
+# changes none (docs/host.md). It stops by itself at 02:30, before the backup at 03:00, and writes
+# its own subtitle-check.log. Its own lock only: it changes nothing in Docker.
+0 23 * * * root nice -n 19 ionice -c3 /srv/jelly-stack/host/subtitle-check.py
+
 # Heartbeat for jelly-stack-cron-canary, which pages when no heartbeat line
 # (job="jelly-stack-cron", script="cron-canary") has been logged in 15 minutes. The % are
 # escaped because cron reads a bare one as a newline and truncates the command there.

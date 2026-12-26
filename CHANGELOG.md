@@ -15,6 +15,9 @@ names it under `### Migration`.
 - One line a day in Discord, at 08:00: what is new, what is missing, the torrent sources, Tdarr and
   the free space.
 - An alert when the media check or the media search no longer runs.
+- A nightly check finds subtitle files that do not fit the film and lists them in
+  `Review/subtitles-that-do-not-fit.txt` on the media disk. It works from 23:00 to 02:30 and
+  changes no subtitle. `sudo /srv/jelly-stack/host/subtitle-check.py --look` shows how far it is.
 
 ### Changed
 
