@@ -1036,6 +1036,20 @@ for script in mount-watchdog-real.sh firewall-real.sh; do
     "$(grep -oE 'debian:12@sha256:[0-9a-f]{64}' "scripts/ci/$script" | sort -u)" \
     "$(grep -oE 'debian:12@sha256:[0-9a-f]{64}' ci/test | sort -u)"
 done
+for script in alloy-real.sh grafana-smoke.sh; do
+  expect_equal "Loki's image in $script and ci/test" \
+    "$(grep -oE 'grafana/loki:[^ "}]+' "scripts/ci/$script" | sort -u)" \
+    "$(grep -oE 'grafana/loki:[^ "}]+@sha256:[0-9a-f]{64}' ci/test | sort -u)"
+done
+
+# Docker Hub limits the pulls of an address, so a stage gets its images before its first test, and
+# ends there when one cannot be had.
+for stage in test system; do
+  expect_equal "ci/$stage: pull-images.sh runs before the first test, and its failure ends the stage" \
+    "$(awk '/scripts\/ci\/pull-images\.sh/ { open = 1 }
+      open && /\|\| exit 1$/ { print "pulled"; open = 0 }
+      /^step / { print "step"; exit }' "ci/$stage" | paste -sd' ')" 'pulled step'
+done
 
 # Each real-Docker check runs once in the runner's locale and once under en_US.UTF-8, which
 # `sudo env "LC_ALL=..."` carries to the script whatever sudoers keeps.

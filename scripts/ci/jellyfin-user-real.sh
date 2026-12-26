@@ -65,7 +65,7 @@ start() {
 # Every file in /config and /cache that is not UID's.
 others() { docker exec -u 0 jellyfin find /config /cache ! -user "$1" 2>&1; }
 
-if ! stack pull -q jellyfin; then fail "Jellyfin's image is pulled"; finish; fi
+if ! stack pull -q --policy missing jellyfin; then fail "Jellyfin's image is pulled"; finish; fi
 # runs_as USER: write JELLYFIN_USER into .env; an empty USER takes the line out.
 runs_as() {
   sed -i '/^JELLYFIN_USER=/d' "$S/env"
