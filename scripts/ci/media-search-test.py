@@ -88,7 +88,7 @@ class World:
 world = World()
 
 
-def row(app, source):
+def row(world, app, source):
     return {'id': source + 10, 'name': world.sources[source] + ' (Prowlarr)', 'enableRss': True, 'enableAutomaticSearch': True, 'enableInteractiveSearch': True,
             'implementation': 'Torznab', 'fields': [
                 {'name': 'baseUrl', 'value': 'http://prowlarr:9696/%d/' % source}, {'name': 'apiPath', 'value': '/api'}, {'name': 'apiKey', 'value': '********'},
@@ -102,6 +102,7 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def answer(self, status, body):
+        world = self.world
         data = body if isinstance(body, bytes) else json.dumps(body).encode()
         with contextlib.suppress(OSError):
             self.send_response(status)
@@ -112,6 +113,8 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(data)
 
     def handle_any(self):
+        # A slow request can end after its case. It must then change that case's world, not the next one's.
+        world = self.world = globals()['world']
         app = self.server.app
         url = urllib.parse.urlsplit(self.path)
         query = dict(urllib.parse.parse_qsl(url.query))
@@ -139,6 +142,7 @@ class Handler(BaseHTTPRequestHandler):
     do_GET = do_POST = do_PUT = do_DELETE = handle_any
 
     def prowlarr(self, app, method, part, query, body):
+        world = self.world
         if (method, part) == ('GET', ['indexer']):
             return self.answer(200, [{'id': i, 'name': n, 'enable': i not in world.off, 'fields': []} for i, n in world.sources.items()])
         if (method, part) == ('GET', ['indexerstatus']):
@@ -153,7 +157,8 @@ class Handler(BaseHTTPRequestHandler):
         self.answer(405, {})
 
     def arr(self, app, method, part, query, body):
-        rows = [row(app, i) for i in world.sources if i not in world.off]
+        world = self.world
+        rows = [row(world, app, i) for i in world.sources if i not in world.off]
         if (method, part) == ('GET', ['indexer']):
             return self.answer(200, rows)
         if (method, part) == ('GET', ['health']):
