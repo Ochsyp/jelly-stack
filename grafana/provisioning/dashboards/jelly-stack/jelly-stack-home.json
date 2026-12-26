@@ -187,7 +187,7 @@
       "gridPos": { "h": 4, "w": 6, "x": 12, "y": 7 },
       "targets": [
         {
-          "expr": "max by (source) (last_over_time({job=\"jelly-stack-cron\", script=\"media-check\"} |= \" Source: \" | regexp ` Source: (?P<source>.+) \\| paused_hours=(?P<hours>[0-9]+)$` | unwrap hours [65m]) by (source)) > 0",
+          "expr": "max by (source) (last_over_time({job=\"jelly-stack-cron\", script=\"media-check\"} |= \" Source: \" | regexp ` Source: (?P<source>.+) \\| paused_hours=(?P<hours>[0-9]+)` | unwrap hours [65m]) by (source)) > 0",
           "queryType": "instant",
           "refId": "A",
           "legendFormat": "{{source}}"
