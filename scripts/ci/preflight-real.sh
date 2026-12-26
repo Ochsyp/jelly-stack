@@ -73,7 +73,8 @@ real_begin() {
            squid/subtitle_domains.txt squid/torrent_domains.txt; do
     cp "$STACK/$f.example" "$STACK/$f"
   done
-  mkdir -p "$R/mnt/media/.image-backup" "$STACK/nginx/certs"
+  mkdir -p "$R/mnt/media/.image-backup" "$R/mnt/media/Videos" "$STACK/nginx/certs"
+  : > "$R/mnt/media/Videos/.library-mounted"
   openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=ci \
     -keyout "$STACK/nginx/certs/jellyfin.key" -out "$STACK/nginx/certs/jellyfin.crt" 2>/dev/null
   while IFS= read -r src; do
