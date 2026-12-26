@@ -324,6 +324,9 @@ services:
       - NO_PROXY=${NO_PROXY}
     volumes:
       - ${DOCKERCONFDIR}/prowlarr:/config:rw
+      # Two kinds of source of our own. A missing Definitions folder is made by Docker as root, and
+      # Prowlarr then cannot store its other sources: docs/setup.md, Before the first start.
+      - ${DOCKERCONFDIR}/indexer-definitions:/config/Definitions/Custom:ro
     <<: *defaults
 
   # =======================================================

@@ -53,6 +53,14 @@ These have no `.example`, and must exist before the first `docker compose up` to
   sudo chown 472:0 grafana
   ```
 
+- **`prowlarr/Definitions`, owned by the user behind `PUID`.** Compose mounts two files of this
+  repository below it, and Docker would make the missing folder as root. Prowlarr would start, but
+  could not store the sources it downloads:
+
+  ```bash
+  sudo install -d -o PUID -g PGID /srv/jelly-stack/prowlarr/Definitions
+  ```
+
 **When the first start fails with `Pool overlaps`,** Docker has given the network `monitoring` the
 range of `proxy_lan`, because only the others have a range of their own. In `/srv/jelly-stack`:
 
@@ -70,6 +78,44 @@ Beside `.env`, the tunnel's credentials and nginx's certificate:
 - `/mnt/media/.image-backup/`: image-backup's image of the system disk and its weekly copies, which
   hold all of the above. Only root can open the folder;
   [host.md](host.md#who-can-reach-the-image) says which containers can still reach it.
+
+## Torrent sources with a JSON interface
+
+Prowlarr reads most sites' pages, and some sites check for a real browser first. `indexer-definitions/`
+adds two kinds of source to Prowlarr that ask an open JSON interface instead, without FlareSolverr:
+
+- **JSON by IMDb id:** a source of series. It finds a show by its IMDb id and also gives its newest
+  entries.
+- **JSON by source:** a search engine that holds the entries of many sites. Each source in Prowlarr is
+  one of these sites.
+
+The files name no site. To add one:
+
+1. Put the interface's host in `squid/torrent_domains.txt` and restart Squid, as that file explains.
+2. In Prowlarr, "Add Indexer", pick one of the two. Take out the tick "Enable", because the address is
+   still a placeholder. For "JSON by source", enter the site's name as the interface writes it. Save.
+3. Set the address with the name you gave the source. Prowlarr offers no field for it. It asks the
+   source once and prints `NAME: on`, or the reason why not:
+
+   ```bash
+   sudo docker exec -i prowlarr bash -s -- 'NAME' 'https://ADDRESS/' <<'EOF'
+   api=http://127.0.0.1:9696/api/v1/indexer
+   key="X-Api-Key: $(sed -n 's|.*<ApiKey>\(.*\)</ApiKey>.*|\1|p' /config/config.xml)"
+   ask() { curl -sS --noproxy '*' -H @<(echo "$key") -H 'Content-Type: application/json' "$@"; }
+   source="$(ask "$api" | jq --arg name "$1" --arg address "$2" '.[] | select(.name == $name) |
+     (.fields[] | select(.name == "baseUrl")).value = $address | .enable = true')"
+   [[ -n "$source" ]] || { echo "no source is called $1"; exit 1; }
+   ask -X PUT --data-binary @- "$api/$(jq .id <<< "$source")" <<< "$source" | jq -r '
+     if type == "array" then .[].errorMessage elif .enable then "\(.name): on" else .message end'
+   EOF
+   ```
+
+4. In Sonarr and Radarr, open the new source and set "Fail Downloads" to refuse executable and
+   dangerous files, as for every public source.
+
+A source that has its address keeps it through updates of the stack. The mount lies over
+`prowlarr/Definitions/Custom`, so Prowlarr does not see a file there: a definition of your own goes
+into `indexer-definitions/`, and git leaves it alone.
 
 ## Tdarr's login
 
