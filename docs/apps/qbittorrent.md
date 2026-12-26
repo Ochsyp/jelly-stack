@@ -12,12 +12,11 @@ inside qBittorrent, for searches by hand.
 ## The way of a download
 
 ```mermaid
-flowchart LR
+flowchart TD
   A[Sonarr or Radarr] --> Q[qBittorrent]
   H[Search by hand] --> J[Jackett]
   J --> Q
-  Q --> I[incomplete]
-  I --> C[completed]
+  Q --> C[Folder incomplete, then completed]
   C --> L[Copied into the library]
 ```
 

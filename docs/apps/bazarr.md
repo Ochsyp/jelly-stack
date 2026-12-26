@@ -13,17 +13,14 @@ subtitle is good enough, and how it is fitted to the sound.
 
 ```mermaid
 flowchart TD
-  A[A language is missing] --> B{Track inside the film?}
-  B -->|yes| G[Written as a file]
+  A[A language is missing] --> B([Track inside the film?])
+  B -->|yes| G[Written as a file, Jellyfin is told]
   B -->|no| C[Asks the sites]
-  C --> D{Score high enough?}
-  D -->|no| W[Tries again later]
-  W --> C
-  D -->|yes| E{Score very high?}
-  E -->|no| F[Fitted to the sound]
-  E -->|yes| G
+  C --> D([Which score has the best answer?])
+  D -->|too low| W[Tries again later]
+  D -->|high enough| F[Fitted to the sound]
+  D -->|very high| G
   F --> G
-  G --> H[Jellyfin is told]
 ```
 
 1. Bazarr learns of a new file from Sonarr or Radarr.

@@ -13,14 +13,12 @@ qBittorrent, and put the finished file into the library. This page says how they
 
 ```mermaid
 flowchart TD
-  A[A source offers a release] --> B{Quality and size allowed?}
+  A[A source offers a release] --> B([Quality, size and score allowed?])
+  B -->|yes| D([Better than the file that is there?])
   B -->|no| X[Refused]
-  B -->|yes| C{Score at least -6500, no rule against it?}
-  C -->|no| X
-  C -->|yes| D{Better than the file that is there?}
   D -->|no| X
   D -->|yes| E[qBittorrent downloads it]
-  E --> F{Program files inside?}
+  E --> F([Program files inside?])
   F -->|yes| G[Refused and blocked]
   F -->|no| H[Renamed and copied into the library]
   H --> I[Jellyfin shows it, Tdarr converts it]

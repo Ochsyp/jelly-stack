@@ -12,14 +12,12 @@ order they count.
 ## The way of a search
 
 ```mermaid
-flowchart LR
-  S[Sonarr] --> P[Prowlarr]
-  R[Radarr] --> P
-  P --> K{Kind of source}
-  K -->|checks for a browser| F[FlareSolverr]
-  K -->|all others| Q[Squid]
+flowchart TD
+  S[Sonarr or Radarr] --> P[Prowlarr]
+  P -->|one site checks for a browser| F[FlareSolverr]
+  P -->|all others| Q[Squid]
   F --> Q
-  Q --> I[The site]
+  Q --> I[The sites]
 ```
 
 1. Sonarr or Radarr asks Prowlarr, for one title or for the newest entries.
