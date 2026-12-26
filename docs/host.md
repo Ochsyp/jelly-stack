@@ -112,7 +112,7 @@ reported, so each problem has its own time:
 | A download cannot be imported | 2 hours |
 | The download disk has less than 100 GB free, so the media search stands still | 1 hour |
 | Tdarr could not convert a file | at once |
-| Files wait in Tdarr, and no job has ended | 24 hours, once you switch it on |
+| Files wait in Tdarr, and no conversion has ended | 24 hours, once you switch it on |
 
 Grafana makes one alert of these ([alerts.md](alerts.md)). At 08:00 the check also writes one line
 about the last day, which comes to Discord. Its log, `/var/log/media-check.log`, holds numbers and
