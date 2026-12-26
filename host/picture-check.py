@@ -63,7 +63,7 @@ TDARR = '/srv/jelly-stack/tdarr/server/Tdarr/DB2'
 # In the comment of every file that Tdarr's present flow made.
 MARK = 'converted by 2 - Convert'
 
-LIMIT, LIMIT_ANIMATION = .03, .02   # bits per pixel; .03 is about 1.5 Mbit/s for a film in 1080p
+LIMIT = .03             # bits per pixel, about 1.5 Mbit/s for a film in 1080p
 MORE = 1.5              # a new file needs at least this many times the data
 TRIES = 3
 SETTLED = 20            # hours a file must have been seen unchanged, so that nothing still works on it
@@ -74,7 +74,7 @@ RELEASES_TIMEOUT = 300  # seconds; the app answers only when all sources have
 LOCK_WAIT = 600         # seconds for the media search to end
 GREEN_BELOW = 12        # black is 16 in a normal picture of 8 bit
 GREEN_SECONDS = 600     # in one run
-FAULTS = ('broken', 'grey', 'green', 'data', 'wish')
+FAULTS = ('broken', 'grey', 'green', 'wish', 'data')     # the worst first; what you named comes before what was measured
 GRABBED, IMPORTED, FAILED = 1, 3, 4     # the kinds of event in the history of both apps
 
 # How the apps are asked, the 20 searches and when to hold back are the media search's.
@@ -89,7 +89,7 @@ now = datetime.datetime.now
 
 # KEY is the app and its film or lowest episode, and stays when the file is replaced. PARENT is the series or the
 # film, PATH is relative to the media disk, CHANGED is when this file came there.
-File = collections.namedtuple('File', 'key app id parent season episodes path size changed length pixels hd fps rate depth hdr sound animation anime profile name')
+File = collections.namedtuple('File', 'key app id parent season episodes path size changed length pixels hd fps rate depth hdr sound anime profile name')
 
 
 class CannotRead(Exception):
@@ -125,7 +125,7 @@ def plain(title):
     return ''.join(c for c in str(title or '').casefold() if c.isalnum())
 
 
-def make_file(app, number, parent, season, episodes, folder, relative, size, added, info, genres, profile, name, anime=False):
+def make_file(app, number, parent, season, episodes, folder, relative, size, added, info, profile, name, anime=False):
     """A File from an app's database, or None while the app's facts are not those of the file on the disk."""
     path = '%s/%s' % (folder.rstrip('/'), relative)
     m = {k.lower(): v for k, v in json.loads(info or '{}').items()}
@@ -145,8 +145,7 @@ def make_file(app, number, parent, season, episodes, folder, relative, size, add
     sound = bool(m['audiostreams']) if 'audiostreams' in m else bool(m.get('audioformat')) and m.get('audiostreamcount') != 0
     return File('%s %d' % (app, min(episodes)), app, number, parent, season, tuple(sorted(episodes)), path, size, changed, length, width * height,
                 1700 <= width <= 2000 or 1000 <= height <= 1100, fps, float(m.get('videobitrate') or 0) or size * 8 / length, int(m.get('videobitdepth') or 8),
-                m.get('videotransfercharacteristics') in ('smpte2084', 'arib-std-b67'), sound,
-                anime or bool({'Animation', 'Anime'} & set(json.loads(genres or '[]'))), anime, profile, name)
+                m.get('videotransfercharacteristics') in ('smpte2084', 'arib-std-b67'), sound, anime, profile, name)
 
 
 class Job:
@@ -198,13 +197,13 @@ class Job:
         for number, file, episode in table(sonarr, 'select Id, EpisodeFileId, EpisodeNumber from Episodes where EpisodeFileId > 0'):
             episodes[file].append(number)
             first[file] = min(episode, first.get(file, episode))
-        rows = [('sonarr', i, series, season, episodes[i], folder, path, size, added, info, genres, profile, '%s S%02dE%02d' % (title, season, first[i]), kind == 2)
-                for i, series, season, path, size, added, info, folder, title, genres, kind, profile in table(
-                    sonarr, 'select f.Id, f.SeriesId, f.SeasonNumber, f.RelativePath, f.Size, f.DateAdded, f.MediaInfo, s.Path, s.Title, s.Genres, s.SeriesType, '
+        rows = [('sonarr', i, series, season, episodes[i], folder, path, size, added, info, profile, '%s S%02dE%02d' % (title, season, first[i]), kind == 2)
+                for i, series, season, path, size, added, info, folder, title, kind, profile in table(
+                    sonarr, 'select f.Id, f.SeriesId, f.SeasonNumber, f.RelativePath, f.Size, f.DateAdded, f.MediaInfo, s.Path, s.Title, s.SeriesType, '
                             's.QualityProfileId from EpisodeFiles f join Series s on s.Id = f.SeriesId') if i in episodes]
-        rows += [('radarr', i, film, 0, [film], folder, path, size, added, info, genres, profile, '%s (%s)' % (title, year))
-                 for i, film, path, size, added, info, folder, title, year, genres, profile in table(
-                     radarr, 'select f.Id, m.Id, f.RelativePath, f.Size, f.DateAdded, f.MediaInfo, m.Path, x.Title, x.Year, x.Genres, m.QualityProfileId '
+        rows += [('radarr', i, film, 0, [film], folder, path, size, added, info, profile, '%s (%s)' % (title, year))
+                 for i, film, path, size, added, info, folder, title, year, profile in table(
+                     radarr, 'select f.Id, m.Id, f.RelativePath, f.Size, f.DateAdded, f.MediaInfo, m.Path, x.Title, x.Year, m.QualityProfileId '
                              'from MovieFiles f join Movies m on m.Id = f.MovieId join MovieMetadata x on x.Id = m.MovieMetadataId')]
         for row in rows:
             key = '%s %d' % (row[0], min(row[4]))
@@ -282,13 +281,20 @@ class Job:
     def has_little(self, f):
         """Whether the picture has too little data. What Tdarr's present flow made may rightly need little, so there
         the size of the download counts; without a note of it, the file counts as good."""
-        limit = limit_of(f) * f.pixels * f.fps
+        limit = LIMIT * f.pixels * f.fps
         if not f.hd or f.rate >= limit:
             return False
         if f.path not in self.marked:
             return True
         sizes = [size_in(r[5]) for r in self.history(f.app, f.episodes[0]) if r[1] == IMPORTED]
         return bool(sizes) and 0 < sizes[-1] * 8 / f.length < limit
+
+    def was_grey(self, f):
+        """Tdarr can give a grey file its colours back, but not what 8 bit lost, so it stays on the list until another
+        download has replaced it."""
+        item = self.items.get(f.key, {})
+        return item.get('fault') == 'grey' and ('run' in item or 'first' in item or not any(
+            r[1] == IMPORTED for r in self.history(f.app, f.episodes[0], datetime.datetime.fromisoformat(item['found']))))
 
     def judge(self):
         """The fault of each file, by key."""
@@ -297,15 +303,14 @@ class Job:
         for key, f in self.files.items():
             if not f.sound or f.path in broken:
                 self.hits[key] = 'broken'
-            elif f.hdr and f.depth < 10 or self.items.get(key, {}).get('fault') == 'grey':
-                # Tdarr can give a grey file its colours back, but not what 8 bit lost, so it stays on the list.
+            elif f.hdr and f.depth < 10 or self.was_grey(f):
                 self.hits[key] = 'grey'
             elif key in green and looked.get(key) == f.size and key not in wishes:
                 self.hits[key] = 'green'
-            elif self.has_little(f):
-                self.hits[key] = 'data'
             elif key in wishes:
                 self.hits[key] = 'wish'
+            elif self.has_little(f):
+                self.hits[key] = 'data'
 
     def note(self):
         """What was found goes into the state; what is good again leaves it."""
@@ -317,7 +322,7 @@ class Job:
             del self.items[key]
         for key, fault in self.hits.items():
             f = self.files[key]
-            item = self.items.setdefault(key, {'since': now().isoformat(), 'size': f.size, 'tries': 0, 'next': '', 'bad': []})
+            item = self.items.setdefault(key, {'found': utc().isoformat(), 'since': now().isoformat(), 'size': f.size, 'tries': 0, 'next': '', 'bad': []})
             if item['size'] != f.size:
                 item.update(size=f.size, since=now().isoformat())
             item['fault'] = fault
@@ -579,7 +584,7 @@ class Job:
                 need = MORE * max(0 if item['fault'] == 'broken' else f.size, item.get('first', {}).get('size', 0))
                 lines, lines_now = new['quality'].get('resolution') or 0, old['quality']['quality'].get('resolution') or 0
                 if lines >= 1080:
-                    need = max(need, limit_of(f) * f.pixels * (max(1, lines / lines_now) ** 2 if lines_now else 1) * f.fps * f.length / 8)
+                    need = max(need, LIMIT * f.pixels * (max(1, lines / lines_now) ** 2 if lines_now else 1) * f.fps * f.length / 8)
             if size / len(episodes) * len(f.episodes) < need:
                 return {}
             covered[k] = int(need)
@@ -695,6 +700,7 @@ class Job:
                 print('The media search is at work now. Run this again in some minutes.')
                 return 1
             self.connect()
+            self.state['trial'] = []        # a new trial starts from none
             stopped, returned, lost, later = 0, 0, [], 0
             for key, item in list(self.items.items()):
                 app = key.split(' ')[0]
@@ -763,12 +769,11 @@ class Job:
             os.rename('%s/%s' % (MEDIA, new.path), place)
             os.utime(place)                 # the recycle bin counts its days from here
         os.rename(kept, old)
-        app.api('POST', 'command', {'name': 'RescanSeries', 'seriesId': first['parent']} if app.app == 'sonarr' else {'name': 'RescanMovie', 'movieId': first['parent']})
+        try:
+            app.api('POST', 'command', {'name': 'RescanSeries', 'seriesId': first['parent']} if app.app == 'sonarr' else {'name': 'RescanMovie', 'movieId': first['parent']})
+        except AppDown:
+            self.say('WARN', '%s could not be told that an old file is back; it finds out at its own next scan.' % NAME[app.app])
         return True
-
-
-def limit_of(f):
-    return LIMIT_ANIMATION if f.animation else LIMIT
 
 
 def fault_at_first(item):

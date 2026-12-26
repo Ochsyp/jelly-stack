@@ -146,8 +146,8 @@ file. The worst come first:
 | Broken | The file has no sound at all, or Tdarr's last job for it ended with `BROKEN:` |
 | Grey | It has the marks of HDR, but only 8 bit |
 | Green | Black lies below what a normal picture has. It is listed, and replaced only when you say so |
-| Too little data | 1080p below 0.03 bits per pixel, which is about 1.5 Mbit/s; animation below 0.02 |
 | Your own word | It stands in `Review/looks-bad.txt` on the media disk, one a line: `Title S01E02` or `Title (2001)` |
+| Too little data | 1080p below 0.03 bits per pixel, which is about 1.5 Mbit/s |
 
 It leaves out extras and videos, because no app can search for them.
 

@@ -61,12 +61,12 @@ def stamp():
 
 
 SCHEMA = {
-    'sonarr': ('create table Series(Id integer primary key, Path, Title, Genres, SeriesType, QualityProfileId);'
+    'sonarr': ('create table Series(Id integer primary key, Path, Title, SeriesType, QualityProfileId);'
                'create table Episodes(Id integer primary key, SeriesId, SeasonNumber, EpisodeNumber, EpisodeFileId);'
                'create table EpisodeFiles(Id integer primary key autoincrement, SeriesId, SeasonNumber, RelativePath, Size, DateAdded, MediaInfo, Score, Quality);'
                'create table History(Id integer primary key autoincrement, EpisodeId, EventType, Date, SourceTitle, DownloadId, Data);'),
     'radarr': ('create table Movies(Id integer primary key, Path, MovieMetadataId, QualityProfileId);'
-               'create table MovieMetadata(Id integer primary key, Title, Year, Genres);'
+               'create table MovieMetadata(Id integer primary key, Title, Year);'
                'create table MovieFiles(Id integer primary key autoincrement, MovieId, RelativePath, Size, DateAdded, MediaInfo, Score, Quality);'
                'create table History(Id integer primary key autoincrement, MovieId, EventType, Date, SourceTitle, DownloadId, Data);'),
     'tdarr': 'create table filejsondb(id primary key, json_data, transcode_decision_maker); create table jobsjsondb(id integer primary key, json_data);'}
@@ -174,9 +174,9 @@ class World:
             self.event(app, i, 3, r['title'], r['downloadId'], size=str(full))
 
 
-def series(number=1, count=1, size=THIN, season=1, genres=(), kind=0, **more):
+def series(number=1, count=1, size=THIN, season=1, kind=0, **more):
     """A series with COUNT episodes of one season; episode n of season s of series i has the id i*10000 + s*100 + n."""
-    sql('sonarr', 'insert or ignore into Series values (?, ?, ?, ?, ?, 1)', number, '/data/media/Series/%s %d' % (TITLE, number), '%s %d' % (TITLE, number), json.dumps(list(genres)), kind)
+    sql('sonarr', 'insert or ignore into Series values (?, ?, ?, ?, 1)', number, '/data/media/Series/%s %d' % (TITLE, number), '%s %d' % (TITLE, number), kind)
     ids = [number * 10000 + season * 100 + n for n in range(1, count + 1)]
     for n, i in enumerate(ids, 1):
         sql('sonarr', 'insert into Episodes values (?, ?, ?, ?, 0)', i, number, season, n)
@@ -184,9 +184,9 @@ def series(number=1, count=1, size=THIN, season=1, genres=(), kind=0, **more):
     return ids
 
 
-def film(number=7, size=THIN, year=2001, title=None, genres=(), **more):
+def film(number=7, size=THIN, year=2001, title=None, **more):
     sql('radarr', 'insert into Movies values (?, ?, ?, 1)', number, '/data/media/Movies/%s %d' % (TITLE, number), number)
-    sql('radarr', 'insert into MovieMetadata values (?, ?, ?, ?)', number, title or '%s %d' % (TITLE, number), year, json.dumps(list(genres)))
+    sql('radarr', 'insert into MovieMetadata values (?, ?, ?)', number, title or '%s %d' % (TITLE, number), year)
     world.put('radarr', [number], size, **more)
 
 
@@ -389,8 +389,7 @@ HDR = {'videoTransferCharacteristics': 'smpte2084'}
 fresh()
 series(1, 1)
 series(2, 1, bits(.031))
-series(3, 1, bits(.025), genres=['Animation'])
-series(4, 1, bits(.019), genres=['Animation'])
+series(3, 1, bits(.029))
 series(5, 1, bits(.025), kind=2)
 series(6, 1, FINE, audioFormat='', audioStreamCount=0)
 series(8, 1, FINE, videoTransferCharacteristics='arib-std-b67')
@@ -403,8 +402,8 @@ film(4, FINE)
 world.write('Series/%s 1/Season 1/Extras/%s.mkv' % (TITLE, TITLE), 1000)
 world.tdarr('Series/%s 1/Season 1/Extras/%s.mkv' % (TITLE, TITLE))
 run()
-check('broken without sound, grey, and too little data, animation with its own limit', counts() == (2, 2, 3, 0, 0), run.log)
-check('found: what is above the limit, real HDR, 720p and extras stay out', len(items()) == 7, items())
+check('broken without sound, grey, and too little data, anime like all others', counts() == (2, 2, 4, 0, 0), run.log)
+check('found: what is above the limit, real HDR, 720p and extras stay out', len(items()) == 8, items())
 check('the first run changes nothing and says that it is off', not world.searches and 'Not switched on' in run.log, run.log)
 
 fresh()
@@ -553,9 +552,12 @@ fresh('--on')
 series(1, 1)
 series(2, 1, FINE, videoTransferCharacteristics='smpte2084')
 series(3, 1, FINE, audioFormat='')
-series(4, 1, bits(.01))
+series(4, 1, FINE)
+(MEDIA / 'Review').mkdir(exist_ok=True)
+(MEDIA / 'Review/looks-bad.txt').write_text('%s 4 S01E01\n' % TITLE)
 settle()
-check('broken first, then grey, then too little data; 3 searches in one run', [s['episodeId'] for s in world.searches] == ['30101', '20101', '10101'], world.searches)
+run(hours=3)
+check("broken first, then grey, then the user's list, then too little data; 3 searches in one run", [s['episodeId'] for s in world.searches] == ['30101', '20101', '40101', '10101'], world.searches)
 
 fresh('--on')
 for i in range(1, 40):
@@ -819,6 +821,15 @@ check('a grey file stays on the list after Tdarr gave it its colours back', coun
 run(hours=24)
 check('and is replaced by one with more data', len(world.grabs) == 1, world.grabs)
 
+fresh('--on')
+series(1, 1, FINE, **HDR)
+run()
+Clock.at += datetime.timedelta(hours=1)
+world.event('sonarr', 10101, 3, 'From another search', 'D77', size=str(FINE))
+world.put('sonarr', [10101], FINE, name='fetched')
+settle()
+check('a grey file that another download replaced is no longer on the list', not items() and not world.searches, (items(), run.log))
+
 # --- green -----------------------------------------------------------------------------------------
 fresh('--on')
 a, b, c, d = series(1, 4, FINE)
@@ -931,6 +942,20 @@ world.down = {'sonarr'}
 check('--back while the app is down: it says that something is left', run('--back') == 1 and '1 must wait' in run.out, run.out)
 world.down = set()
 check('and a second one does it', run('--back') == 0 and len(world.removed) == 1, run.out)
+
+fresh('--trial', '1')
+series(1, 1)
+release([10101])
+settle()
+world.import_it()
+run(hours=3)
+world.hang = {('sonarr', 'command')}
+check('--back: the app cannot be told to look, but the file is back', run('--back') == 0 and '1 old files are back' in run.log and '[WARN]' in run.log, run.out)
+world.hang = set()
+series(2, 1)
+run('--trial', '1')
+settle()
+check('a new trial after --back starts from none', [s['episodeId'] for s in world.searches] == ['10101', '20101'], world.searches)
 
 check('the state is for root only', stat.S_IMODE(os.stat(job.STATEDIR).st_mode) == 0o700 and stat.S_IMODE(os.stat(state).st_mode) == 0o600)
 
