@@ -8,16 +8,36 @@ names it under `### Migration`.
 
 ## [Unreleased]
 
+## [4.3.0] - 2026-12-26
+
+A minor: a host on 4.2.1 installs it by itself between 04:55 and 06:15, or you install it by day
+with `sudo /usr/local/lib/jelly-stack/update-release.sh --apply v4.3.0`. Nothing is needed by hand.
+It brings two more kinds of torrent source, and a small job that searches again for what is missing.
+
+- **Away for some seconds:** Prowlarr, and Alloy, which reads the logs. A search started in that
+  moment fails; start it again.
+- **Your sources stay as they are,** with their names, addresses and priorities. If your host has
+  its own copies of the two files, Prowlarr reads the release's files instead. The copies stay for
+  the way back.
+- **The new job changes nothing until you switch it on.** Until then it only writes into
+  `/var/log/media-search.log` what it would do. `sudo /srv/jelly-stack/host/media-search.py` takes
+  one of three words:
+  - `--look` shows what a run would do now, and changes nothing;
+  - `--on` lets it work from its next run on;
+  - `--off` lets it only write down again; downloads that run go on.
+- **The way back:** `sudo /usr/local/lib/jelly-stack/update-release.sh --rollback` brings back
+  4.2.1. Prowlarr then reads the host's own copies again; a host without them loses the two kinds
+  of source until it goes forward again. The job is gone, and what it downloaded stays.
+
 ### Added
 
 - Prowlarr knows two more kinds of torrent source, which ask an open JSON interface and need no
   FlareSolverr. The files name no site; [docs/setup.md](docs/setup.md) says how to add one.
-  Prowlarr is away for some seconds during the install.
+- `host/media-search.py`, from cron seven times a day, wakes paused torrent sources, removes
+  downloads of 0 bytes and searches once a week for what is missing, with at most 20 searches a day
+  ([docs/host.md](docs/host.md#the-media-search)).
 - CI runs the real Prowlarr with these files against made-up sources, on a new host, on a host
   with its own copies of the files, and on the way back.
-- `host/media-search.py`, from cron seven times a day, wakes paused torrent sources, removes
-  downloads of 0 bytes and searches once a week for what is missing. It only writes down what it
-  would do until you switch it on ([docs/host.md](docs/host.md)).
 
 ### Changed
 
@@ -976,7 +996,8 @@ Compared with the files the host runs now:
   whole and no new finding comes from it. Its sample addresses move from private ranges to the
   documentation ranges.
 
-[Unreleased]: https://github.com/Ochsyp/jelly-stack/compare/v4.2.1...HEAD
+[Unreleased]: https://github.com/Ochsyp/jelly-stack/compare/v4.3.0...HEAD
+[4.3.0]: https://github.com/Ochsyp/jelly-stack/compare/v4.2.1...v4.3.0
 [4.2.1]: https://github.com/Ochsyp/jelly-stack/compare/v4.2.0...v4.2.1
 [4.2.0]: https://github.com/Ochsyp/jelly-stack/compare/v4.1.1...v4.2.0
 [4.1.1]: https://github.com/Ochsyp/jelly-stack/compare/v4.1.0...v4.1.1
