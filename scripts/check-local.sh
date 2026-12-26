@@ -93,6 +93,10 @@ check "media check harness" python3 scripts/ci/media-check-test.py
 check "picture check harness" python3 scripts/ci/picture-check-test.py
 # The subtitle check on a made-up library, with a stand-in for Docker that plays its sound.
 check "subtitle check harness" python3 scripts/ci/subtitle-check-test.py
+# The comparison of the apps with docs/apps/: on made-up apps with private values, none of which may
+# show up. Then its list against the pages.
+check "app settings harness" python3 scripts/ci/app-settings-test.py
+check "app settings pages" python3 host/app-settings.py --pages
 # How this script records the tools it could not find.
 check "check-local skip harness" bash scripts/ci/check-local-skip-test.sh
 # The harnesses above once more in Debian 12, with mawk, the Pi's awk, in podman or Docker.

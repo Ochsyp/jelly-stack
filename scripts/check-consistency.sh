@@ -307,9 +307,11 @@ selftest "LOGFILE lines this check cannot read" 4 "$(logfile_problems "$SCRATCH/
   | wc -l | tr -d ' ')"
 
 # Every host script, and every script cron or a unit runs, names its log in that form; then
-# every such log, and every log a cron job writes to, must be shipped.
+# every such log, and every log a cron job writes to, must be shipped. Not a script that only a
+# person starts: it answers in the terminal. Once cron or a unit runs it, it needs its log too.
+BY_HAND=host/app-settings.py
 TARGETS="$(cron_targets alloy/config.alloy)"
-mapfile -t LOG_SCRIPTS < <({ git ls-files -- 'host/*.sh' 'host/*.py'
+mapfile -t LOG_SCRIPTS < <({ git ls-files -- 'host/*.sh' 'host/*.py' | grep -vxF "$BY_HAND"
                              cat "${CRON_FILES[@]}" "${UNIT_FILES[@]}" /dev/null | grep -v '^[[:space:]]*#' \
                                | grep -oE '/srv/jelly-stack/[A-Za-z0-9_./-]+\.(sh|py)' | sed 's|^/srv/jelly-stack/||'
                            } | sort -u)
