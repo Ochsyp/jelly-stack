@@ -59,13 +59,13 @@ cat > "$S/ci.yml" <<EOF
 services:
   loki:
     container_name: loki-ci
-    image: grafana/loki:3.7.9
+    image: grafana/loki:3.7.9@sha256:0db216b630ae1f348a1584c67f3cead8b4c1fc839169a39501db664744158e28
   alloy:
     volumes:
       - $S/host-logs:/host-logs:ro
 EOF
 
-if ! stack pull -q loki alloy || ! stack up -d --no-deps --pull never loki; then
+if ! stack pull -q --policy missing loki alloy || ! stack up -d --no-deps --pull never loki; then
   fail 'Loki starts from the image docker-compose.yml names'
   finish
 fi

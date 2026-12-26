@@ -17,6 +17,20 @@ if [[ ${GITHUB_ACTIONS:-} != true ]]; then
     echo 'ci/system: runs on a GitHub runner only; it installs units and starts containers as root' >&2
     exit 2
 fi
+# The images the tests name and those of the services they start, before the first test.
+services='nginx squid prometheus loki blackbox-exporter alloy youtube-manager youtube-worker bgutil-provider cadvisor jellyfin prowlarr'
+mapfile -t images < <(
+    grep -hoE '[a-z0-9./-]+:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}' scripts/ci/*-real.sh
+    sed -n 's/^TAGGED=//p' scripts/ci/update-containers-real.sh
+    docker compose --env-file .env.example --profile '*' config --format json |
+        python3 -I -c 'import json, sys
+services = json.load(sys.stdin)["services"]
+for name in sys.argv[1].split():
+    print(services[name]["image"])' "$services"
+)
+(( ${#images[@]} >= 18 )) || { echo "ci/system: found only ${#images[@]} images to pull" >&2; exit 1; }
+sudo env "PATH=$PATH" GITHUB_ACTIONS=true bash scripts/ci/pull-images.sh "${images[@]}" || exit 1
+
 status=0
 step() {
     local name=$1

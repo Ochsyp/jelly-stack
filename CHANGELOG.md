@@ -25,6 +25,11 @@ names it under `### Migration`.
 
 - The alert "Indexer failing". It also came when one torrent source paused for a while.
 
+### Fixed
+
+- CI gets the images of its tests once, before the first test, from a public mirror first and with
+  some tries. If one cannot be had, the stage ends there with one line instead of a long list.
+
 ## [4.3.0] - 2026-12-26
 
 A minor: a host on 4.2.1 installs it by itself between 04:55 and 06:15, or you install it by day

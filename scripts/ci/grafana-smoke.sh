@@ -16,9 +16,9 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-IMAGE="${GRAFANA_IMAGE:-grafana/grafana:13.4.0}"
+IMAGE="${GRAFANA_IMAGE:-grafana/grafana:13.4.0@sha256:0dcf4655bb133fe9f477dadc16c89b28d3da234b4598221ea693c391ac0d68b2}"
 # The Loki that ci/test's other checks run.
-LOKI_IMAGE="${LOKI_IMAGE:-grafana/loki:3.7.9}"
+LOKI_IMAGE="${LOKI_IMAGE:-grafana/loki:3.7.9@sha256:0db216b630ae1f348a1584c67f3cead8b4c1fc839169a39501db664744158e28}"
 NAME="grafana-smoke"
 LOKI="grafana-smoke-loki"
 NET="grafana-smoke"

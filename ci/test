@@ -4,8 +4,8 @@
 # the tool that consumes it, promtool's unit tests of the daily check and the failed-sends
 # panel, nginx in front of a stub Grafana, the Grafana provisioning smoke test, and the host
 # scripts' harnesses once more inside Debian 12, with the Pi's mawk. Alloy runs from
-# docker-compose.yml's pin. The other images are at tags that matched the Pi when last bumped by
-# hand; the Pi re-pulls :latest nightly, so bump them with it. Compose and systemd-analyze are the
+# docker-compose.yml's pin. The other images are at versions that matched the Pi when last bumped by
+# hand, each with its digest; the Pi re-pulls :latest nightly, so bump them with it. Compose and systemd-analyze are the
 # runner's own. Every check runs, also after one failed. It needs Docker and sudo, and installs
 # units' scripts under /srv and /usr/local, so it refuses to run outside GitHub Actions.
 set -uo pipefail
@@ -21,6 +21,19 @@ step() {
     echo "== $name"
     "$@" || { echo "ci/test: FAILED: $name" >&2; status=1; }
 }
+
+# Also grafana-smoke.sh's and, for Loki, alloy-real.sh's versions.
+prometheus=prom/prometheus:v3.15.1@sha256:fa3302279710be2f21a8301ec17a8b4f2301fd829bd113839b3b6b02b6f191a2
+blackbox=prom/blackbox-exporter:v0.29.1@sha256:ea1c7aa3ef3f307cd03e85f34abb604478ccb90b567fc690da0cd9776da76b13
+loki=grafana/loki:3.7.9@sha256:0db216b630ae1f348a1584c67f3cead8b4c1fc839169a39501db664744158e28
+nginx=nginx:1.31.8-alpine@sha256:fed7e14be83cbd2661a75cdc5b872d936cf155d46c327084d30b8df19ae88d72
+squid=ubuntu/squid:6.6-24.04_beta@sha256:6a097f68bae708cedbabd6188d68c7e2e7a38cedd05a176e1cc0ba29e3bbe029
+debian=debian:12@sha256:268fb24c39bca92d326dd83ea3abebe4a3f7751c804ffef23bb6d857dd343ff8
+alloy=$(awk '$1 == "image:" && $2 ~ /^grafana\/alloy:/ { print $2 }' docker-compose.yml)
+grafana=$(sed -nE 's/^IMAGE="\$\{GRAFANA_IMAGE:-(.*)\}"$/\1/p' scripts/ci/grafana-smoke.sh)
+sudo env "PATH=$PATH" GITHUB_ACTIONS=true bash scripts/ci/pull-images.sh "$prometheus" "$blackbox" \
+    "$loki" "$nginx" "$squid" "$debian" "${alloy:?docker-compose.yml names no Alloy image}" \
+    "${grafana:?grafana-smoke.sh names no Grafana image}" || exit 1
 
 # A venv because the runner's Python is externally managed.
 python3 -m venv "$tmp/venv" && "$tmp/venv/bin/pip" install --quiet pyyaml || exit 1
@@ -46,9 +59,9 @@ promtool_checks() {
     cp -R prometheus "$tmp/prom" || return 1
     local f
     for f in "$tmp"/prom/targets/*.yml.example; do cp "$f" "${f%.example}" || return 1; done
-    docker run --rm -v "$tmp/prom:/p:ro" --entrypoint promtool prom/prometheus:v3.15.1 \
+    docker run --rm -v "$tmp/prom:/p:ro" --entrypoint promtool "$prometheus" \
         check config /p/prometheus.yml &&
-        docker run --rm -v "$tmp:/r:ro" --entrypoint promtool prom/prometheus:v3.15.1 \
+        docker run --rm -v "$tmp:/r:ro" --entrypoint promtool "$prometheus" \
             check rules /r/promql-rules.yml
 }
 step "promtool check config and the PromQL inside Grafana's rules" promtool_checks
@@ -60,7 +73,7 @@ heartbeat_test() {
         python3 scripts/ci/extract-queries.py grafana/provisioning/alerting/rules.yaml prometheus \
             > "$tmp/heartbeat/promql-rules.yml" &&
         cp scripts/ci/heartbeat-test.yml "$tmp/heartbeat/" &&
-        docker run --rm -v "$tmp/heartbeat:/t:ro" --entrypoint promtool prom/prometheus:v3.15.1 \
+        docker run --rm -v "$tmp/heartbeat:/t:ro" --entrypoint promtool "$prometheus" \
             test rules /t/heartbeat-test.yml
 }
 step 'promtool unit tests of the daily check and the failed-sends panel' heartbeat_test
@@ -79,7 +92,7 @@ logql_checks() {
     } > "$tmp/logql.txt" || return 1
     [[ "$(grep -c 'script="update-release"} | level="warn"' "$tmp/logql.txt")" == 2 ]] ||
         { echo "the Logs dashboard's two updater-warning queries are not both checked"; return 1; }
-    docker run -d --name loki-ci -p 127.0.0.1:3100:3100 grafana/loki:3.7.9 > /dev/null || return 1
+    docker run -d --name loki-ci -p 127.0.0.1:3100:3100 "$loki" > /dev/null || return 1
     for _ in $(seq 60); do
         curl -fsS http://127.0.0.1:3100/ready > /dev/null 2>&1 && break
         sleep 2
@@ -95,18 +108,12 @@ logql_checks() {
 step "LogQL inside Grafana's rules and dashboards" logql_checks
 
 step 'blackbox config check' docker run --rm -v "$PWD/prometheus:/p:ro" \
-    prom/blackbox-exporter:v0.29.1 --config.file=/p/blackbox_exporter.yml --config.check
-step 'loki -verify-config' docker run --rm -v "$PWD/loki:/etc/loki:ro" grafana/loki:3.7.9 \
+    "$blackbox" --config.file=/p/blackbox_exporter.yml --config.check
+step 'loki -verify-config' docker run --rm -v "$PWD/loki:/etc/loki:ro" "$loki" \
     -config.file=/etc/loki/loki-config.yml -verify-config
 
 # Compiles every pattern and template too. scripts/ci/alloy-real.sh sends lines through the file.
-alloy_validate() {
-    local image
-    image=$(awk '$1 == "image:" && $2 ~ /^grafana\/alloy:/ { print $2 }' docker-compose.yml)
-    docker run --rm -v "$PWD/alloy:/etc/alloy:ro" "${image:?docker-compose.yml names no Alloy image}" \
-        validate /etc/alloy/config.alloy
-}
-step 'alloy validate' alloy_validate
+step 'alloy validate' docker run --rm -v "$PWD/alloy:/etc/alloy:ro" "$alloy" validate /etc/alloy/config.alloy
 
 # Throwaway certificates stand in for the host's, which never leave it. No container's name gets a
 # stub address: nginx must load its config, and so start, while any app behind it is down.
@@ -122,7 +129,7 @@ nginx_t() {
             -v "$PWD/nginx/nginx.conf:/etc/nginx/nginx.conf:ro" \
             -v "$PWD/nginx/conf.d:/etc/nginx/conf.d:ro" \
             -v "$tmp/certs:/etc/nginx/certs:ro" \
-            nginx:1.31.8-alpine nginx -t
+            "$nginx" nginx -t
 }
 step 'nginx -t' nginx_t
 
@@ -185,13 +192,13 @@ EOF_SOCKET
         docker network create "$lan" > /dev/null &&
         docker run -d --name grafana --network "$mon" "${aliases[@]}" \
             -v "$tmp/grafana-stub.conf:/etc/nginx/conf.d/default.conf:ro" \
-            -v "$tmp/certs:/etc/nginx/certs:ro" nginx:1.31.8-alpine > /dev/null &&
+            -v "$tmp/certs:/etc/nginx/certs:ro" "$nginx" > /dev/null &&
         docker run -d --name nginx-vhost-ci --network "$lan" \
             -p 127.0.0.1:18080:80 -p 127.0.0.1:18443:443 \
             -v "$PWD/nginx/nginx.conf:/etc/nginx/nginx.conf:ro" \
             -v "$PWD/nginx/conf.d:/etc/nginx/conf.d:ro" \
             -v "$tmp/certs:/etc/nginx/certs:ro" \
-            nginx:1.31.8-alpine > /dev/null &&
+            "$nginx" > /dev/null &&
         docker network connect "$mon" nginx-vhost-ci || rc=1
     if (( rc == 0 )); then
         for _ in $(seq 30); do
@@ -286,9 +293,8 @@ squid_opts+=(-v "$PWD/squid/squid.conf:/etc/squid/squid.conf:ro"
     -v "$PWD/squid/blackbox_targets.txt.example:/etc/squid/blackbox_targets.txt:ro"
     -v "$PWD/squid/subtitle_domains.txt.example:/etc/squid/subtitle_domains.txt:ro"
     -v "$PWD/squid/torrent_domains.txt.example:/etc/squid/torrent_domains.txt:ro")
-squid_image=ubuntu/squid:6.6-24.04_beta@sha256:6a097f68bae708cedbabd6188d68c7e2e7a38cedd05a176e1cc0ba29e3bbe029
 step 'squid -k parse' docker run --rm "${squid_opts[@]}" \
-    --entrypoint squid "$squid_image" -k parse -f /etc/squid/squid.conf
+    --entrypoint squid "$squid" -k parse -f /etc/squid/squid.conf
 
 # The container update's own command rotates the logs of a running Squid: the old lines move to
 # access.log.0, a new request lands in access.log, and the image still forwards it to Docker's
@@ -306,7 +312,7 @@ squid_rotates() {
         return 1
     }
     docker run -d --name squid-ci -p 127.0.0.1:13128:3128 -v /var/log/squid "${squid_opts[@]}" \
-        "$squid_image" > /dev/null || return 1
+        "$squid" > /dev/null || return 1
     for _ in $(seq 30); do
         [[ "$(ask before.example)" == 403 ]] && break
         sleep 1
@@ -347,6 +353,6 @@ step 'Grafana provisioning smoke test' bash scripts/ci/grafana-smoke.sh
 # Pi's git, ssh-keygen and mawk; ci/lint runs them with the runner's newer git and gawk. A stub
 # stands in for the ssh client. The image is pinned by digest; its own awk is mawk.
 step 'host script harnesses on Debian 12, with mawk' docker run --rm -v "$PWD:/repo:ro" -w /repo \
-    debian:12@sha256:268fb24c39bca92d326dd83ea3abebe4a3f7751c804ffef23bb6d857dd343ff8 \
+    "$debian" \
     bash scripts/ci/debian-harnesses.sh
 exit "$status"
