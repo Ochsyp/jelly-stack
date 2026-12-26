@@ -64,7 +64,7 @@ fi
 
 # Start Prowlarr with Compose file $1, wait until it answers, and put the made-up sources beside it.
 start() {
-  stack "$1" up -d --no-deps prowlarr > /dev/null 2>&1 || return 1
+  if ! stack "$1" up -d --no-deps prowlarr > "$S/up.log" 2>&1; then tail -n 20 "$S/up.log"; return 1; fi
   local i
   for i in $(seq 60); do
     docker exec prowlarr curl -fsS --noproxy '*' -o /dev/null http://127.0.0.1:9696/ping 2> /dev/null && break
@@ -119,7 +119,15 @@ echo '--- the command of docs/setup.md'
 checks add
 checks placeholder
 command="$(sed -n "/^ *sudo docker exec -i prowlarr bash -s -- /,/^ *EOF$/p" "$ROOT/docs/setup.md" | sed -e 's/^  *//' -e 1d -e '$d')"
-got="$(docker exec -i prowlarr bash -s -- 'By id' http://madeupx.example.invalid:8080/ <<< "$command" 2>&1)"
-if [[ "$got" == 'By id: on' ]]; then pass 'it switches a source on at its address'; else fail "it switches a source on at its address: $got"; fi
+# answers NAME ADDRESS WANT TEXT: the command prints a line like the pattern WANT.
+answers() {
+  local got
+  got="$(docker exec -i prowlarr bash -s -- "$1" "$2" <<< "$command" 2>&1)"
+  # shellcheck disable=SC2053 # WANT is a pattern
+  if [[ -n "$got" && "$got" == $3 ]]; then pass "$4"; else fail "$4: $got"; fi
+}
+answers 'By idd' http://madeupx.example.invalid:8080/ 'no source is called By idd' 'it says so when no source has the name'
+answers 'By id' http://madeupx.example.invalid:8080/nothing-here/ '*Unable to connect*' 'it gives the reason when the address is wrong'
+answers 'By id' http://madeupx.example.invalid:8080/ 'By id: on' 'it switches a source on at its address'
 checks answer
 finish

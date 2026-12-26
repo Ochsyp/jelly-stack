@@ -89,8 +89,6 @@ class H(BaseHTTPRequestHandler):
             return self.out('<html><head><title>Just a moment...</title></head><body>challenge-error-text</body></html>', 403, 'text/html', cf_mitigated='challenge', Server='cloudflare')
         if m == 'html':
             return self.out('<html>We are back soon</html>', 200, 'text/html')
-        if m == 'slow':
-            time.sleep(130)
         if u.path == '/api/get-torrents':
             page, limit = int(q.get('page', 1)), int(q.get('limit', 30))
             i = q.get('imdb_id', '')

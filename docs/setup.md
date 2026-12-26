@@ -104,15 +104,18 @@ The files name no site. To add one:
    ask() { curl -sS --noproxy '*' -H @<(echo "$key") -H 'Content-Type: application/json' "$@"; }
    source="$(ask "$api" | jq --arg name "$1" --arg address "$2" '.[] | select(.name == $name) |
      (.fields[] | select(.name == "baseUrl")).value = $address | .enable = true')"
-   ask -X PUT --data-binary @- "$api/$(jq .id <<< "$source")" <<< "$source" |
-     jq -r 'if type == "array" then .[].errorMessage else "\(.name): on" end'
+   [[ -n "$source" ]] || { echo "no source is called $1"; exit 1; }
+   ask -X PUT --data-binary @- "$api/$(jq .id <<< "$source")" <<< "$source" | jq -r '
+     if type == "array" then .[].errorMessage elif .enable then "\(.name): on" else .message end'
    EOF
    ```
 
 4. In Sonarr and Radarr, open the new source and set "Fail Downloads" to refuse executable and
    dangerous files, as for every public source.
 
-A source that has its address keeps it through updates of the stack.
+A source that has its address keeps it through updates of the stack. The mount lies over
+`prowlarr/Definitions/Custom`, so Prowlarr does not see a file there: a definition of your own goes
+into `indexer-definitions/`, and git leaves it alone.
 
 ## Tdarr's login
 
