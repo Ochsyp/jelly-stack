@@ -53,7 +53,7 @@ if (( EUID != 0 )) || ! docker info > /dev/null 2>&1; then
   exit 1
 fi
 if ! docker compose --env-file "$ROOT/.env.example" -f "$ROOT/docker-compose.yml" --project-directory "$ROOT" \
-     pull -q nginx squid prometheus loki blackbox-exporter alloy; then
+     pull -q --policy missing nginx squid prometheus loki blackbox-exporter alloy; then
   echo 'FAIL  setup: could not pull the images the checks run in'
   exit 1
 fi
@@ -124,7 +124,7 @@ expect_no_error
 expect_clean
 end
 
-# hello-world, which no service uses and nothing here pulled before.
+# hello-world, which no service uses and the first of these cases removes.
 PINNED=hello-world:latest@sha256:8c1bdbe92e92a6c632bd8ece95b3547a40c7607df1e44fd91f649a030a4abdd1
 with_pinned() {
   sed -i "0,/^services:\$/s//services:\n  pinned:\n    image: $1/" "$WORK/docker-compose.yml"
