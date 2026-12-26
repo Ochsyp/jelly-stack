@@ -8,6 +8,13 @@ names it under `### Migration`.
 
 ## [Unreleased]
 
+### Changed
+
+- Fewer alerts about what passes by itself:
+  - a container's errors page after 20 minutes instead of 5;
+  - a busy CPU pages after 30 minutes instead of 10;
+  - dropped log lines are muted in the nightly windows.
+
 ## [4.3.0] - 2026-12-26
 
 A minor: a host on 4.2.1 installs it by itself between 04:55 and 06:15, or you install it by day
