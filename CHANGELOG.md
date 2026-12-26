@@ -14,6 +14,13 @@ names it under `### Migration`.
   `Review/subtitles-that-do-not-fit.txt` on the media disk. It works from 23:00 to 02:30 and
   changes no subtitle. `sudo /srv/jelly-stack/host/subtitle-check.py --look` shows how far it is.
 
+### Changed
+
+- Fewer alerts about what passes by itself:
+  - a container's errors page after 20 minutes instead of 5;
+  - a busy CPU pages after 30 minutes instead of 10;
+  - dropped log lines are muted in the nightly windows.
+
 ### Fixed
 
 - CI gets the images of its tests once, before the first test, from a public mirror first and with
