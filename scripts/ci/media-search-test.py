@@ -320,6 +320,35 @@ check('never more than 8 tests of one source on one day', len(world.asked) == 8,
 run(hours=24)
 check('the next day it is tested again', len(world.asked) == 9, len(world.asked))
 
+# Prowlarr names a pause only while it runs, although one more failure starts the next one.
+fresh()
+quiet_week()
+run('--off')
+world.paused['prowlarr'] = {1}
+run(hours=3)
+run('--on')
+world.paused['prowlarr'] = set()
+world.dead = {1}
+world.missing['sonarr'] = SEASON
+run(hours=24 * 7)
+check('a source whose pause ran out is tested before the first search', world.asked == [('test in prowlarr', 1)] and len(world.commands) == 1, (world.asked, world.commands))
+check('and counts as paused until a test succeeds', '1 of 3 sources paused' in run.log and world.paused['prowlarr'] == {1}, run.log)
+world.dead = set()
+run(hours=3)
+check('a good test brings it back and starts one more round', world.asked[1:] == [('test in prowlarr', 1)] and len(world.commands) == 2, (world.asked, world.commands))
+run(hours=3)
+check('after that it is not tested again', len(world.asked) == 2, world.asked)
+
+fresh()
+quiet_week()
+world.paused['prowlarr'] = {1}
+world.dead = {1}
+run(hours=3)
+del world.sources[1]
+world.paused['prowlarr'] = set()
+run(hours=3)
+check('a source that was removed is forgotten', world.asked == [('test in prowlarr', 1)] and '0 of 2 sources paused' in run.log and '[WARN]' not in run.log, (world.asked, run.log))
+
 fresh()
 world.missing['sonarr'] = SEASON
 world.paused = {'prowlarr': {1}, 'sonarr': set(), 'radarr': {2}}

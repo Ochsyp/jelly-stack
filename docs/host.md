@@ -74,7 +74,8 @@ and a source they paused after failures can stay paused for days. `host/media-se
 things about that, in this order:
 
 1. **Paused sources:** it tests each one, first in Prowlarr, then in Sonarr or Radarr where the app
-   paused it too. A good test ends the pause at once.
+   paused it too. A good test ends the pause at once. A source whose pause ran out is tested as well,
+   before any search, because its next failure would start the next long pause.
 2. **Downloads of 0 bytes:** they held only programs, which qBittorrent leaves out. Three hours after
    it first saw one, it removes it, blocks that release and lets the app search again.
 3. **Missing episodes and films:** once a week, from Sunday on, it searches for each season, episode

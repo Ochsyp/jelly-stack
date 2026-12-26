@@ -6,9 +6,10 @@
 # Sonarr and Radarr find new releases by themselves, but they do not look again for what they once
 # missed, and a source they paused after failures can stay paused for days. This job, from cron
 # seven times a day, does in this order:
-#   - test each source that Prowlarr has paused, then the same source in an app that has paused it
-#     itself: a good test ends a pause at once, a failed one makes it longer, so Prowlarr comes
-#     first and nothing is tested more than MAX_TESTS times a day;
+#   - test each source that Prowlarr has paused, also when the pause has run out since, then the
+#     same source in an app that has paused it itself: a good test ends a pause at once, a failed
+#     one makes it longer, so Prowlarr comes first and nothing is tested more than MAX_TESTS times
+#     a day;
 #   - remove downloads that are finished with 0 bytes, block that release and search again. They
 #     held only programs, which qBittorrent leaves out, and the app would wait for ever;
 #   - search for what is missing: one round a week, from Sunday on, and one more when a paused
@@ -49,7 +50,7 @@ import xml.etree.ElementTree as ET
 LOGFILE="/var/log/media-search.log"
 # An unfinished install of a release: every job that changes something stands still meanwhile.
 TRANSACTION = '/var/lib/jelly-stack/transaction'
-# The two switches, today's counters, the open round, the last searches and the empty downloads.
+# The two switches, today's counters, the paused sources, the last searches and the empty downloads.
 STATEDIR = '/var/lib/jelly-stack/media-search'
 LOCKFILE = '/run/media-search.lock'
 STACKDIR = '/srv/jelly-stack'
@@ -163,7 +164,7 @@ class Job:
             write_log(line)
 
     def load(self):
-        empty = {'day': self.today, 'searches': 0, 'tests': {}, 'week': '', 'extra': '', 'round': '', 'searched': {}, 'better': {}, 'empty': {}, 'alarm': ''}
+        empty = {'day': self.today, 'searches': 0, 'tests': {}, 'paused': [], 'week': '', 'extra': '', 'round': '', 'searched': {}, 'better': {}, 'empty': {}, 'alarm': ''}
         self.state = dict(empty)
         try:
             with open(STATEDIR + '/state.json') as f:
@@ -234,9 +235,13 @@ class Job:
     def wake_prowlarr(self, prowlarr):
         """The sources by id, and the ids of those that work."""
         sources = {s['id']: s for s in prowlarr.get('indexer') if s['enable']}
-        paused = {s['indexerId'] for s in prowlarr.get('indexerstatus')} & set(sources)
+        # Prowlarr names a pause only while it runs. A source whose pause ran out has not shown yet that it works,
+        # and its next failure starts the next long pause, so it stays on this list until a test succeeds.
+        paused = ({s['indexerId'] for s in prowlarr.get('indexerstatus')} | set(self.state['paused'])) & set(sources)
         self.paused = len(paused)
         awake = {i for i in sorted(paused) if self.test(prowlarr, sources[i], sources[i]['name'])}
+        self.state['paused'] = sorted(paused - awake)
+        self.save()
         return sources, set(sources) - paused | awake
 
     def wake_app(self, app, prowlarr, works):
