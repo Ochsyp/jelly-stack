@@ -120,8 +120,8 @@ into `indexer-definitions/`, and git leaves it alone.
 ## Tdarr's login
 
 The login and the node's key are set in `tdarr/configs/`, not in `docker-compose.yml`. On a new
-host, copy the two files of `examples/tdarr/` there before Tdarr's first start, owned by the user
-behind `PUID` and with mode `0600`. Fill in the empty values:
+host, copy `Tdarr_Server_Config.json` and `Tdarr_Node_Config.json` from `examples/tdarr/` there before
+Tdarr's first start, owned by the user behind `PUID` and with mode `0600`. Fill in the empty values:
 
 - `seededAdminPassword` in `Tdarr_Server_Config.json`: the password for the user `admin`. Tdarr
   creates that account at its start and clears the entry. If Tdarr has any account already, it

@@ -82,6 +82,8 @@ check "image pin harness" bash scripts/ci/check-image-pin-test.sh
 check "mount watchdog harness" bash scripts/ci/mount-watchdog-test.sh
 # The dead-man against stub Docker, curl and clock: when it posts to Discord, and never the webhook.
 check "alert path watchdog harness" bash scripts/ci/alert-path-watchdog-test.sh
+# Tdarr's flow against a stand-in for Sonarr and Radarr: no Tdarr, no ffmpeg.
+optional node "Tdarr flow tests" node --test scripts/ci/tdarr-flow-test.mjs
 # How CI gets its images: the mirror, the tries, and the one line when an image cannot be had.
 check "image download harness" bash scripts/ci/pull-images-test.sh
 # The same for the community dashboards, which the host downloads too.

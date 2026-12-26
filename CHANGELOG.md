@@ -10,6 +10,29 @@ names it under `### Migration`.
 
 ### Added
 
+- A new flow for Tdarr, `examples/tdarr/one-format.json`, for its import page. Nothing uses it until
+  you import it and point a library at it. Every file ends as MP4 with H.264 in 8 bit, at most
+  1080p, normal colours and AAC sound, which plays on TV, phone and browser without conversion.
+  - HDR10, HLG and Dolby Vision become normal colours. A picture that fits already is copied, unless
+    its key frames lie more than 12 seconds apart, which makes jumping in the video slow.
+  - Of the sound it keeps the best English and the best German track, both at -16 LUFS. English
+    comes first and is the default, then German, then a track without a language. A file with none
+    of these keeps the sound it has. Commentary does not count as the sound of a film.
+  - The sound gets 240k in stereo and 576k in 5.1. libx264 runs with the preset medium, an NVIDIA
+    card with p7.
+  - Text subtitles inside the file stay, and only those show by themselves that did so before. The
+    `.srt` files beside it survive the new name of the video: Sonarr and Radarr delete them
+    otherwise. A job that is killed half way loses none; the next job puts them back.
+  - Titles that are the name of a release go. Words that tell two tracks apart stay, such as Forced
+    or SDH.
+  - The result replaces the source only after a check of picture, sound, length and loudness, which
+    decodes the whole file. One with an error in it is refused.
+  - A source that changed during the encode stays, and so does another video with the result's name.
+  - The result keeps the file date of its source.
+  - It needs variables in Tdarr: `app` in each library (`sonarr`, `radarr` or `none`), and for all
+    libraries `sonarr_url`, `sonarr_api_key`, `radarr_url` and `radarr_api_key`.
+- `scripts/build-tdarr-flow.mjs` builds that file from the steps in `examples/tdarr/one-format/`,
+  and `scripts/ci/tdarr-flow-test.mjs` tests them.
 - The media search can also look for better versions of what is below the target quality, inside
   its 20 searches a day. It is off after the install: `media-search.py --look` shows what it would
   do, and `--better-on` switches it on ([docs/host.md](docs/host.md#the-media-search)).

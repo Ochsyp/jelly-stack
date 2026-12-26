@@ -128,7 +128,7 @@ These steps leave two cron jobs and one unit without their program:
 | `cloudflared/` | the example of the tunnel's local config |
 | `docs/` | the pages named below and the writing rules |
 | `docker-compose.yml`, `.env.example` | all services, networks and shared defaults; every variable Compose and the scripts read |
-| `examples/` | sanitised seed configs for Jackett and Tdarr, which rewrite their own files |
+| `examples/` | sanitised seed configs for Jackett and Tdarr, which rewrite their own files, and Tdarr's flow for import |
 | `grafana/` | provisioning: data sources, dashboards, alert rules |
 | `host/` | the update scripts, the release updater, the watchdogs, cron jobs, systemd units and a reference copy of `/etc/fstab` |
 | `nginx/` | the reverse proxy |
