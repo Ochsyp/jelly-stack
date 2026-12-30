@@ -37,6 +37,8 @@ mountpoint /mnt/media && sudo install -D -m 0644 /dev/null /mnt/media/Videos/.li
   resolves names at once. Its page can no longer change them.
 - Pi-hole keeps its query log for 30 days instead of 91. It deletes the older entries in its first
   night.
+- Five plugins of Jellyfin that nothing used are no longer part of the setup. Its
+  [page](docs/apps/jellyfin.md#the-plugins) lists the 15 that stay.
 
 ### Fixed
 

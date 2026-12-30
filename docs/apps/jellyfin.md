@@ -94,14 +94,13 @@ nginx and Jellyfin use the same certificate. It signs itself, was made by hand a
 
 | For | Plugins |
 |---|---|
-| Descriptions and pictures | TheTVDB, IMVDb, Artwork, TMDb Box Sets, LrcLib Lyrics, Theme Songs |
+| Descriptions and pictures | TheTVDB, Artwork, TMDb Box Sets, Theme Songs |
 | Skipping intros and credits | Intro Skipper, Chapter Segments Provider |
-| The home page and the menus | Home Screen Sections, Editor's Choice, Custom Tabs, Plugin Pages, Jellyfin Tweaks |
+| The home page and the menus | Home Screen Sections, Editor's Choice, Plugin Pages, Jellyfin Tweaks |
 | Requests | Jellyfin Enhanced |
-| Subtitles | Open Subtitles, Subtitle Extract |
 | Upkeep | Session Cleaner, Jellysleep, File Transformation, JavaScript Injector |
 
-**All 20 update themselves,** at each start and once a day. Jellyfin itself is updated at night, and some
+**All 15 update themselves,** at each start and once a day. Jellyfin itself is updated at night, and some
 plugins are built for exactly one version of it. Without their own update they could stop working after
 Jellyfin's. The price is that a bad update of a plugin arrives by itself too.
 
