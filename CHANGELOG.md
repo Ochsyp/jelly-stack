@@ -38,6 +38,11 @@ mountpoint /mnt/media && sudo install -D -m 0644 /dev/null /mnt/media/Videos/.li
 - Pi-hole keeps its query log for 30 days instead of 91. It deletes the older entries in its first
   night.
 
+### Fixed
+
+- The test of the media search no longer fails now and then on GitHub: a late answer of one case
+  could change the next one.
+
 ## [4.5.0] - 2026-12-26
 
 A minor: a host on 4.4.0 installs it by itself between 04:55 and 06:15, or you install it by day
