@@ -31,7 +31,7 @@ flowchart TD
 4. "Better" means a higher quality first. Between equal qualities, the higher score wins.
 5. A release that holds program files counts as failed, and is blocked.
 6. The file gets its name and goes into the library. The old one goes into the recycle bin.
-7. The app tells Jellyfin at once. Tdarr converts the file later.
+7. The app tells Jellyfin at once. [Tdarr](tdarr.md) converts the file later.
 
 What the apps miss, the [media search](../host.md#the-media-search) looks for again.
 
@@ -48,7 +48,7 @@ What the apps miss, the [media search](../host.md#the-media-search) looks for ag
 - **No 4K:** every file ends at 1080p, because that plays everywhere without conversion.
 - **No Remux:** it is several times as large, and Tdarr would shrink it again.
 - **10000 is never reached,** so a better release can always replace a file. The guide does the same.
-- Seerr asks for new titles with these two profiles.
+- [Seerr](seerr.md) asks for new titles with these two profiles.
 
 ## The scores
 

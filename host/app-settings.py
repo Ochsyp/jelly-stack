@@ -26,16 +26,25 @@ import pathlib
 import re
 import sqlite3
 import sys
+import tomllib
 import xml.etree.ElementTree as ET
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 APPS = {'sonarr': 'Sonarr', 'radarr': 'Radarr', 'prowlarr': 'Prowlarr', 'qbittorrent': 'qBittorrent',
-        'jackett': 'Jackett', 'bazarr': 'Bazarr'}
-PRIVATE = re.compile(r'key|pass|token|secret|user|salt|cookie|url|host|address|mail', re.I)
-NOT_PRIVATE = {'xml:AllowedHosts'}      # compared with "empty"; its names are never shown
+        'jackett': 'Jackett', 'bazarr': 'Bazarr', 'tdarr': 'Tdarr', 'jellyfin': 'Jellyfin', 'seerr': 'Seerr',
+        'pihole': 'Pi-hole', 'youtube': 'YouTube Manager'}
+PRIVATE = re.compile(r'key|pass|token|secret|user|salt|cookie|url|host|address|mail|hook|hash', re.I)
+# Two compared with "empty", and two switches. What the first two hold is never shown.
+NOT_PRIVATE = {'xml:AllowedHosts', 'themes:ThemeSongUrlTemplate', 'enhanced:JellyseerrAutoImportUsers',
+               'home:AllowUserOverride'}
 # qBittorrent writes a switch only once someone has touched it. Until then it is off.
 SWITCHES = {'ExcludedFileNamesEnabled', 'Session\\UseAlternativeGlobalSpeedLimit', 'Session\\BandwidthSchedulerEnabled'}
 OWN_SOURCES = ('json-by-imdb', 'json-by-source')        # indexer-definitions/
+JELLYFIN_PLUGINS = {'enhanced': 'JellyfinEnhanced', 'tweaks': 'JellyTweaks', 'tmdb': 'Tmdb', 'cleaner': 'SessionCleaner',
+                    'boxsets': 'TMDbBoxSets', 'themes': 'ThemeSongs', 'home': 'HomeScreenSections'}
+JELLYFIN_RIGHTS = {'hidden': 1, 'delete_media': 10, 'collections': 21, 'subtitles': 22}    # its PermissionKind
+BLOCKLISTS = {'/hagezi/dns-blocklists/main/adblock/multi.txt': 'HaGeZi Multi', '//small.oisd.nl/': 'OISD small',
+              '/StevenBlack/hosts/master/hosts': 'StevenBlack'}
 
 
 class BadList(Exception):
@@ -238,7 +247,141 @@ def bazarr(srv, app, names):
     return {n: one(n) for n in names}
 
 
-READERS = {'sonarr': arr, 'radarr': arr, 'prowlarr': prowlarr, 'qbittorrent': qbittorrent, 'jackett': jackett, 'bazarr': bazarr}
+def tdarr(srv, app, names):
+    folder = srv / app
+    ask = database(folder / 'server/Tdarr/DB2/SQL/database.db')
+    server = json.loads((folder / 'configs/Tdarr_Server_Config.json').read_text())
+    own = json.loads((folder / 'configs/Tdarr_Node_Config.json').read_text())['nodeName']
+
+    def rows(table):
+        return [json.loads(r[0]) for r in ask('select json_data from %s' % table)]
+    everything, libraries = rows('settingsglobaljsondb')[0], rows('librarysettingsjsondb')
+    node = next(n for n in rows('nodejsondb') if own in (n['_id'], n.get('nodeName')))
+    limits = {int(h['_id'][:2]): h for h in node['schedule']}
+    busy = sorted(h for h in limits if limits[h]['transcodecpu'])
+
+    def the_same(values):
+        return values[0] if values and all(v == values[0] for v in values) else None
+
+    def one(name):
+        kind, what = name.split(':', 1)
+        if kind == 'server':
+            return server.get(what)
+        if kind == 'global':
+            return everything.get(what)
+        if name == 'library:names':
+            return sorted(x['name'] for x in libraries)
+        if name == 'each:all_hours':
+            return all(h['checked'] for x in libraries for h in x['schedule'])
+        if name == 'flow:shared':
+            return all(x['decisionMaker']['settingsFlows'] for x in libraries) and len({x['flowId'] for x in libraries}) == 1
+        if kind == 'each':
+            return the_same([x.get(what) for x in libraries])
+        if name == 'node:hours':        # from, to; or each hour when there are gaps
+            return [busy[0], busy[-1] + 1] if busy and len(busy) == busy[-1] - busy[0] + 1 else busy
+        if name in ('node:transcodecpu', 'node:healthcheckcpu'):
+            return the_same([limits[h][what] for h in busy])
+        if kind == 'node':
+            return bool(node.get(what))
+        raise BadList(name)
+    return {n: one(n) for n in names}
+
+
+def jellyfin(folder, app, names):
+    libraries = {pathlib.Path(p).parent.name: ET.parse(p).getroot() for p in glob.glob(glob.escape(str(folder)) + '/root/default/*/options.xml')}
+    plugins = [json.loads(pathlib.Path(p).read_text()) for p in glob.glob(glob.escape(str(folder)) + '/plugins/*/meta.json')]
+    ask = database(folder / 'data/jellyfin.db')
+
+    def option(library, what):
+        """One option of a library: its value, or the entries of a list, or None when it is empty."""
+        found = libraries[library].find(what)
+        return None if found is None else [e.text for e in found] if len(found) else plain(found.text or '')
+
+    def one(name):
+        kind, what = name.split(':', 1)
+        if kind in ('system', 'network', 'encoding'):
+            return from_xml(folder / ('config/%s.xml' % kind), what)
+        if kind in JELLYFIN_PLUGINS:
+            return from_xml(folder / ('plugins/configurations/Jellyfin.Plugin.%s.xml' % JELLYFIN_PLUGINS[kind]), what)
+        if name == 'branding:imports':
+            return (ET.parse(folder / 'config/branding.xml').findtext('CustomCss') or '').count('@import')
+        if name == 'libraries:names':
+            return sorted(libraries)
+        if kind == 'library':
+            return option(*what.split('.'))
+        if kind == 'every':             # Collections holds no files
+            found = [option(x, what) for x in sorted(libraries) if x != 'Collections']
+            return found[0] if all(f == found[0] for f in found) else 'not the same in every library'
+        if kind == 'fetchers':
+            return sorted({e.text for e in libraries[what].iterfind('.//MetadataFetchers/*')})
+        if kind == 'rights':
+            have = {bool(r[0]) for r in ask('select Value from Permissions where Kind = ?', JELLYFIN_RIGHTS[what])}
+            return {(True,): 'everyone', (False,): 'nobody'}.get(tuple(have), 'some')
+        if kind == 'plugins':
+            return {'count': len(plugins), 'self_update': sum(p['autoUpdate'] is True for p in plugins),
+                    'active': sum(p['status'] == 'Active' for p in plugins)}[what]
+        raise BadList(name)
+    return {n: one(n) for n in names}
+
+
+def seerr(srv, app, names):
+    all_of_it = json.loads((srv / app / 'config/settings.json').read_text())
+    agents = all_of_it['notifications']['agents']
+
+    def one(name):
+        kind, what = name.split(':', 1)
+        if kind in ('main', 'jellyfin'):
+            return all_of_it[kind].get(what)
+        if name == 'network:proxy':
+            return all_of_it['network']['proxy']['enabled']
+        if kind == 'network':
+            return all_of_it['network'].get(what)
+        if name == 'libraries:on':
+            return sorted(x['name'] for x in all_of_it['jellyfin']['libraries'] if x['enabled'])
+        if kind == 'quota':             # 0 or missing means no limit
+            return all_of_it['main']['defaultQuotas'][what].get('quotaLimit') or 0
+        if kind in ('sonarr', 'radarr'):
+            servers = all_of_it[kind]
+            return servers[0].get(what) if len(servers) == 1 else '%d servers' % len(servers)
+        if kind == 'job':
+            return all_of_it['jobs'][what]['schedule']
+        if name == 'agents:others':
+            return sum(bool(a['enabled']) for n, a in agents.items() if n != 'discord')
+        if kind == 'discord':
+            return agents['discord']['options'].get(what) if what == 'enableMentions' else agents['discord'].get(what)
+        raise BadList(name)
+    return {n: one(n) for n in names}
+
+
+def pihole(srv, app, names):
+    folder = srv / app / 'etc-pihole'
+    values = tomllib.loads((folder / 'pihole.toml').read_text())
+    ask = database(folder / 'gravity.db')
+
+    def one(name):
+        kind, what = name.split(':', 1)
+        if kind == 'toml':
+            at = values
+            for step in what.split('.'):
+                at = at[step]
+            return at
+        if name == 'lists:on':
+            return sorted(next((n for end, n in BLOCKLISTS.items() if r[0].endswith(end)), 'another list')
+                          for r in ask('select address from adlist where enabled'))
+        raise BadList(name)
+    return {n: one(n) for n in names}
+
+
+def youtube(srv, app, names):
+    ask = database(srv / 'youtube-manager/data/youtube.db')
+    counts = {'subscriptions:off': 'not enabled', 'subscriptions:older': 'backfill_existing'}
+    if set(names) - set(counts):
+        raise BadList
+    return {n: ask('select count(*) from subscriptions where ' + counts[n])[0][0] for n in names}
+
+
+READERS = {'sonarr': arr, 'radarr': arr, 'prowlarr': prowlarr, 'qbittorrent': qbittorrent, 'jackett': jackett, 'bazarr': bazarr,
+           'tdarr': tdarr, 'jellyfin': jellyfin, 'seerr': seerr, 'pihole': pihole, 'youtube': youtube}
 
 
 # --- the list ---
@@ -282,7 +425,7 @@ def pages(data):
     return 1 if bad else 0
 
 
-def compare(data, srv):
+def compare(data, srv, jellyfin_folder):
     known = {x for _, rows in data.values() for v, _, _ in rows.values() for x in (v if isinstance(v, list) else [v]) if isinstance(x, str)}
 
     def show(v):
@@ -299,7 +442,7 @@ def compare(data, srv):
     total = differ = failed = 0
     for app, (page, rows) in data.items():
         try:
-            now = READERS[app](srv, app, list(rows))
+            now = READERS[app](jellyfin_folder if app == 'jellyfin' else srv, app, list(rows))
         except BadList:
             raise BadList('the list asks %s for a setting this script cannot read' % APPS[app]) from None
         except Exception as e:                  # its text could hold what was read
@@ -324,10 +467,11 @@ def main():
     p.add_argument('--pages', action='store_true', help='compare the list with the pages instead')
     p.add_argument('--list', default=ROOT / 'host/app-settings.json', help=argparse.SUPPRESS)
     p.add_argument('--srv', type=pathlib.Path, default=ROOT, help=argparse.SUPPRESS)
+    p.add_argument('--jellyfin', type=pathlib.Path, default='/mnt/jellyfin-config', help=argparse.SUPPRESS)
     a = p.parse_args()
     try:
         data = load(a.list)
-        return pages(data) if a.pages else compare(data, a.srv)
+        return pages(data) if a.pages else compare(data, a.srv, a.jellyfin)
     except BadList as e:
         print('The list cannot be used: %s.' % e)
         return 2
