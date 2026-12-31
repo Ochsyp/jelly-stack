@@ -21,6 +21,7 @@
 
 import argparse
 import glob
+import ipaddress
 import json
 import pathlib
 import re
@@ -38,7 +39,8 @@ PRIVATE = re.compile(r'key|pass|token|secret|user|salt|cookie|url|host|address|m
 NOT_PRIVATE = {'xml:AllowedHosts', 'themes:ThemeSongUrlTemplate', 'enhanced:JellyseerrAutoImportUsers',
                'home:AllowUserOverride'}
 # qBittorrent writes a switch only once someone has touched it. Until then it is off.
-SWITCHES = {'ExcludedFileNamesEnabled', 'Session\\UseAlternativeGlobalSpeedLimit', 'Session\\BandwidthSchedulerEnabled'}
+SWITCHES = {'ExcludedFileNamesEnabled', 'Session\\UseAlternativeGlobalSpeedLimit', 'Session\\BandwidthSchedulerEnabled',
+            'Session\\Preallocation'}
 OWN_SOURCES = ('json-by-imdb', 'json-by-source')        # indexer-definitions/
 JELLYFIN_PLUGINS = {'enhanced': 'JellyfinEnhanced', 'tweaks': 'JellyTweaks', 'tmdb': 'Tmdb', 'cleaner': 'SessionCleaner',
                     'boxsets': 'TMDbBoxSets', 'themes': 'ThemeSongs', 'home': 'HomeScreenSections'}
@@ -212,10 +214,19 @@ def jackett(srv, app, names):
     return {n: one(n) for n in names}
 
 
+def inside(network):
+    """Whether this is one network inside the host, and not half the internet."""
+    try:
+        n = ipaddress.ip_network(network)
+    except ValueError:
+        return False
+    return n.is_private and n.prefixlen >= 16
+
+
 def bazarr(srv, app, names):
     # A line of its settings is "section:", "  name: value" or "  - entry"; nothing else is needed.
     section = name = ''
-    values, sites, machine = {}, [], 0
+    values, sites, proxies, machine = {}, [], [], 0
     with open(srv / app / 'config/config.yaml', encoding='utf-8') as f:
         for line in f:
             if m := re.match(r'(\w+):', line):
@@ -227,6 +238,8 @@ def bazarr(srv, app, names):
                 machine += m[1] in ('include_ai_translated', 'include_machine_translated') and plain(m[2]) is True
             elif name == 'general.enabled_providers' and line.strip().startswith('- '):
                 sites.append(line.strip()[2:])
+            elif name == 'general.trusted_proxy' and line.strip().startswith('- '):
+                proxies.append(line.strip()[2:].strip('\'"'))
     if not values:
         raise ValueError
     ask = database(srv / app / 'db/bazarr.db')
@@ -238,6 +251,8 @@ def bazarr(srv, app, names):
             return values.get(what)
         if kind == 'providers':
             return {'sites': len([s for s in sites if s != 'embeddedsubtitles']), 'inside': 'embeddedsubtitles' in sites, 'machine_made': machine}[what]
+        if name == 'proxy:inside':      # the address itself is never shown
+            return len(proxies) == 1 and inside(proxies[0])
         if name == 'profile:languages':
             return [i['language'] for i in json.loads(profiles[0]['items'])]
         if name == 'profile:others':
@@ -317,6 +332,15 @@ def jellyfin(folder, app, names):
         if kind == 'rights':
             have = {bool(r[0]) for r in ask('select Value from Permissions where Kind = ?', JELLYFIN_RIGHTS[what])}
             return {(True,): 'everyone', (False,): 'nobody'}.get(tuple(have), 'some')
+        if name == 'lock:tries':        # an administrator is left out on purpose
+            tries = {r[0] for r in ask('select LoginAttemptsBeforeLockout from Users u where not exists '
+                                       '(select 1 from Permissions p where p.UserId = u.Id and p.Kind = 0 and p.Value)')}
+            return tries.pop() if len(tries) == 1 else 'not the same for every account'
+        if name == 'lock:administrator':
+            return any(r[0] is not None and r[0] > 0 for r in ask('select LoginAttemptsBeforeLockout from Users u where exists '
+                                                                 '(select 1 from Permissions p where p.UserId = u.Id and p.Kind = 0 and p.Value)'))
+        if name == 'sources:count':
+            return len(ET.parse(folder / 'config/system.xml').getroot().findall('PluginRepositories/RepositoryInfo'))
         if kind == 'plugins':
             return {'count': len(plugins), 'self_update': sum(p['autoUpdate'] is True for p in plugins),
                     'active': sum(p['status'] == 'Active' for p in plugins)}[what]

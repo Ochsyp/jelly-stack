@@ -212,6 +212,8 @@
       {"read": "conf:Session\\BandwidthSchedulerEnabled", "is": false, "page": "| Alternative speed limits, and their schedule | off."},
       {"read": "conf:ExcludedFileNamesEnabled", "is": true, "page": "| Excluded file names | on, 27 patterns |"},
       {"read": "excluded:names", "is": ["*.apk", "*.arj", "*.bat", "*.cmd", "*.com", "*.cpl", "*.dll", "*.exe", "*.hta", "*.jar", "*.js", "*.jse", "*.lnk", "*.lzh", "*.msi", "*.msp", "*.pif", "*.ps1", "*.psm1", "*.reg", "*.scr", "*.sh", "*.vbe", "*.vbs", "*.wsf", "*.wsh", "*.zipx"], "page": "| Excluded file names | on, 27 patterns |"},
+      {"read": "conf:Session\\Preallocation", "is": false, "page": "| Space reserved at the start | none |"},
+      {"read": "conf:FileLogger\\MaxSizeBytes", "is": 1048576, "page": "| Size of the log file | 1 MiB |", "in_words": true},
       {"read": "categories:names", "is": ["radarr", "tv-sonarr"], "page": "**The two categories** are `tv-sonarr` and `radarr`."}
     ]
   },
@@ -257,7 +259,8 @@
       {"read": "providers:sites", "is": 5, "page": "| Sites | 5, and the tracks inside the film |"},
       {"read": "providers:inside", "is": true, "page": "| Sites | 5, and the tracks inside the film |"},
       {"read": "providers:machine_made", "is": 3, "page": "the sites that mark machine-made files may deliver them", "in_words": true},
-      {"read": "yaml:auth.type", "is": "form", "page": "Bazarr asks for a login."}
+      {"read": "yaml:auth.type", "is": "form", "page": "Bazarr asks for a login."},
+      {"read": "proxy:inside", "is": true, "page": "**Its trusted proxy is the stack's own network.**"}
     ]
   },
   "tdarr": {
@@ -313,6 +316,8 @@
       {"read": "rights:delete_media", "is": "nobody", "page": "| Delete media, change collections, change subtitles | no account may do it |"},
       {"read": "rights:collections", "is": "nobody", "page": "| Delete media, change collections, change subtitles | no account may do it |"},
       {"read": "rights:subtitles", "is": "nobody", "page": "| Delete media, change collections, change subtitles | no account may do it |"},
+      {"read": "lock:tries", "is": 10, "page": "| Lock after wrong passwords | after 10, except for the administrator |"},
+      {"read": "lock:administrator", "is": false, "page": "| Lock after wrong passwords | after 10, except for the administrator |"},
       {"read": "network:EnableUPnP", "is": false, "page": "| Open a port in the router (UPnP) | off |"},
       {"read": "network:EnableRemoteAccess", "is": false, "page": "| \"Allow remote connections\" | off |"},
       {"read": "network:KnownProxies", "is": null, "page": "| Known proxies | none |"},
@@ -322,6 +327,7 @@
       {"read": "plugins:count", "is": 15, "page": "**All 15 update themselves,**"},
       {"read": "plugins:self_update", "is": 15, "page": "**All 15 update themselves,**"},
       {"read": "plugins:active", "is": 15, "page": "**All 15 update themselves,**"},
+      {"read": "sources:count", "is": 6, "page": "They come from 6 sources."},
       {"read": "enhanced:AutoMovieRequestEnabled", "is": true, "page": "| requests the next film, if it is out |"},
       {"read": "enhanced:AutoMovieRequestTriggerType", "is": "OnMinutesWatched", "page": "| Jellyfin Enhanced | after 20 minutes of a film that belongs to a series of films |"},
       {"read": "enhanced:AutoMovieRequestMinutesWatched", "is": 20, "page": "| Jellyfin Enhanced | after 20 minutes of a film that belongs to a series of films |"},

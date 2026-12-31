@@ -62,6 +62,7 @@ Playback, Video Quality. Set both qualities, for the home network and the intern
 |---|---|---|
 | Quick Connect | off | a login by a short code is one way in more |
 | Old kinds of login for apps | off | the app's default |
+| Lock after wrong passwords | after 10, except for the administrator | nobody can guess on without end, and nobody can lock the administrator out |
 | Names on the login page | hidden, for every account | the page can be reached from outside |
 | Delete media, change collections, change subtitles | no account may do it | deleting is left to Sonarr and Radarr |
 | Open a port in the router (UPnP) | off | the tunnel is the only way in |
@@ -103,6 +104,9 @@ nginx and Jellyfin use the same certificate. It signs itself, was made by hand a
 **All 15 update themselves,** at each start and once a day. Jellyfin itself is updated at night, and some
 plugins are built for exactly one version of it. Without their own update they could stop working after
 Jellyfin's. The price is that a bad update of a plugin arrives by itself too.
+
+They come from 6 sources. Each stands in Jellyfin's dashboard under Plugins. A source that no plugin needs
+any more is removed there, because every source may offer programs that run inside Jellyfin.
 
 Chosen in them:
 

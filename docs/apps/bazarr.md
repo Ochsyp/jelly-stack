@@ -67,6 +67,8 @@ lists them.
 ## Access
 
 - Bazarr asks for a login.
+- **Its trusted proxy is the stack's own network.** Every visitor comes through nginx. Without this
+  setting, one wrong password would count against everybody.
 - **The list of allowed host names is filled.** A request with any other name is refused. It holds the
   name in the browser and the container's name, `bazarr`. To change it: Settings, General,
   "Allowed hosts".
