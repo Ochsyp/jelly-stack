@@ -157,6 +157,8 @@ together. A picture that stands still while the sound goes on is no fault. A dif
 none either. In an MP4 the index tells, so the job does not read the film. In other files Tdarr finds
 it when it works on them.
 
+In a file you named, silence counts as missing sound too. Any release will then do for it.
+
 **What it does with a hit:**
 
 1. **It asks Sonarr or Radarr for the releases.** Where several episodes of a season are poor, one

@@ -769,11 +769,12 @@ check('where the app has a key for qBittorrent, that is used', world.torrents['d
 
 # --- missing scenes in the library -----------------------------------------------------------------
 def mp4(*tracks, empty=0):
-    """An MP4 with nothing in it but its index. Each track: its kind, and how many pieces last how long, in thousandths."""
+    """An MP4 with nothing in it but its index. Each track: its kind, and how many pieces last how long, in thousandths, and of how many bytes."""
     make = lambda name, *parts: struct.pack('>I4s', 8 + sum(map(len, parts)), name) + b''.join(parts)
     made = [make(b'mvhd', struct.pack('>5I', 0, 0, 0, 600, 0))]
     for kind, *steps in tracks:
-        tables = make(b'stts', struct.pack('>II', 0, len(steps)), *(struct.pack('>II', *x) for x in steps))
+        sizes = [y for x in steps for y in [(x + (400,))[2]] * x[0]]
+        tables = make(b'stts', struct.pack('>II', 0, len(steps)), *(struct.pack('>II', *x[:2]) for x in steps)) + make(b'stsz', struct.pack('>III%dI' % len(sizes), 0, 0, len(sizes), *sizes))
         edits = make(b'edts', make(b'elst', struct.pack('>II', 0, 2), struct.pack('>IiI', empty * 600, -1, 1 << 16), struct.pack('>IiI', 600, 0, 1 << 16))) if empty and kind == b'soun' else b''
         made.append(make(b'trak', edits, make(b'mdia', make(b'mdhd', struct.pack('>5I', 0, 0, 0, 1000, 0)), make(b'hdlr', bytes(8), kind, bytes(12)), make(b'minf', make(b'stbl', tables)))))
     return make(b'ftyp', b'isom') + make(b'mdat', bytes(100)) + make(b'moov', *made)
@@ -791,6 +792,7 @@ def library(data, size=FINE):
         f.truncate(size)
 
 
+SILENT = b'soun', (2000, 20), (610, 20, 19), (9390, 20)
 VIDEO, SOUND = (b'vide', (1000, 40), (1, 12040), (5000, 40)), (b'soun', (2000, 20), (1, 12020), (10000, 20))
 for what, data, broken in (
         ('12 seconds missing', mp4(VIDEO, SOUND), 1),
@@ -800,12 +802,20 @@ for what, data, broken in (
         ('picture and sound missing at different times', mp4(VIDEO, SOUND, empty=30), 0),
         ('9 seconds missing', mp4((b'vide', (1000, 40), (1, 9040), (5000, 40)), (b'soun', (2000, 20), (1, 9020), (10000, 20))), 0),
         ('a cover beside a whole film', mp4((b'vide', (6000, 40)), (b'vide', (1, 40)), (b'soun', (12000, 20))), 0),
+        ('a picture that stands still, with silence', mp4(VIDEO, SILENT), 0),
         ('no index', b'nothing', 0),
-        ('a damaged index', mp4(VIDEO, SOUND)[:-40], 0)):
+        ('a damaged index', mp4(VIDEO, SOUND)[:300], 0)):
     fresh('--on')
     library(data)
     run()
     check('MP4 in the library, %s: %s' % (what, 'broken' if broken else 'no fault'), counts() == (broken, 0, 0, 0, 0), run.log)
+for sound, broken in ((SILENT, 1), ((b'soun', (12000, 20)), 0)):
+    fresh()
+    library(mp4(VIDEO, sound))
+    (MEDIA / 'Review').mkdir()
+    (MEDIA / 'Review/looks-bad.txt').write_text('%s 1 S01E01\n' % TITLE)
+    run()
+    check('named by the user, with %s where the picture is missing: %s' % (('silence', 'broken') if broken else ('sound', 'the user\'s word')), counts() == (broken, 0, 0, 1 - broken, 0), run.log)
 fresh('--on')
 library(mp4(VIDEO, SOUND))
 release([10101], THIN, 'Small')

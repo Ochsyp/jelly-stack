@@ -254,7 +254,9 @@ def pairs(h, area, kind):
 
 
 def missing_in_mp4(path):
-    """The seconds of missing scenes in an MP4, from its index alone."""
+    """The seconds of missing scenes in an MP4, from its index alone: where nothing is, and where the picture is missing
+    and the sound is silent. Tdarr's flow once filled missing sound with silence. But a good film can have dark, silent
+    places whose equal pictures were left out, so the second number says nothing by itself."""
     with open(path, 'rb') as h:
         index = box(h, (0, os.fstat(h.fileno()).st_size), b'moov')
         tracks, scale = [], ticks(h, box(h, index, b'mvhd'))
@@ -267,14 +269,14 @@ def missing_in_mp4(path):
             tables = box(h, media_area, b'minf', b'stbl')
             steps = pairs(h, box(h, tables, b'stts'), '>II') if kind in (b'vide', b'soun') else []
             if sum(n for n, _ in steps) > 2:        # a cover is one picture
-                tracks.append((kind, unit, steps, box(h, tables, b'ctts'), box(h, area, b'edts', b'elst')))
+                tracks.append((kind, unit, steps, box(h, tables, b'ctts'), box(h, area, b'edts', b'elst'), box(h, tables, b'stsz')))
         if {t[0] for t in tracks} != {b'vide', b'soun'}:
-            return 0
-        found = []
-        for kind, unit, steps, later, edits in sorted(tracks, key=lambda t: t[0] != b'vide'):
-            # Most films have no long step at all, so nothing is worked out for them.
-            if max(step for _, step in steps) <= SCENE * unit:
-                return 0
+            return 0, 0
+        found, silent = [], []
+        for kind, unit, steps, later, edits, sizes in sorted(tracks, key=lambda t: t[0] != b'vide'):
+            # Most films have no long steps in the picture, so nothing is worked out for them.
+            if not found and sum(n * step for n, step in steps if step > SCENE * unit) < MISSING * unit:
+                return 0, 0
             times, at = [], 0
             for n, step in steps:
                 times += range(at, at + n * step, step) if step else [at] * n
@@ -282,8 +284,15 @@ def missing_in_mp4(path):
             if later:
                 times = [t + x for t, x in zip(times, (x for n, x in pairs(h, later, '>Ii') for _ in range(n)))]
             begin = starts(h, edits, scale, unit) if edits else 0
-            found.append(gaps(t / unit + begin for t in times))
-        return missing_in(found)
+            times = [t / unit + begin for t in times]
+            found.append(gaps(times))
+            if kind == b'soun':
+                h.seek(sizes[0] + 4)
+                one, count = struct.unpack('>II', h.read(8))
+                sizes = [one] * count if one else struct.unpack('>%dI' % count, h.read(4 * count))
+                usual = sorted(sizes)[count // 2]
+                silent.append(gaps(t for t, size in zip(times, sizes) if size * 5 > usual))
+        return missing_in(found), missing_in(found[:1] + silent)
 
 
 def ticks(h, area):
@@ -519,7 +528,8 @@ class Job:
         wishes = self.named or {}
         green, looked = set(self.state['green']), self.state['looked']
         for key, f in self.files.items():
-            if not f.sound or f.path in broken or self.state['index'].get(key, [0, 0])[0] == f.size and self.state['index'][key][1] >= MISSING:
+            size, gone, silent = self.state['index'].get(key, (0, 0, 0))
+            if not f.sound or f.path in broken or size == f.size and (gone >= MISSING or key in wishes and silent >= MISSING):
                 self.hits[key] = 'broken'
             elif f.hdr and f.depth < 10 or self.was_grey(f):
                 self.hits[key] = 'grey'
@@ -540,11 +550,11 @@ class Job:
                 self.say('INFO', '%d files are not read for missing scenes yet.' % (len(todo) - n))
                 break
             try:
-                index[f.key] = [f.size, round(missing_in_mp4('%s/%s' % (MEDIA, f.path)), 1)]
+                index[f.key] = [f.size, *(round(s, 1) for s in missing_in_mp4('%s/%s' % (MEDIA, f.path)))]
             except OSError:
                 pass                        # it may be gone since; the next run sees
             except (TypeError, ValueError, IndexError, struct.error):
-                index[f.key] = [f.size, 0]  # no index this can read, which says nothing about the film
+                index[f.key] = [f.size, 0, 0]   # no index this can read, which says nothing about the film
 
     def note(self):
         """What was found goes into the state; what is good again leaves it."""
