@@ -356,7 +356,8 @@ for name in ('LOGFILE', 'TRANSACTION', 'STATEDIR', 'LOCKFILE', 'TDARR', 'APP_DB'
 for name in ('STATEDIR', 'LOCKFILE'):
     setattr(job.media, name, str(SCRATCH) + getattr(job.media, name))
 job.MEDIA, job.WISHES, job.LISTFILE = str(MEDIA), str(MEDIA / 'Review/looks-bad.txt'), str(MEDIA / 'Review/pictures.txt')
-job.LOCK_WAIT = job.HOLD_WAIT = 0
+job.media.PICTURES = job.STATEDIR + '/state.json'
+job.LOCK_WAIT = job.HOLD_WAIT = job.READ_AGAIN = 0
 job.now = job.media.now = Clock.now
 job.utc = lambda: Clock.now(UTC).replace(tzinfo=None, microsecond=0)
 job.media.address = lambda app: 'http://127.0.0.1:%d' % ports[app]
@@ -621,7 +622,12 @@ HOLE = (0, 900), (912, LENGTH)
 grabbed()
 torrent, queue = world.torrents['d1'], lambda: [x['downloadId'] for x in world.queue['sonarr'] if world.torrents[x['downloadId'].lower()]['category'] == CATEGORY['sonarr']]
 check('a new download is held back at once, and its tag says by whom', not queue() and torrent['category'] == '' and world.tags == {'d1': 'picture-check'}, (torrent, world.tags))
-run(hours=3)
+free[0] = 100 * GB + FINE // 4
+series(2)
+run()
+run(hours=24)
+check('what is still to come of it counts as space that is taken', 'less than 100 GB free' in run.log, run.log)
+free[0] = 900 * GB
 check('while it runs nothing is read', not world.probed and torrent['category'] == '', world.probed)
 world.finish()
 run(hours=3)
@@ -696,6 +702,46 @@ check('the app does not run: nothing is decided', '[WARN]' in run.log and world.
 world.probe = True
 run(hours=3)
 check('and the next run reads it', queue() == ['D1'], run.log)
+
+grabbed()
+world.finish(film='\n'.join(WHOLE.splitlines()[:5000]) + '\n')
+run(hours=3)
+check('cut off while it is read: nothing is decided', '[WARN]' in run.log and not world.deleted and not world.failed, run.log)
+grabbed()
+world.finish(film='')
+free[0] = None
+run(hours=3)
+check('the download disk is away: nothing is decided', '[WARN]' in run.log and not world.deleted and not world.failed, run.log)
+free[0] = 900 * GB
+run(hours=3)
+check('the disk is there, and it still cannot be read: read twice, then it is no good', len(world.probed) == 3 and world.deleted == ['d1'], (world.probed, world.deleted))
+grabbed()
+run(hours=24 * 6)
+world.finish()
+world.probe = False
+run(hours=36)
+check('a slow download that cannot be read once is kept', not world.deleted and not world.failed, run.log)
+run(hours=24 * 7)
+check('after 7 days without a reading it is no good', world.deleted == ['d1'], run.log)
+
+fresh('--on')
+series(1)
+series(2)
+release([10101])
+release([20101])
+seen, find = [], job.Job.find
+job.Job.find = lambda self, app, unit: (seen.append([t['category'] for t in world.torrents.values()]), find(self, app, unit))[1]
+settle()
+check('each download is held back before the next search starts', seen == [[], ['']], seen)
+grabbed()
+series(2)
+run()
+world.hang = {('qbittorrent', 'torrents/info')}
+real_meet = job.Job.meet_client
+job.Job.meet_client = lambda self, app: self.clients.update({app.app: job.Client(app.app)})
+run(hours=24)
+check('qBittorrent is lost in the middle of a run: no search starts', len(world.searches) == 1 and '[WARN]' in run.log, (world.searches, run.log))
+job.Job.find, job.Job.meet_client = find, real_meet
 
 grabbed()
 world.finish(film=ffprobe(HOLE, HOLE))
@@ -773,7 +819,7 @@ def mp4(*tracks, empty=0):
     make = lambda name, *parts: struct.pack('>I4s', 8 + sum(map(len, parts)), name) + b''.join(parts)
     made = [make(b'mvhd', struct.pack('>5I', 0, 0, 0, 600, 0))]
     for kind, *steps in tracks:
-        sizes = [y for x in steps for y in [(x + (400,))[2]] * x[0]]
+        sizes = [y for x in steps for y in [(x + (400,))[2]] * min(x[0], 20000)]
         tables = make(b'stts', struct.pack('>II', 0, len(steps)), *(struct.pack('>II', *x[:2]) for x in steps)) + make(b'stsz', struct.pack('>III%dI' % len(sizes), 0, 0, len(sizes), *sizes))
         edits = make(b'edts', make(b'elst', struct.pack('>II', 0, 2), struct.pack('>IiI', empty * 600, -1, 1 << 16), struct.pack('>IiI', 600, 0, 1 << 16))) if empty and kind == b'soun' else b''
         made.append(make(b'trak', edits, make(b'mdia', make(b'mdhd', struct.pack('>5I', 0, 0, 0, 1000, 0)), make(b'hdlr', bytes(8), kind, bytes(12)), make(b'minf', make(b'stbl', tables)))))
@@ -804,7 +850,9 @@ for what, data, broken in (
         ('a cover beside a whole film', mp4((b'vide', (6000, 40)), (b'vide', (1, 40)), (b'soun', (12000, 20))), 0),
         ('a picture that stands still, with silence', mp4(VIDEO, SILENT), 0),
         ('no index', b'nothing', 0),
-        ('a damaged index', mp4(VIDEO, SOUND)[:300], 0)):
+        ('a damaged index', mp4(VIDEO, SOUND)[:300], 0),
+        ('an index that names far too many pieces', mp4(VIDEO, SOUND).replace(b'stts' + struct.pack('>II', 0, 3), b'stts' + struct.pack('>II', 0, 2**32 - 1)), 0),
+        ('an index with one piece far too often', mp4((b'vide', (2**31, 300)), SOUND), 0)):
     fresh('--on')
     library(data)
     run()
@@ -824,6 +872,23 @@ check('such a file is replaced, also by one with less data', [g.split('.')[-1] f
 world.import_it()
 run(hours=3)
 check('and is good then', '1 are better now' in run.log and counts()[0] == 0, run.log)
+fresh('--on')
+series(1, 1, FINE)
+release([10101], FINE * 2)
+(MEDIA / 'Review').mkdir()
+(MEDIA / 'Review/looks-bad.txt').write_text('%s 1 S01E01\n' % TITLE)
+settle()
+world.import_it()
+run(hours=3)
+path = world.path('sonarr', 10101)
+sql('sonarr', 'update EpisodeFiles set RelativePath = replace(RelativePath, ?, ?)', '.mkv', '.mp4')
+os.remove(MEDIA / path)
+with open(MEDIA / path.replace('.mkv', '.mp4'), 'wb') as f:
+    f.write(mp4(VIDEO, SILENT))
+    f.truncate(FINE * 2)
+world.tdarr(path.replace('.mkv', '.mp4'))
+run(hours=24)
+check('silence in the new file of a named film says nothing, while its line stays', not world.failed and counts()[0] == 0 and '1 are better now' in run.log, run.log)
 fresh('--on')
 library(mp4(VIDEO, SOUND))
 reads, read = [], job.missing_in_mp4

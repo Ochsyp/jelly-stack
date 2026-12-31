@@ -93,6 +93,9 @@ MISSING = 10            # seconds without picture and sound, all such places tog
 SCENE = .2              # seconds; a shorter gap is none
 INDEX_SECONDS = 600     # in one run, for the indexes of MP4 files
 FILM_TIMEOUT = 3600     # seconds to read one download
+READ_AGAIN = 60         # seconds until a file that could not be read is read once more
+UNREADABLE = 'nothing that can be read'
+PIECES = 10**7          # more pictures or pieces of sound than any film has
 HOLD_WAIT = 60          # seconds until a download that was just started must be known to qBittorrent
 TAG = 'picture-check'   # what qBittorrent's page shows on a download that is held back
 VIDEO = ('.mkv', '.mp4', '.m4v', '.avi', '.ts', '.m2ts', '.mov', '.wmv', '.webm', '.mpg', '.mpeg')
@@ -189,8 +192,17 @@ def missing_in(tracks):
 
 
 def fault_of_film(app, path):
-    """Why a finished download is no good, or '' when it is; None when that cannot be told now. The app's own ffprobe
-    reads the whole film without decoding it: what is damaged is not there then."""
+    """Why a finished download is no good, or '' when it is; None when that cannot be told now."""
+    fault = read_film(app, path)
+    # The app may have been starting, or its disk may be away, so once more before the file is to blame.
+    if fault == UNREADABLE and runs(app) and media.free_bytes() is not None:
+        time.sleep(READ_AGAIN)
+        fault = read_film(app, path)
+    return None if fault == UNREADABLE and not (runs(app) and media.free_bytes() is not None) else fault
+
+
+def read_film(app, path):
+    """The app's own ffprobe reads the whole film without decoding it: what is damaged is not there then."""
     with tempfile.TemporaryFile('w+', errors='replace') as out:
         try:
             subprocess.run(['docker', 'exec', app, 'nice', '-n', '19', '/app/bin/ffprobe', '-v', 'error', '-show_entries',
@@ -199,7 +211,7 @@ def fault_of_film(app, path):
         except (OSError, subprocess.SubprocessError):
             return None
         out.seek(0)
-        times, picture, sound, length, end = collections.defaultdict(lambda: array.array('d')), [], [], 0, 0
+        times, picture, sound, length, end = collections.defaultdict(lambda: array.array('d')), [], [], None, 0
         for line in out:
             kind, *fields = line.rstrip('\n').split('|')
             x = dict(f.split('=', 1) for f in fields if '=' in f)
@@ -214,10 +226,12 @@ def fault_of_film(app, path):
                 picture.append(x.get('index'))
             elif kind == 'stream' and x.get('codec_type') == 'audio':
                 sound.append(x.get('index'))
-            elif kind == 'format' and x.get('duration', 'N/A') != 'N/A':
-                length = float(x['duration'])
+            elif kind == 'format':          # the last line
+                length = 0 if x.get('duration', 'N/A') == 'N/A' else float(x['duration'])
+    if length is None:
+        return None if times else UNREADABLE        # cut off in the middle, or never begun
     if not times:
-        return 'nothing that can be read' if runs(app) else None
+        return UNREADABLE
     picture, sound = ([i for i in found if i in times] for found in (picture, sound))
     if not picture or not sound:
         return 'no sound' if picture else 'no picture'
@@ -250,7 +264,10 @@ def box(h, area, *names):
 def pairs(h, area, kind):
     """A table of an MP4: a count, then that many pairs."""
     h.seek(area[0] + 4)
-    return list(struct.iter_unpack(kind, h.read(8 * struct.unpack('>I', h.read(4))[0])))
+    count = struct.unpack('>I', h.read(4))[0]
+    if 8 * count > area[1] - area[0]:
+        raise ValueError
+    return list(struct.iter_unpack(kind, h.read(8 * count)))
 
 
 def missing_in_mp4(path):
@@ -277,6 +294,8 @@ def missing_in_mp4(path):
             # Most films have no long steps in the picture, so nothing is worked out for them.
             if not found and sum(n * step for n, step in steps if step > SCENE * unit) < MISSING * unit:
                 return 0, 0
+            if sum(n for n, _ in steps) > PIECES:
+                raise ValueError
             times, at = [], 0
             for n, step in steps:
                 times += range(at, at + n * step, step) if step else [at] * n
@@ -289,6 +308,8 @@ def missing_in_mp4(path):
             if kind == b'soun':
                 h.seek(sizes[0] + 4)
                 one, count = struct.unpack('>II', h.read(8))
+                if count > PIECES:
+                    raise ValueError
                 sizes = [one] * count if one else struct.unpack('>%dI' % count, h.read(4 * count))
                 usual = sorted(sizes)[count // 2]
                 silent.append(gaps(t for t, size in zip(times, sizes) if size * 5 > usual))
@@ -529,7 +550,9 @@ class Job:
         green, looked = set(self.state['green']), self.state['looked']
         for key, f in self.files.items():
             size, gone, silent = self.state['index'].get(key, (0, 0, 0))
-            if not f.sound or f.path in broken or size == f.size and (gone >= MISSING or key in wishes and silent >= MISSING):
+            # Silence counts for the file that was named, not for the new one that came for it.
+            named = key in wishes and 'better' not in self.items.get(key, {})
+            if not f.sound or f.path in broken or size == f.size and (gone >= MISSING or named and silent >= MISSING):
                 self.hits[key] = 'broken'
             elif f.hdr and f.depth < 10 or self.was_grey(f):
                 self.hits[key] = 'grey'
@@ -626,15 +649,15 @@ class Job:
                     self.held.setdefault(app, 'it has no recycle bin, so the old files would be lost')
 
     def meet_client(self, app):
-        """Log in to qBittorrent, and add what is held back there to the app's queue, which does not show it."""
+        """Log in to qBittorrent, and note how much of each download that is held back is still to come."""
         client = Client(app.app)
         for key, item in self.items.items():
             run = item.get('run', {})
             if key.startswith(app.app + ' ') and 'held' in run and 'passed' not in run:
                 torrent = client.torrent(run['held'])
-                if torrent:
-                    self.queues[app.app].setdefault(run['held'], []).append(
-                        {'episodeId' if app.app == 'sonarr' else 'movieId': int(key.split(' ')[1]), 'sizeleft': torrent.get('amount_left') or 0})
+                run['left'] = (torrent or {}).get('amount_left') or 0
+                for record in self.queues[app.app].get(run['held'], []):
+                    record['sizeleft'] = run['left']
         self.clients[app.app] = client
 
     def missing_waits(self):
@@ -683,10 +706,11 @@ class Job:
     def hold_back(self, app, key, item):
         """Take the app's category off a download, so that the app does not see it; False while qBittorrent does not know it."""
         grab = self.grab_of(key, item['run'])[1]
-        if not grab or not grab[4] or app.app not in self.clients or not self.clients[app.app].torrent(grab[4]):
+        torrent = grab and grab[4] and app.app in self.clients and self.clients[app.app].torrent(grab[4])
+        if not torrent:
             return False
         self.clients[app.app].hold(grab[4])
-        item['run'].update(held=grab[4], grab=grab[0])
+        item['run'].update(held=grab[4], grab=grab[0], left=torrent.get('amount_left') or 0)
         self.save()
         return True
 
@@ -722,13 +746,12 @@ class Job:
                         break
                 if verdict is None:
                     self.say('WARN', 'A finished download could not be read; the next run tries again.')
+                    if age(run.setdefault('unread', now().isoformat())) < datetime.timedelta(days=STALE):
+                        return
+                    verdict = UNREADABLE
             elif age(run['at']) >= datetime.timedelta(days=STALE):
                 verdict = 'not ended in %d days' % STALE
             else:
-                return
-            if verdict is None and age(run['at']) >= datetime.timedelta(days=STALE):
-                verdict = 'nothing that can be read'
-            if verdict is None:
                 return
             self.verdicts[download] = verdict
         fault = run.get('bad') or self.verdicts[download]
@@ -863,7 +886,7 @@ class Job:
         count = taken = 0
         for unit in units:
             app = self.files[unit[0]].app
-            if count >= room or app not in self.config or len(self.queues[app]) >= media.QUEUE_FULL:
+            if count >= room or app not in self.config or app not in self.clients or len(self.queues[app]) >= media.QUEUE_FULL:
                 continue
             if self.trial and unit[0] not in self.state['trial']:
                 if len(self.state['trial']) >= self.trial:
@@ -871,7 +894,7 @@ class Job:
                 self.state['trial'].append(unit[0])
             count += 1
             taken += self.reachable(app, lambda a, u=unit: self.find(a, u)) or 0
-        self.hold_new()
+            self.hold_new()                 # at once: the next search can take minutes
         self.say('INFO', 'Started %d of %d searches for better files, and from them %d downloads.' % (count, len(units), taken))
 
     def find(self, app, unit):

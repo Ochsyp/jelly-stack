@@ -55,6 +55,8 @@ STATEDIR = '/var/lib/jelly-stack/media-search'
 LOCKFILE = '/run/media-search.lock'
 STACKDIR = '/srv/jelly-stack'
 DOWNLOADS = '/mnt/downloads'
+# What the picture check has started. The apps' queues do not show what it holds back.
+PICTURES = '/var/lib/jelly-stack/picture-check/state.json'
 # The apps are asked by address on this network: the host resolves no container names.
 NETWORK = 'jelly-stack_jelly_internal'
 
@@ -273,6 +275,16 @@ class Job:
         downloads = {}
         for record in app.get('queue?page=1&pageSize=1000')['records']:
             downloads.setdefault(record.get('downloadId') or 'record %d' % record['id'], []).append(record)
+        try:
+            with open(PICTURES) as f:
+                items = json.load(f)['items'].items()
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            items = ()
+        for key, item in items:
+            name, number = key.split(' ')
+            run = item.get('run', {})
+            if name == app.app and 'held' in run and 'passed' not in run:
+                downloads.setdefault(run['held'], []).append({'episodeId' if name == 'sonarr' else 'movieId': int(number), 'sizeleft': run.get('left', 0)})
         return downloads
 
     def clear_empty(self, queues, held):
