@@ -8,6 +8,38 @@ names it under `### Migration`.
 
 ## [Unreleased]
 
+## [4.6.0] - 2026-12-31
+
+A minor: a host on 4.5.0 installs it by itself between 04:55 and 06:15, or you install it by day
+with `sudo /usr/local/lib/jelly-stack/update-release.sh --apply v4.6.0`. **It needs one file
+first,** the marker below. It keeps the disks from filling up and new films from being damaged.
+
+**What works at once:**
+
+- **The picture check,** if you use it, reads each new film before it replaces the old one. It also
+  finds films with missing scenes.
+- **Videos from YouTube** are filed only while the media disk is there.
+- **Every app has a page** that says how it is set up, and why: [docs/apps.md](docs/apps.md).
+
+**What you can switch on,** as described under Migration:
+
+- **qBittorrent reads each finished download again** and fetches damaged pieces once more.
+- **The download guard** pauses the downloads before a disk is full, and starts them again.
+- **Dead downloads go** after 14 days in which they received nothing.
+- **Subtitles that do not fit are repaired.** The old files are kept for two days.
+- **The conversion flow for Tdarr** comes with the release. Your own flow goes on until you change
+  over.
+
+**What the install does:**
+
+- **Away for a minute or two:** Pi-hole, so names do not resolve for a moment, Tdarr, Grafana,
+  Alloy, cAdvisor and the worker for YouTube. A film that Tdarr is converting begins again.
+  Jellyfin goes on playing.
+- **One new cron job:** `host/download-guard.py`, every 5 minutes.
+- **Pi-hole's upstream servers** are Cloudflare's from now on, and its query log goes back 30 days.
+- **The way back:** `sudo /usr/local/lib/jelly-stack/update-release.sh --rollback` brings back
+  4.5.0. Read "Before a rollback" below first.
+
 ### Migration
 
 **Before the install,** make the marker file. The preflight refuses the release without it, and the
@@ -23,34 +55,31 @@ mountpoint /mnt/media && sudo install -D -m 0644 /dev/null /mnt/media/Videos/.li
 **In qBittorrent,** switch on "Recheck torrents on completion" under Options, Advanced. Nothing
 breaks without it, but a piece that was damaged on the disk then goes into the library.
 
-**After the install the download guard only watches.** Look at what it sees, then switch it on:
+**The download guard** only watches after the install. Look at what it sees, then switch it on:
 
 ```bash
 sudo /srv/jelly-stack/host/download-guard.py --look
 sudo /srv/jelly-stack/host/download-guard.py --on
 ```
 
-**The media search now counts how long a download receives nothing.** It removes none until you
-switch that on. Nothing is due before 14 days are over:
+**Dead downloads** are counted from the install on, so nothing is due before 14 days are over. The
+job removes none until you switch that on:
 
 ```bash
 sudo /srv/jelly-stack/host/media-search.py --look
 sudo /srv/jelly-stack/host/media-search.py --stalled-on
 ```
 
-**The subtitle check can now repair what does not fit.** It does nothing until you ask. Let it
-repair ten files, look at the three films it names, then switch it on:
+**Subtitles:** let it repair ten files by day, and look at the three films it names. Then switch it
+on:
 
 ```bash
 sudo /srv/jelly-stack/host/subtitle-check.py --trial 10
 sudo /srv/jelly-stack/host/subtitle-check.py --on
 ```
 
-**Before a `--rollback` to a release without the guard,** run `download-guard.py --off`.
-Otherwise the downloads it has paused stay paused.
-
-**The new Tdarr flow waits for you.** Until then nothing changes: a flow you use already has its own
-blocks and goes on. To change over, whenever you like:
+**The new Tdarr flow** waits for you. A flow you use already has its own blocks and goes on. To
+change over, whenever you like:
 
 1. Set the variables of [docs/apps/tdarr.md](docs/apps/tdarr.md#setting-it-up-again) in each
    library. The flow's own defaults are English only.
@@ -58,8 +87,16 @@ blocks and goes on. To change over, whenever you like:
 3. Import both files and choose the new `1 - Settings` in each library
    ([docs/apps/tdarr-flow.md](docs/apps/tdarr-flow.md#bring-it-into-tdarr)).
 
-**Before a `--rollback` after that,** choose your earlier flow again in each library. The new one
-has no blocks then: each film fails before it begins, and the original stays.
+**Before a rollback,** do what applies:
+
+- **The guard is on:** run `download-guard.py --off`. Otherwise the downloads it has paused stay
+  paused.
+- **The picture check is on:** run `picture-check.py --off`, and wait until its downloads are
+  through. 4.5.0 would never give one that is held back to Sonarr or Radarr.
+- **Subtitles were repaired:** run `subtitle-check.py --back` if you want the old files. 4.5.0
+  neither puts them back nor deletes them.
+- **Tdarr uses the new flow:** choose your earlier flow again in each library. The new one has no
+  blocks then: each film fails before it begins, and the original stays.
 
 ### Added
 
@@ -68,7 +105,6 @@ has no blocks then: each film fails before it begins, and the original stays.
 - `youtube-worker` files a video only while a marker file is on the media disk. Without the disk,
   videos would otherwise land on the system disk. The hourly media check says when the marker is
   missing.
-
 - Documents for the apps, from [docs/apps.md](docs/apps.md) on: how each one is set up, and why.
   That covers the way from a request to the finished film, Pi-hole, Grafana and Discord.
 - `host/app-settings.py` compares those documents with the apps. It only reads, and shows no key, no
@@ -1201,7 +1237,8 @@ Compared with the files the host runs now:
   whole and no new finding comes from it. Its sample addresses move from private ranges to the
   documentation ranges.
 
-[Unreleased]: https://github.com/Ochsyp/jelly-stack/compare/v4.5.0...HEAD
+[Unreleased]: https://github.com/Ochsyp/jelly-stack/compare/v4.6.0...HEAD
+[4.6.0]: https://github.com/Ochsyp/jelly-stack/compare/v4.5.0...v4.6.0
 [4.5.0]: https://github.com/Ochsyp/jelly-stack/compare/v4.4.0...v4.5.0
 [4.4.0]: https://github.com/Ochsyp/jelly-stack/compare/v4.3.0...v4.4.0
 [4.3.0]: https://github.com/Ochsyp/jelly-stack/compare/v4.2.1...v4.3.0
