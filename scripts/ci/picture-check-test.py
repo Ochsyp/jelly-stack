@@ -19,6 +19,7 @@ import re
 import shutil
 import sqlite3
 import stat
+import struct
 import sys
 import tempfile
 import threading
@@ -30,7 +31,9 @@ sys.dont_write_bytecode = True
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 SCRATCH = pathlib.Path(tempfile.mkdtemp())
 MEDIA = SCRATCH / 'media'
+LOGIN = {'username': 'made-up-user', 'password': 'made-up-word'}
 KEYS = {'prowlarr': 'made-up-key-p', 'sonarr': 'made-up-key-s', 'radarr': 'made-up-key-r'}
+CATEGORY = {'sonarr': 'tv-made-up', 'radarr': 'films-made-up'}
 TITLE = 'Made Up Title'         # in every name, and never in the log
 GB = 10**9
 UTC = datetime.timezone.utc
@@ -63,10 +66,12 @@ def stamp():
 SCHEMA = {
     'sonarr': ('create table Series(Id integer primary key, Path, Title, SeriesType, QualityProfileId);'
                'create table Episodes(Id integer primary key, SeriesId, SeasonNumber, EpisodeNumber, EpisodeFileId);'
+               'create table DownloadClients(Id integer primary key, Implementation, Enable, Settings);'
                'create table EpisodeFiles(Id integer primary key autoincrement, SeriesId, SeasonNumber, RelativePath, Size, DateAdded, MediaInfo, Score, Quality);'
                'create table History(Id integer primary key autoincrement, EpisodeId, EventType, Date, SourceTitle, DownloadId, Data);'),
     'radarr': ('create table Movies(Id integer primary key, Path, MovieMetadataId, QualityProfileId);'
                'create table MovieMetadata(Id integer primary key, Title, Year);'
+               'create table DownloadClients(Id integer primary key, Implementation, Enable, Settings);'
                'create table MovieFiles(Id integer primary key autoincrement, MovieId, RelativePath, Size, DateAdded, MediaInfo, Score, Quality);'
                'create table History(Id integer primary key autoincrement, MovieId, EventType, Date, SourceTitle, DownloadId, Data);'),
     'tdarr': 'create table filejsondb(id primary key, json_data, transcode_decision_maker); create table jobsjsondb(id integer primary key, json_data);'}
@@ -98,6 +103,9 @@ class World:
         self.dark = {}                      # path -> the dark parts of its three frames
         self.frames, self.node = [], True
         self.propers = 'doNotPrefer'
+        self.torrents, self.tags = {}, {}   # what qBittorrent has, by hash, and the tag of each
+        self.films = {}                     # path in the apps -> what ffprobe says; a whole film without an entry
+        self.probed, self.logins, self.deleted, self.probe = [], [], [], True
 
     def write(self, path, size):
         """A file that has this size and takes no space."""
@@ -159,8 +167,26 @@ class World:
         return sql(app, 'insert into History(%s, EventType, Date, SourceTitle, DownloadId, Data) values (?, ?, ?, ?, ?, ?)' % ('EpisodeId' if app == 'sonarr' else 'MovieId'),
                    i, kind, stamp(), title, download, json.dumps(data))
 
+    def add_torrent(self, app, download, size):
+        self.torrents[download.lower()] = {'hash': download.lower(), 'category': CATEGORY[app], 'state': 'downloading', 'progress': .5, 'amount_left': size // 2,
+                                           'save_path': '/data/torrents/completed', 'files': [{'name': '%s/film.mkv' % download, 'size': size, 'priority': 1}]}
+
+    def finish(self, app='sonarr', film=None):
+        """The oldest download in the queue is complete, and FILM is what ffprobe says of it."""
+        t = self.torrents[self.queue[app][0]['downloadId'].lower()]
+        t.update(state='stoppedUP', progress=1, amount_left=0)
+        if film is not None:
+            self.films.update({'%s/%s' % (t['save_path'], f['name']): film for f in t['files']})
+        return t
+
     def import_it(self, app='sonarr', size=None, count=1, name='new', **more):
-        """The oldest download in the queue ends: the app moves the old files into its recycle bin and takes the new ones."""
+        """The oldest download in the queue ends, and a run finds it whole. Then the app moves the old files into its
+        recycle bin and takes the new ones."""
+        t = self.finish(app)
+        if t['category'] != CATEGORY[app]:
+            with contextlib.redirect_stdout(io.StringIO()):
+                job.main([])
+        assert t['category'] == CATEGORY[app], 'the download was not given back'
         records = [r for r in self.queue[app] if r['downloadId'] == self.queue[app][0]['downloadId']]
         self.queue[app] = [r for r in self.queue[app] if r not in records]
         for r in records:
@@ -212,6 +238,8 @@ class App(BaseHTTPRequestHandler):
     def handle_one(self):
         app, url = self.server.app, urllib.parse.urlparse(self.path)
         length = int(self.headers.get('Content-Length') or 0)
+        if app == 'qbittorrent':
+            return self.client(url.path.split('/api/v2/')[1], dict(urllib.parse.parse_qsl(self.rfile.read(length).decode() if length else url.query, keep_blank_values=True)))
         body = json.loads(self.rfile.read(length)) if length else None
         if self.headers.get('X-Api-Key') != KEYS[app]:
             return self.send_error(401)
@@ -224,7 +252,7 @@ class App(BaseHTTPRequestHandler):
         if call == ('GET', 'indexerstatus'):
             return self.answer([{'indexerId': i} for i in world.paused])
         if call == ('GET', 'queue'):
-            return self.answer({'records': world.queue[app]})
+            return self.answer({'records': [r for r in world.queue[app] if world.torrents.get(r['downloadId'].lower(), {}).get('category', CATEGORY[app]) == CATEGORY[app]]})
         if call == ('GET', 'config/mediamanagement'):
             return self.answer({'recycleBin': world.recycle % app if world.recycle else '', 'downloadPropersAndRepacks': world.propers})
         if call == ('GET', 'config/downloadclient'):
@@ -254,11 +282,14 @@ class App(BaseHTTPRequestHandler):
                 world.event(app, i, 1, r['title'], download, size=str(r['size']))
                 world.queue[app].append({'id': len(world.grabs) * 100 + i % 100, 'downloadId': download, what: i, 'title': r['title'], 'size': r['size'], 'sizeleft': r['size'],
                                          'status': 'downloading', 'trackedDownloadState': 'downloading', 'trackedDownloadStatus': 'ok'})
+            world.add_torrent(app, download, r['size'])
             if (app, 'cut') in world.hang:
                 return self.send_error(503)
             return self.answer({})
         if call == ('POST', 'history/failed/N'):
             row = sql(app, 'select SourceTitle from History where Id = ? and EventType = 1', int(path.split('/')[-1]))
+            if not row:
+                return self.send_error(404)
             world.failed.append(row[0][0])
             world.blocklist[app].append(row[0][0])
             return self.answer({})
@@ -273,11 +304,45 @@ class App(BaseHTTPRequestHandler):
         world.unknown = call
         self.send_error(404)
 
+    def client(self, path, form):
+        """qBittorrent: a login, then the cookie; it knows no app's key."""
+        if 'qbittorrent' in world.down or ('qbittorrent', path) in world.hang:
+            return self.send_error(503)
+        if path == 'auth/login':
+            world.logins.append(self.command)
+            if form != LOGIN:
+                return self.send_error(401)
+            self.send_response(200)
+            self.send_header('Set-Cookie', 'QBT_SID_8090=made-up-session; HttpOnly; path=/')
+            self.end_headers()
+            return
+        if self.headers.get('Cookie') != 'QBT_SID_8090=made-up-session' and self.headers.get('Authorization') != 'Bearer made-up-key-q':
+            return self.send_error(403)
+        found = [world.torrents[h] for h in (form.get('hashes') or form.get('hash')).split('|') if h in world.torrents]
+        if (self.command, path) == ('GET', 'torrents/info'):
+            return self.answer([{k: v for k, v in t.items() if k != 'files'} for t in found])
+        if (self.command, path) == ('GET', 'torrents/files'):
+            return self.answer(found[0]['files'])
+        for t in found:
+            if (self.command, path) == ('POST', 'torrents/setCategory'):
+                t['category'] = form['category']
+            elif (self.command, path) == ('POST', 'torrents/addTags'):
+                world.tags[t['hash']] = form['tags']
+            elif (self.command, path) == ('POST', 'torrents/removeTags'):
+                world.tags.pop(t['hash'], None)
+            elif (self.command, path) == ('POST', 'torrents/delete') and form['deleteFiles'] == 'true':
+                del world.torrents[t['hash']]
+                world.deleted.append(t['hash'])
+            else:
+                world.unknown = path
+        self.send_response(200)
+        self.end_headers()
+
     do_GET = do_POST = do_DELETE = do_PUT = handle_one
 
 
 ports = {}
-for app in KEYS:
+for app in (*KEYS, 'qbittorrent'):
     server = ThreadingHTTPServer(('127.0.0.1', 0), App)
     server.app = app
     ports[app] = server.server_port
@@ -291,7 +356,7 @@ for name in ('LOGFILE', 'TRANSACTION', 'STATEDIR', 'LOCKFILE', 'TDARR', 'APP_DB'
 for name in ('STATEDIR', 'LOCKFILE'):
     setattr(job.media, name, str(SCRATCH) + getattr(job.media, name))
 job.MEDIA, job.WISHES, job.LISTFILE = str(MEDIA), str(MEDIA / 'Review/looks-bad.txt'), str(MEDIA / 'Review/pictures.txt')
-job.LOCK_WAIT = 0
+job.LOCK_WAIT = job.HOLD_WAIT = 0
 job.now = job.media.now = Clock.now
 job.utc = lambda: Clock.now(UTC).replace(tzinfo=None, microsecond=0)
 job.media.address = lambda app: 'http://127.0.0.1:%d' % ports[app]
@@ -304,8 +369,28 @@ DB = {'sonarr': job.APP_DB % ('sonarr', 'sonarr'), 'radarr': job.APP_DB % ('rada
 real = job.subprocess
 
 
+def ffprobe(picture=((0, LENGTH),), sound=((0, LENGTH),), length=LENGTH, cover=False, more=''):
+    """What ffprobe prints for a film whose picture and sound are there from one second to the other; None is no such track."""
+    lines, tracks = [], [('video', picture, 0)] * (picture is not None) + [('video', ((0, .1),), 1)] * cover + [('audio', sound, 0)] * (sound is not None)
+    for i, (_, parts, _) in enumerate(tracks):
+        lines += ['packet|stream_index=%d|pts_time=%.6f|dts_time=N/A' % (i, a + n * .5 / 5) for a, b in parts for n in range(round((b - a) * 10))]
+    lines += ['stream|index=%d|codec_type=%s|disposition:attached_pic=%d' % (i, kind, c) for i, (kind, _, c) in enumerate(tracks)]
+    return '\n'.join(lines + [more or 'packet|stream_index=9|pts_time=0|duration_time=N/A', 'format|duration=%s' % length]) + '\n'
+
+
+WHOLE = ffprobe()
+
+
 def docker(args, **more):
-    """Tdarr's node: one frame of a file, as ffmpeg describes it."""
+    """An app's ffprobe on a download, or Tdarr's node: one frame of a file, as ffmpeg describes it."""
+    if args[2] in ('sonarr', 'radarr'):
+        if args[3:] == ['true']:
+            return types.SimpleNamespace(returncode=int(not world.probe))
+        assert args[3:7] == ['nice', '-n', '19', '/app/bin/ffprobe'] and args[-1].startswith('/data/')
+        world.probed.append(args[-1])
+        if world.probe:
+            more['stdout'].write(world.films.get(args[-1], WHOLE))
+        return types.SimpleNamespace(returncode=int(not world.probe))
     assert args[:3] == ['docker', 'exec', 'tdarr-node']
     if not world.node:
         return types.SimpleNamespace(returncode=1, stdout='')
@@ -333,6 +418,10 @@ def fresh(*args):
         pathlib.Path(path).parent.mkdir(parents=True)
         db = sqlite3.connect(path)
         db.executescript(SCHEMA[app])
+        if app in CATEGORY:
+            db.execute("insert into DownloadClients values (1, 'QBittorrent', 1, ?)", (json.dumps(dict(
+                LOGIN, host='qbittorrent', port=8090, **{'tvCategory' if app == 'sonarr' else 'movieCategory': CATEGORY[app]})),))
+            db.commit()
         db.close()
     (MEDIA / 'Series').mkdir(parents=True)
     (MEDIA / 'Movies').mkdir()
@@ -518,6 +607,230 @@ release([10101], FINE, 'SameRevision', version=2)
 settle()
 check('where the app prefers propers, an older revision is left out', world.grabs and world.grabs[0].endswith('SameRevision'), world.grabs)
 
+# --- held back until it is read --------------------------------------------------------------------
+def grabbed(count=3, *more):
+    """A series whose one poor episode has a download, and COUNT releases to choose from."""
+    fresh('--on')
+    series(*more)
+    for n in range(1, count + 1):
+        release([10101], FINE, 'Try%d' % n)
+    settle()
+
+
+HOLE = (0, 900), (912, LENGTH)
+grabbed()
+torrent, queue = world.torrents['d1'], lambda: [x['downloadId'] for x in world.queue['sonarr'] if world.torrents[x['downloadId'].lower()]['category'] == CATEGORY['sonarr']]
+check('a new download is held back at once, and its tag says by whom', not queue() and torrent['category'] == '' and world.tags == {'d1': 'picture-check'}, (torrent, world.tags))
+run(hours=3)
+check('while it runs nothing is read', not world.probed and torrent['category'] == '', world.probed)
+world.finish()
+run(hours=3)
+check('finished, it is read once, and the app gets it back', world.probed == ['/data/torrents/completed/D1/film.mkv'] and queue() == ['D1'] and not world.tags and 'is whole' in run.log, (world.probed, run.log))
+run(hours=3)
+check('and it is not taken away again', queue() == ['D1'] and len(world.probed) == 1, (world.probed, world.torrents))
+
+for what, told, said in (
+        ('missing scenes', ffprobe(HOLE, HOLE), 'missing scenes, 12 seconds in all'),
+        ('missing scenes in several places', ffprobe(((0, 100), (104, 200), (204, 300), (304, LENGTH)), ((0, 100), (104, 200), (204, 300), (304, LENGTH))), 'missing scenes, 12 seconds'),
+        ('a missing end', ffprobe(((0, 1500),), ((0, 1500),)), 'missing scenes, 500 seconds'),
+        ('no sound', ffprobe(sound=None), 'no sound'),
+        ('a sound track with nothing in it', ffprobe(sound=()), 'no sound'),
+        ('no picture but a cover', ffprobe(picture=None, cover=True), 'no picture'),
+        ('a file that cannot be read', '', 'nothing that can be read')):
+    grabbed()
+    before = world.path('sonarr', 10101)
+    world.finish(film=told)
+    run(hours=3)
+    check('%s: deleted and blocked, and the old file has never moved' % what, world.deleted == ['d1'] and world.failed == world.grabs[:1] and (MEDIA / before).exists()
+          and world.path('sonarr', 10101) == before and 'A download has ' + said in run.log and 'old file is still there' in run.log, (run.log, world.deleted, world.failed))
+    check('%s: the next release is taken' % what, len(world.grabs) == 2 and items()['sonarr 10101']['tries'] == 1 and world.torrents['d2']['category'] == '', (world.grabs, items()))
+
+for what, told in (
+        ('9 seconds missing', ffprobe(((0, 900), (909, LENGTH)), ((0, 900), (909, LENGTH)))),
+        ('a picture that stands still while the sound goes on', ffprobe(HOLE)),
+        ('a pause in the sound', ffprobe(sound=HOLE)),
+        ('a sound that ends long before the picture', ffprobe(sound=((0, 1900),))),
+        ('a subtitle that stays after the end', ffprobe(length=LENGTH + 30, more='packet|stream_index=5|pts_time=%d|dts_time=N/A|duration_time=25.5' % (LENGTH + 4))),
+        ('a cover', ffprobe(cover=True))):
+    grabbed()
+    world.finish(film=told)
+    run(hours=3)
+    check('%s: that is no fault' % what, queue() == ['D1'] and not world.failed, run.log)
+
+grabbed()
+world.finish()['files'] += [{'name': 'D1/sample.mkv', 'size': FINE // 50, 'priority': 1}, {'name': 'D1/left out.mkv', 'size': FINE, 'priority': 0},
+                            {'name': 'D1/second.mkv', 'size': FINE // 2, 'priority': 1}, {'name': 'D1/film.nfo', 'size': FINE, 'priority': 1}]
+world.films['/data/torrents/completed/D1/second.mkv'] = ffprobe(HOLE, HOLE)
+run(hours=3)
+check('every film of a download is read, without samples and what was left out', [p.split('/')[-1] for p in world.probed] == ['film.mkv', 'second.mkv'] and len(world.failed) == 1, world.probed)
+grabbed()
+world.finish()['state'] = 'checkingUP'
+run(hours=3)
+check('while qBittorrent still checks a finished download, it waits', not world.probed and torrent is not world.torrents['d1'] and not queue(), world.probed)
+
+grabbed()
+world.finish()['files'][0]['name'] = 'D1/film.rar'
+run(hours=3)
+check('a download without a film is no good', 'no film in it' in run.log and len(world.failed) == 1, run.log)
+
+fresh('--on')
+ids = series(1, 3)
+release(ids, FINE * 3, 'Pack')
+settle()
+world.finish()
+run(hours=3)
+check('a pack is read once and given back once for all its episodes', len(world.probed) == 1 and queue() == ['D1'] * 3 and run.log.count('is whole') == 1, (world.probed, run.log))
+fresh('--on')
+ids = series(1, 3)
+release(ids, FINE * 3, 'Pack')
+settle()
+world.finish(film=ffprobe(HOLE, HOLE))
+run(hours=3)
+check('a bad pack is blocked once, and is a try for each episode', len(world.failed) == 1 and [items()['sonarr %d' % i]['tries'] for i in ids] == [2, 2, 2], (world.failed, items()))
+
+grabbed()
+world.probe = False
+world.finish()
+run(hours=3)
+check('the app does not run: nothing is decided', '[WARN]' in run.log and world.torrents['d1']['category'] == '' and not world.failed, run.log)
+world.probe = True
+run(hours=3)
+check('and the next run reads it', queue() == ['D1'], run.log)
+
+grabbed()
+world.finish(film=ffprobe(HOLE, HOLE))
+world.hang = {('sonarr', 'history/failed/%d' % sql('sonarr', 'select max(Id) from History')[0][0])}
+run(hours=3)
+check('cut off between deleting and blocking: that is remembered', world.deleted == ['d1'] and not world.failed and 'run' in items()['sonarr 10101'], (world.deleted, run.log))
+world.hang = set()
+run(hours=3)
+check('and done by the next run', world.failed == world.grabs[:1] and items()['sonarr 10101']['tries'] == 1, (world.failed, items()))
+
+grabbed()
+world.down = {'qbittorrent'}
+world.finish()
+run(hours=3)
+check('qBittorrent does not answer: a warning, and nothing is forgotten', '[WARN]' in run.log and 'run' in items()['sonarr 10101'] and not world.probed, run.log)
+world.down = set()
+run(hours=3)
+check('and the next run goes on', queue() == ['D1'], run.log)
+fresh('--on')
+series()
+release([10101])
+world.down = {'qbittorrent'}
+settle()
+check('without qBittorrent no search starts, and the log says why', not world.searches and 'qBittorrent does not answer' in run.log, run.log)
+world.down, world.hang = set(), {('qbittorrent', 'torrents/setCategory')}
+run(hours=3)
+check('a download that cannot be held back: a warning', 'could not be held back' in run.log and world.torrents['d1']['category'], run.log)
+world.hang = set()
+run(hours=3)
+check('the next run holds it back', world.torrents['d1']['category'] == '', world.torrents)
+
+fresh('--on')
+series()
+for n in range(2):
+    release([10101], FINE, 'Try%d' % n)
+world.hang = {('qbittorrent', 'torrents/setCategory')}
+settle()
+world.films['/data/media/' + world.path('sonarr', 10101).replace('old', 'new')] = ffprobe(HOLE, HOLE)
+world.import_it()
+world.hang = set()
+run(hours=3)
+check('imported before it could be held back: it is read then, and blocked', world.failed == world.grabs[:1] and 'A new file has missing scenes' in run.log, (run.log, world.probed))
+
+grabbed()
+del world.torrents['d1']
+run(hours=3)
+check('someone deleted it in qBittorrent: a failed try', 'is gone from qBittorrent' in run.log and items()['sonarr 10101']['bad'] == world.grabs[:1], (run.log, items()))
+grabbed()
+world.put('sonarr', [10101], FINE, name='other')
+world.event('sonarr', 10101, 3, 'another', 'X', size=str(FINE))
+run(hours=3)
+check('another download was first: the one that is held back is deleted', world.deleted == ['d1'] and not items() and not world.failed, (world.deleted, items()))
+grabbed()
+sql('sonarr', 'delete from History')
+world.finish(film=ffprobe(HOLE, HOLE))
+run(hours=3)
+check('the app has forgotten the download: it is still read, and deleted', world.deleted == ['d1'] and 'run' in items()['sonarr 10101'], (world.deleted, items()))
+
+grabbed()
+run('--off')
+world.finish()
+run(hours=3)
+check('--off: what is held back is still read and given back, and no search starts', queue() == ['D1'] and len(world.searches) == 1, (queue(), run.log))
+
+fresh('--on')
+sql('sonarr', 'update DownloadClients set Settings = ?', json.dumps(dict(LOGIN, apiKey='made-up-key-q', tvCategory=CATEGORY['sonarr'])))
+series()
+release([10101])
+settle()
+check('where the app has a key for qBittorrent, that is used', world.torrents['d1']['category'] == '' and len(world.logins) == 2, world.logins)    # Radarr's, twice
+
+# --- missing scenes in the library -----------------------------------------------------------------
+def mp4(*tracks, empty=0):
+    """An MP4 with nothing in it but its index. Each track: its kind, and how many pieces last how long, in thousandths."""
+    make = lambda name, *parts: struct.pack('>I4s', 8 + sum(map(len, parts)), name) + b''.join(parts)
+    made = [make(b'mvhd', struct.pack('>5I', 0, 0, 0, 600, 0))]
+    for kind, *steps in tracks:
+        tables = make(b'stts', struct.pack('>II', 0, len(steps)), *(struct.pack('>II', *x) for x in steps))
+        edits = make(b'edts', make(b'elst', struct.pack('>II', 0, 2), struct.pack('>IiI', empty * 600, -1, 1 << 16), struct.pack('>IiI', 600, 0, 1 << 16))) if empty and kind == b'soun' else b''
+        made.append(make(b'trak', edits, make(b'mdia', make(b'mdhd', struct.pack('>5I', 0, 0, 0, 1000, 0)), make(b'hdlr', bytes(8), kind, bytes(12)), make(b'minf', make(b'stbl', tables)))))
+    return make(b'ftyp', b'isom') + make(b'mdat', bytes(100)) + make(b'moov', *made)
+
+
+def library(data, size=FINE):
+    """One good episode, whose file is this MP4."""
+    series(1, 1, size)
+    path = world.path('sonarr', 10101)
+    sql('sonarr', 'update EpisodeFiles set RelativePath = replace(RelativePath, ?, ?)', '.mkv', '.mp4')
+    sql('tdarr', 'update filejsondb set id = replace(id, ?, ?), json_data = replace(json_data, ?, ?)', '.mkv', '.mp4', '.mkv', '.mp4')
+    os.remove(MEDIA / path)
+    with open(MEDIA / path.replace('.mkv', '.mp4'), 'wb') as f:
+        f.write(data)
+        f.truncate(size)
+
+
+VIDEO, SOUND = (b'vide', (1000, 40), (1, 12040), (5000, 40)), (b'soun', (2000, 20), (1, 12020), (10000, 20))
+for what, data, broken in (
+        ('12 seconds missing', mp4(VIDEO, SOUND), 1),
+        ('missing in the picture and both sound tracks', mp4(VIDEO, SOUND, SOUND), 1),
+        ('missing in the picture and one of two sound tracks', mp4(VIDEO, SOUND, (b'soun', (12000, 20))), 0),
+        ('a picture that stands still', mp4(VIDEO, (b'soun', (12000, 20))), 0),
+        ('picture and sound missing at different times', mp4(VIDEO, SOUND, empty=30), 0),
+        ('9 seconds missing', mp4((b'vide', (1000, 40), (1, 9040), (5000, 40)), (b'soun', (2000, 20), (1, 9020), (10000, 20))), 0),
+        ('a cover beside a whole film', mp4((b'vide', (6000, 40)), (b'vide', (1, 40)), (b'soun', (12000, 20))), 0),
+        ('no index', b'nothing', 0),
+        ('a damaged index', mp4(VIDEO, SOUND)[:-40], 0)):
+    fresh('--on')
+    library(data)
+    run()
+    check('MP4 in the library, %s: %s' % (what, 'broken' if broken else 'no fault'), counts() == (broken, 0, 0, 0, 0), run.log)
+fresh('--on')
+library(mp4(VIDEO, SOUND))
+release([10101], THIN, 'Small')
+settle()
+check('such a file is replaced, also by one with less data', [g.split('.')[-1] for g in world.grabs] == ['Small'], world.grabs)
+world.import_it()
+run(hours=3)
+check('and is good then', '1 are better now' in run.log and counts()[0] == 0, run.log)
+fresh('--on')
+library(mp4(VIDEO, SOUND))
+reads, read = [], job.missing_in_mp4
+job.missing_in_mp4 = lambda path: reads.append(path) or read(path)
+run()
+run(hours=3)
+check('each index is read once', len(reads) == 1 and counts()[0] == 1, reads)
+job.INDEX_SECONDS = -1
+series(2)
+library_two = world.path('sonarr', 20101)
+os.rename(MEDIA / library_two, MEDIA / library_two.replace('.mkv', '.mp4'))
+sql('sonarr', 'update EpisodeFiles set RelativePath = replace(RelativePath, ?, ?)', '.mkv', '.mp4')
+sql('tdarr', 'insert or replace into filejsondb values (?, ?, ?)', library_two.replace('.mkv', '.mp4'), json.dumps({'_id': '/media/' + library_two.replace('.mkv', '.mp4')}), 'Not required')
+run(hours=3)
+check('when the time is up, the rest waits for the next run', '1 files are not read for missing scenes yet' in run.log, run.log)
+job.INDEX_SECONDS, job.missing_in_mp4 = 600, read
+
 # --- several episodes of one season ----------------------------------------------------------------
 fresh('--on')
 ids = series(1, 4)
@@ -688,6 +1001,8 @@ series()
 release([10101], FINE, 'Try1')
 release([10101], FINE, 'Try2')
 settle()
+world.finish()
+run()
 world.queue['sonarr'][0].update(trackedDownloadState='importBlocked', trackedDownloadStatus='warning')
 run(hours=3)
 check('an import the app refuses: at first it waits', not world.removed, world.removed)
@@ -695,14 +1010,16 @@ run(hours=3)
 check('then the download is removed and blocked, without a new search by the app', world.removed == [('D1', {'removeFromClient': 'true', 'blocklist': 'true', 'skipRedownload': 'true'})], world.removed)
 check('the old file is still there, and the next release is taken in the same run', (MEDIA / old).exists() and len(world.grabs) == 2, world.grabs)
 run(hours=24 * 6)
-check('a download may take 6 days', len(world.removed) == 1, world.removed)
+check('a download may take 6 days', not world.deleted, world.deleted)
 run(hours=24 * 2)
-check('after 7 days it counts as failed', len(world.removed) == 2 and items()['sonarr 10101']['tries'] == 3, (world.removed, items()))
+check('after 7 days it counts as failed, and is deleted and blocked', world.deleted == ['d2'] and world.failed == world.grabs[1:2] and items()['sonarr 10101']['tries'] == 3, (world.removed, items()))
 
 fresh('--on')
 series()
 release([10101], FINE, 'Try1')
 settle()
+world.finish()
+run()
 world.queue['sonarr'] = []
 world.event('sonarr', 10101, 4, world.grabs[0], 'D1')
 run(hours=3)
@@ -752,8 +1069,11 @@ run()
 state = pathlib.Path(job.STATEDIR, 'state.json')
 run(hours=24)
 data = json.loads(state.read_text())
-world.queue['sonarr'], world.grabs = [], []
+world.queue['sonarr'], world.grabs, world.torrents = [], [], {}
 sql('sonarr', 'delete from History')
+for word in ('held', 'grab'):
+    del data['items']['sonarr 10101']['run'][word]
+state.write_text(json.dumps(data))
 run(hours=3)
 check('cut off before the download started: it begins again a day later', 'run' not in items()['sonarr 10101'] and items()['sonarr 10101']['tries'] == 0, items())
 run(hours=24)
@@ -990,7 +1310,7 @@ check('--back: the old file is in its place again, the new one in the recycle bi
       and (MEDIA / '.recycle/sonarr/x' / os.path.basename(new[0])).exists(), run.out)
 check('--back: the app is told to look', world.commands == [{'name': 'RescanSeries', 'seriesId': 1}], world.commands)
 check('--back: a file that is no longer in the recycle bin keeps its new one', (MEDIA / new[1]).exists() and '1 could not be put back' in run.log and 'S01E02' in run.out, run.out)
-check('--back: the download that runs is stopped, and not blocked', [r[1]['blocklist'] for r in world.removed] == ['false'] and not world.queue['sonarr'], world.removed)
+check('--back: the download that is held back is deleted, and not blocked', world.deleted == ['d3'] and not world.removed and not world.failed, (world.deleted, world.removed))
 check('--back: it is off, and does not start again', 'Not switched on' in (run(hours=3), run.log)[1], run.log)
 sql('sonarr', 'update EpisodeFiles set RelativePath = ?, Size = ? where Id = (select EpisodeFileId from Episodes where Id = ?)', old[0].split('/', 2)[2], THIN, ids[0])
 run('--on')
@@ -1018,7 +1338,15 @@ settle()
 world.down = {'sonarr'}
 check('--back while the app is down: it says that something is left', run('--back') == 1 and '1 must wait' in run.out, run.out)
 world.down = set()
-check('and a second one does it', run('--back') == 0 and len(world.removed) == 1, run.out)
+check('and a second one does it', run('--back') == 0 and world.deleted == ['d1'], run.out)
+
+fresh('--on')
+series()
+release([10101])
+settle()
+world.finish()
+run()
+check('--back: a download that the app has again is taken out of its queue', run('--back') == 0 and [r[1]['blocklist'] for r in world.removed] == ['false'] and not world.deleted, (world.removed, run.out))
 
 fresh('--trial', '1')
 series(1, 1)
@@ -1048,7 +1376,7 @@ check('something unforeseen: the kind and the line only', run() == 1 and bool(re
 run.error_wanted = False
 
 text = '\n'.join(everything)
-check('no title and no key in the log', TITLE not in text and TITLE.replace(' ', '.') not in text and not any(k in text for k in KEYS.values()))
+check('no title and no key in the log', TITLE not in text and TITLE.replace(' ', '.') not in text and not any(k in text for k in (*KEYS.values(), *LOGIN.values(), 'made-up-key-q', 'made-up-session')))
 lines = [x for x in '\n'.join(everything).splitlines() if x.startswith('[')]
 check('every line can be read by Alloy', all(re.match(r'\[(INFO|WARN|ERROR)\] +\[\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\] \S', x) for x in lines), lines[:3])
 check('it asked the apps for nothing unknown', not hasattr(world, 'unknown'), getattr(world, 'unknown', ''))

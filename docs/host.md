@@ -25,7 +25,7 @@ excluded by `.gitignore` and never leaves the host.
 | Every 5 minutes, at :01, :06 and so on | `mount-watchdog.sh`: restarts a container that sees the empty folder under a data mount instead of the disk, with an `[ERROR]` that pages |
 | Every 5 minutes, at :02, :07 and so on | `alert-path-watchdog.sh`: posts to Discord itself when Grafana, Prometheus or Loki stop answering, or Grafana's sends fail ([alerts.md](alerts.md)) |
 | 01:20, 07:20 and every 3 hours until 22:20 | `media-search.py`: wakes paused torrent sources, clears empty downloads, searches for what is missing and for better versions; until you switch it on, it only writes ([below](#the-media-search)) |
-| 01:50, 07:50 and every 3 hours until 22:50 | `picture-check.py`: finds films without sound, with wrong colours or with far too little data, and fetches better ones; until you switch it on, it only writes ([below](#the-picture-check)) |
+| 01:50, 07:50 and every 3 hours until 22:50 | `picture-check.py`: finds films with missing scenes, without sound, with wrong colours or with far too little data, and fetches better ones; until you switch it on, it only writes ([below](#the-picture-check)) |
 | Every hour, at :00 | `media-check.py`: only reads, and notes what needs a hand, the numbers of Grafana's home page and, at 08:00, the daily line ([below](#the-media-check)) |
 | 23:00 until 02:30 at the latest | `subtitle-check.py`: finds subtitle files that do not fit the film and lists them ([below](#the-subtitle-check)) |
 | Boot and Docker start | `docker-waits-for-mounts.service` holds Docker back until the media disk and the two loop images have mounted, or have failed to |
@@ -144,13 +144,18 @@ file. The worst come first:
 
 | Fault | How it is found |
 |---|---|
-| Broken | The file has no sound at all, or Tdarr's last job for it ended with `BROKEN:` |
+| Broken | No sound at all, scenes missing for 10 seconds or more, or Tdarr's last job for it ended with `BROKEN:` |
 | Grey | It has the marks of HDR, but only 8 bit |
 | Green | Black lies below what a normal picture has. It is listed, and replaced only when you say so |
 | Your own word | It stands in `Review/looks-bad.txt` on the media disk, one a line: `Title S01E02` or `Title (2001)` |
 | Too little data | 1080p below 0.03 bits per pixel, which is about 1.5 Mbit/s |
 
 It leaves out extras and videos, because no app can search for them.
+
+**What counts as missing:** places where neither the picture nor any sound track has anything, all
+together. A picture that stands still while the sound goes on is no fault. A different length alone is
+none either. In an MP4 the index tells, so the job does not read the film. In other files Tdarr finds
+it when it works on them.
 
 **What it does with a hit:**
 
@@ -159,11 +164,22 @@ It leaves out extras and videos, because no app can search for them.
 2. **It takes one only when it is clearly better.** The app itself must allow it. It needs at least
    half as much data again as the file has, and more than the limit above. For a broken file any
    release the app allows will do.
-3. **The app replaces the file.** The old one goes into the app's recycle bin, and only when the new
-   one is in. Without a recycle bin the job does not start.
-4. **It looks at the new file.** With less data than promised, or without sound, it blocks that
-   release and takes another one. After three tries the file is only listed. When a search finds
-   nothing better, that is a try too, and the next one comes 30 days later.
+3. **It holds the download back.** The apps move the old file away before they take the new one. So the
+   job takes the app's category off the download in qBittorrent, and the app does not see it.
+4. **It reads the finished film.** Without sound, or with 10 seconds missing, the download is deleted
+   and its release blocked. The old file stays where it is, and the job takes another release.
+5. **The app replaces the file.** A good download gets its category back, and the app imports it. The
+   old file goes into the app's recycle bin. Without a recycle bin the job does not start.
+6. **It compares the size.** With less data than promised, it blocks that release too.
+
+After three tries the file is only listed. When a search finds nothing better, that is a try too, and
+the next one comes 30 days later.
+
+**A download that is held back** shows the tag `picture-check` in qBittorrent, and no category. Please
+leave it: only the next run after its end reads it, so that can take some hours. The job logs in to
+qBittorrent with the login that Sonarr and Radarr have in their own settings.
+
+**What an app fetches by itself is not held back.** The job looks at it once it is in the library.
 
 A file that Tdarr's present flow made is judged by its download, because a quiet film may need little
 data.
@@ -190,7 +206,7 @@ holds numbers only. Once it is on, the daily line says how many poor pictures ar
 | `sudo /srv/jelly-stack/host/picture-check.py --status` | Shows how many of each fault there are, and the list |
 | `sudo /srv/jelly-stack/host/picture-check.py --trial 5` | It works for five episodes in all, and for nothing else |
 | `sudo /srv/jelly-stack/host/picture-check.py --on` | From the next run on it works for everything |
-| `sudo /srv/jelly-stack/host/picture-check.py --off` | It only writes down again. Downloads that run go on |
+| `sudo /srv/jelly-stack/host/picture-check.py --off` | It only writes down again. Downloads that run go on, and are still read |
 | `sudo /srv/jelly-stack/host/picture-check.py --back` | Switches it off, stops its downloads, and puts the old files back that are still in a recycle bin |
 
 **After `--back`** the files that came back are left alone, also when you switch it on again. To have

@@ -70,8 +70,9 @@ KEEP_FREE = 100 * 10**9
 TIMEOUT = 30            # seconds
 TEST_TIMEOUT = 180      # a source behind a browser check answers slowly
 
-PORT = {'prowlarr': 9696, 'sonarr': 8989, 'radarr': 7878}
-NAME = {'prowlarr': 'Prowlarr', 'sonarr': 'Sonarr', 'radarr': 'Radarr'}
+# Only the picture check asks qBittorrent.
+PORT = {'prowlarr': 9696, 'sonarr': 8989, 'radarr': 7878, 'qbittorrent': 8090}
+NAME = {'prowlarr': 'Prowlarr', 'sonarr': 'Sonarr', 'radarr': 'Radarr', 'qbittorrent': 'qBittorrent'}
 APPS = ('sonarr', 'radarr')
 # How each app asks for its feed when it tests a source.
 FEED = {'sonarr': 'tvsearch', 'radarr': 'movie'}
