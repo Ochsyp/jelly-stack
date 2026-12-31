@@ -122,9 +122,9 @@ keeps up with new files.
 A torrent without anyone who has the rest of it never ends. The media search deletes such a download with
 the data that is there, and Sonarr or Radarr blocks the release. The library does not change.
 
-**What counts as 14 days** is qBittorrent's own number of what it received, and of the time the
-download was neither stopped nor in the queue. The days begin with the first run that sees it, also
-before you switch this on. Time does not count while:
+**How the 14 days are counted:** qBittorrent itself says how much a download has received. The time
+between two runs counts when it was neither stopped nor in the queue at both of them. The days begin
+with the first run that sees it, also before you switch this on. Time does not count while:
 
 - no torrent source works, or the download guard has paused the downloads;
 - qBittorrent has no connection, or has received nothing for 3 days for any download. Then the

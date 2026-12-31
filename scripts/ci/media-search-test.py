@@ -859,12 +859,13 @@ check('any other option is refused', run('--now') == 64 and run('--on', '--off')
 
 # --- downloads that stand still --------------------------------------------------------------------
 STATE = SCRATCH / 'var/lib/jelly-stack/media-search/state.json'
-RUNNING = ('downloading', 'stalledDL', 'metaDL', 'forcedDL', 'forcedMetaDL')
 
 
 def still(n, app='sonarr', state='stalledDL', items=1, queue=True, grab=True, **more):
     """A download that has begun and stands still: in qBittorrent, in the app's queue and in its history."""
-    world.torrents['d%d' % n] = dict({'hash': 'd%d' % n, 'name': TITLE, 'state': state, 'category': CATEGORY[app], 'tags': '', 'downloaded': 5 * GB, 'time_active': 1000,
+    world.torrents['d%d' % n] = dict({'hash': 'd%d' % n, 'name': TITLE, 'state': state, 'category': CATEGORY[app], 'tags': '', 'downloaded': 5 * GB,
+                                      'time_active': 1000,      # as the real one: it does not move while nothing happens
+                                     
                                       'progress': .375, 'amount_left': 8 * GB, 'added_on': 1790000000 + n}, **more)
     if queue:
         world.queue[app] += entry(app, n, items=items)
@@ -882,8 +883,6 @@ def stands(on=True):
 
 def wait(hours, traffic=True, args=()):
     """Time goes by for qBittorrent too, then a run."""
-    for t in world.torrents.values():
-        t['time_active'] += int(hours * 3600) * (t['state'] in RUNNING)
     world.received += traffic
     return run(*args, hours=hours)
 
@@ -955,7 +954,6 @@ adds('without Prowlarr nobody knows whether one works', 0, lambda: world.down.ad
 adds('while the guard holds the downloads nothing counts', 0, lambda: guard('{"paused": "a disk is full"}'))
 adds('without a connection nothing counts', 0, lambda: setattr(world, 'line', 'disconnected'))
 adds('a firewall in between says nothing', 6, lambda: setattr(world, 'line', 'firewalled'))
-adds('a qBittorrent that lost some of its numbers counts nothing', 0, lambda: world.torrents['d1'].update(time_active=-90000))
 adds('numbers that went back are no new data', 6, lambda: world.torrents['d1'].update(downloaded=4 * GB))
 adds('added anew it starts again', 0, lambda: world.torrents['d1'].update(added_on=1))
 
@@ -964,8 +962,10 @@ still(1)
 for _ in range(16):
     wait(6, traffic=False)
 check('when nothing at all arrives for 3 days, the connection is the fault', 60 <= counted(1) <= 72, counted(1))
+before = counted(1)
 wait(6)
-check('with the first data for any download it goes on', 66 <= counted(1) <= 78, counted(1))
+wait(6)
+check('with the first data for any download it goes on', counted(1) == before + 6, (before, counted(1)))
 aged(1)
 for _ in range(13):
     wait(6, traffic=False)
@@ -981,6 +981,15 @@ world.received = 5
 run(hours=1)
 check('a restart of qBittorrent that brought data ends that', gone() == ['D1'], (gone(), run.log))
 
+# Without the list of its files, a download in the queue has 0 bytes left, like a finished one.
+stands()
+still(1, state='metaDL', amount_left=0, downloaded=0, progress=0)
+for _ in range(3):
+    wait(6)
+world.torrents['d1']['state'] = 'queuedDL'
+wait(6)
+check('in the queue without the list of its files: the count stays', counted(1) == 12, counted(1))
+
 # The download guard and the user's own stop.
 stands()
 still(1)
@@ -990,6 +999,8 @@ world.torrents['d1'].update(state='stoppedDL', tags='mine, low-disk')
 wait(6)
 check('stopped by the download guard: the count stays where it was', counted(1) == 12, counted(1))
 world.torrents['d1'].update(state='stalledDL', tags='')
+wait(6)
+check('nor does the time in which it was started again', counted(1) == 12, counted(1))
 wait(6)
 check('and goes on afterwards', counted(1) == 18, counted(1))
 for what, change in (('stopped by you', {'state': 'stoppedDL'}), ('with the tag keep', {'tags': 'mine, keep'}), ('without an app\'s category', {'category': ''}), ('with a category of yours', {'category': 'mine'}),

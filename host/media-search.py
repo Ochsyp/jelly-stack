@@ -17,8 +17,8 @@
 #   - search for a better version of what is below the target quality, each once in 30 days. It has
 #     a switch of its own and takes only what the others leave;
 #   - remove downloads that have received nothing for STILL_DAYS days, and block that release. This
-#     has a switch of its own too. qBittorrent's own numbers say what a download received, and how
-#     long it was neither stopped nor in the queue. Only time in which a source worked counts.
+#     has a switch of its own too. qBittorrent's own number says what a download received. The time
+#     between two runs counts when it was neither stopped nor in the queue, and a source worked, at both.
 # All searches together stay below MAX_SEARCHES a day. It holds back while an app has many
 # downloads waiting, no source works, or the download disk would run full.
 #
@@ -540,15 +540,17 @@ class Job:
             tags = tags_of(t)
             if t['category'] not in apps or {KEEP, CHECKED} & tags:
                 continue
-            # Finished, or stopped by you. While only the list of its files is missing, nothing is left to load either.
-            if t['state'] not in RUNNING and (not t['amount_left'] or t['state'] in STOPPED and GUARDED not in tags):
+            # Without the list of its files, a download has 0 bytes left like a finished one, so the state counts too.
+            if not (t['state'] in RUNNING or t['state'].endswith('DL') or t['amount_left']) or t['state'] in STOPPED and GUARDED not in tags:
                 continue
-            new = {'app': apps[t['category']], 'added': t['added_on'], 'got': t['downloaded'], 'active': t['time_active'], 'hours': 0}
+            # qBittorrent also has a time_active, but it stands still for a download where nothing happens at all.
+            new = {'app': apps[t['category']], 'added': t['added_on'], 'got': t['downloaded'], 'hours': 0,
+                   'at': now().isoformat() if counts and t['state'] in RUNNING else ''}
             old = seen.get(t['hash'])
-            # Its numbers can go back when qBittorrent was cut off. That is no new data, and no time either.
+            # The number can go back when qBittorrent was cut off. That is no new data.
             if old and old['added'] == new['added'] and new['got'] <= old['got']:
-                time = max(0, new['active'] - old['active']) / 3600 if counts and t['state'] in RUNNING else 0
-                new['hours'] = old['hours'] + min(LONGEST_GAP, time)
+                gap = (now() - datetime.datetime.fromisoformat(old['at'])).total_seconds() / 3600 if old['at'] and new['at'] else 0
+                new['hours'] = old['hours'] + min(LONGEST_GAP, max(0, gap))
             kept[t['hash']] = new
         self.state['stalled'] = kept
         return sorted((h for h, x in kept.items() if x['hours'] >= STILL_DAYS * 24 and x['app'] in apps.values()), key=lambda h: -kept[h]['hours'])
