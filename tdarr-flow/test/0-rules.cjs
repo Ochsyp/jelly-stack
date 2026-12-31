@@ -39,6 +39,7 @@ is('another video with a longer name keeps its files',[
  go('Film.mp4',['Film.mp4','Film.1.mkv','Film.2.mkv','Film.1.fr.srt','Film.2.fr.srt','Film.3.fr.srt']),
  go('Film.mp4',['Film.mp4','Film.2.ts','Film.2.fr.srt','Film.2.fr.sub','Film.10.fr.srt'])],
  [['Film.no.srt','Film.fr.srt'],['Film.No.2.fr.srt'],['Film.no.srt'],['Film.3.fr.srt'],['Film.10.fr.srt']]);
+is('whatever ending the other video has',['mkv','MP4','rmvb','evo','wtv','m2v','f4v','mxf','rm','strm'].filter(e=>go('Film.mp4',['Film.mp4','Film.No.2.'+e,'Film.No.2.srt']).length),[]);
 is('the film itself under its old ending is no other video',go('Film.mp4',['Film.mkv','Film.mp4','Film.fr.srt','Film.nfo','Film.fr.nfo']),['Film.fr.srt']);
 // The rule, and what is fine already
 const file=(p,s,f='mov,mp4,m4a,3gp,3g2,mj2')=>({path:p,format:{format_name:f},streams:s});const good=file('/a.mp4',[v,a(1,'aac',2,'eng')]);

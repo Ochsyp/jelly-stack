@@ -26,7 +26,7 @@ const misses = (film, set) => {
   return out;
 };
 
-const VIDEO = /\.(3gp|asf|avi|divx|flv|iso|m2ts|m4v|mkv|mov|mp4|mpe?g|mts|ogm|ogv|ts|vob|webm|wmv)$/i;
+const VIDEO = /\.(3g2|3gp|amv|asf|avi|divx|dv|evo|f4v|flv|h26[45]|hevc|iso|img|m1v|m2p|m2ts|m2v|m4v|mk3d|mkv|mov|mp4|mpe?g|mpv|mts|mxf|ogm|ogv|qt|rm|rmvb|strm|tp|trp|ts|vob|webm|wmv|wtv|xvid|y4m)$/i;
 const SUBTITLE = /\.(srt|ass|ssa|sub|idx|vtt|smi|sup|mks)$/i;
 // What may stand behind the language in the name of a subtitle file.
 const EXTRA = /^(\d+|cc|commentary|default|forced|foreign|full|hans|hant|hoh|sdh|signs|songs|sub|subs|subtitles?|track)$/i;
