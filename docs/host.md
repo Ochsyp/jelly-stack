@@ -233,7 +233,7 @@ flowchart TD
   T --> S([Still below 60 GB?])
   S -->|no| Z
   S -->|yes| P[Downloads are paused, one message]
-  P --> G([100 GB free on both?])
+  P --> G([100 GB free on the disk that was full?])
   G -->|no| P
   G -->|yes| R[The same downloads go on, one message]
 ```
@@ -241,7 +241,8 @@ flowchart TD
 1. Below 60 GB on one of the two, it stops every download that still loads, and gives it the tag
    `low-disk`.
 2. If the system disk is the low one, it first runs `fstrim` on the image. Often that is enough.
-3. From 100 GB on both, it starts the downloads with that tag again.
+3. Once the disk that was too full has 100 GB again, it starts the downloads with that tag. The other
+   one needs 60 GB. If both were too full, both need 100 GB.
 
 **Why these limits:**
 
@@ -269,6 +270,9 @@ do. The log holds numbers, no titles.
 | `sudo /srv/jelly-stack/host/download-guard.py --look` | Shows the free space and the paused downloads, and changes nothing |
 | `sudo /srv/jelly-stack/host/download-guard.py --on` | From the next run on it works |
 | `sudo /srv/jelly-stack/host/download-guard.py --off` | It starts what it had paused, and only writes down again |
+
+**Before you go back to a release without this job,** run `--off`. The pause itself is in qBittorrent,
+so nothing would start those downloads again.
 
 ## The subtitle check
 

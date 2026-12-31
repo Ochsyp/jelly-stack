@@ -10,6 +10,7 @@ network. Exits 1 on a failed check.
 """
 import contextlib
 import datetime
+import fcntl
 import importlib.util
 import io
 import json
@@ -22,6 +23,7 @@ import stat
 import sys
 import tempfile
 import threading
+import types
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -245,6 +247,25 @@ w.free[DOWNLOADS] = 200 * GB
 run()
 check('both with room are', w.states() == {'a': 'queuedDL'})
 
+# A disk that was never low does not hold anything back.
+for low, other in ((DOWNLOADS, SYSTEM), (SYSTEM, DOWNLOADS)):
+    w = fresh(a='downloading')
+    w.free.update({low: 59 * GB, other: 80 * GB})
+    run()
+    w.free[low] = 250 * GB
+    run()
+    check('%s stays at 80 GB: that does not keep the pause' % other, w.states() == {'a': 'queuedDL'} and not paused(), w.states())
+    w.free.update({low: 59 * GB})
+    text = run()
+    w.free.update({low: 80 * GB, other: 59 * GB})
+    text += run()
+    w.free[low] = 250 * GB
+    text += run()
+    check('one that gets low during the pause counts too, and the line stays the same', w.states() == {'a': 'stoppedDL'} and len(set(re.findall(r'are paused: (.*) \|', text))) == 1, text)
+    w.free[other] = 100 * GB
+    run()
+    check('until it has room as well', w.states() == {'a': 'queuedDL'}, w.states())
+
 # --- while it is paused
 w = fresh(a='downloading', b='downloading')
 w.free[SYSTEM] = 50 * GB
@@ -309,7 +330,18 @@ check('the next run pauses', 'Paused 1 download.' in run() and w.states() == {'a
 w.free[SYSTEM], w.down = 200 * GB, True
 run()
 check('without qBittorrent nothing is forgotten', paused())
+w = fresh(a='downloading')
+w.free[SYSTEM] = 50 * GB
+run()
+w.down = True
+text = run()
+check('gone during a pause: the line for the message goes on', '[WARN]' in text and 'Downloads are paused: the system disk had less than 60 GB free | free_gb=50' in text, text)
 w.down = False
+pathlib.Path(job.TRANSACTION).touch()
+w.free[SYSTEM] = 200 * GB
+text = run()
+check('and during an install, which starts nothing', 'Downloads are paused: ' in text and w.states() == {'a': 'stoppedDL'}, text)
+pathlib.Path(job.TRANSACTION).unlink()
 run()
 check('and the next run starts them', w.states() == {'a': 'queuedDL'} and not paused())
 for step in ('addTags', 'stop'):
@@ -347,6 +379,14 @@ w.free[SYSTEM] = 200 * GB
 run()
 check('what is finished meanwhile is not started, and what the user forced stays forced', w.states() == {'a': 'stoppedUP', 'b': 'forcedDL', 'c': 'queuedDL'} and not w.tagged(), w.torrents)
 
+w = fresh(a='forcedDL')
+w.free[SYSTEM] = 50 * GB
+run()
+w.torrents['a'].update(state='stoppedUP')
+w.free[SYSTEM] = 200 * GB
+run()
+check('a forced one that is finished meanwhile gets no forced start: it would upload for good', w.states() == {'a': 'stoppedUP'} and not w.torrents['a']['force_start'] and not w.tagged(), w.torrents)
+
 # --- the state file
 for harm in ('gone', '{"paused": tr', '[]', '{"paused": 5, "forced": 7}'):
     w = fresh(a='downloading', mine='stoppedDL')
@@ -356,6 +396,10 @@ for harm in ('gone', '{"paused": tr', '[]', '{"paused": 5, "forced": 7}'):
     w.free[SYSTEM] = 200 * GB
     run()
     check('state %s: the marks in qBittorrent are enough' % harm[:12], w.states() == {'a': 'queuedDL', 'mine': 'stoppedDL'} and not w.tagged(), w.torrents)
+w = fresh(a='downloading')
+w.free[SYSTEM], w.down = 40 * GB, True
+text = run() + run()
+check('no state and no qBittorrent: the searches wait all the same', paused() and '[WARN]' in text and 'are paused' not in text, text)
 check('only root may read the state', stat.S_IMODE(os.stat(STATE).st_mode) == 0o700)
 
 # --- the switch
@@ -373,7 +417,19 @@ check('--on switches it on', w.states() == {'a': 'stoppedDL'})
 w.down = True
 run('--off')
 check('--off without qBittorrent changes nothing and says so', run.code == 1 and 'still on' in run.out and paused(), run.out)
+real_lock = job.fcntl.flock
+def late(lock, how):
+    """--off was at work until just before this run got the lock."""
+    real_lock(lock, how)
+    (STATE / 'on').unlink()
 w.down = False
+job.fcntl = types.SimpleNamespace(flock=late, LOCK_EX=fcntl.LOCK_EX, LOCK_NB=fcntl.LOCK_NB)
+w.torrents['a'].update(state='downloading', tags='')
+run()
+check('a run that waited for --off does nothing any more', w.states() == {'a': 'downloading'}, w.states())
+job.fcntl = fcntl
+run('--on')
+run()
 run('--off')
 check('--off starts what it had paused', run.code == 0 and w.states() == {'a': 'queuedDL'} and not w.tagged() and not paused() and 'Started 1 download again' in run.out, run.out)
 check('and then it only watches', w.states() == (run(), w.states())[1] and w.states() == {'a': 'queuedDL'})
@@ -400,6 +456,20 @@ w.free[SYSTEM] = 200 * GB
 text = run()
 check('without any login it says that qBittorrent does not answer', '[WARN]' in text and w.states() == {'a': 'stoppedDL'}, text)
 check('a wrong word is refused', (run('--wrong'), run.code)[1] == 64)
+for harm in ('is gone', 'is damaged'):
+    for apps in (['sonarr'], ['sonarr', 'radarr']):
+        w = fresh(a='downloading')
+        for app in apps:
+            path = pathlib.Path(pictures.APP_DB % (app, app))
+            path.unlink() if harm == 'is gone' else path.write_text('no database at all ' * 99)
+        w.free[SYSTEM] = 50 * GB
+        text = run()
+        if apps == ['sonarr']:
+            check('the database of Sonarr %s: the login of Radarr is enough' % harm, w.states() == {'a': 'stoppedDL'}, text)
+        else:
+            check('no database to read, it %s: a warning, not an error' % harm, run.code == 0 and '[WARN]' in text and '[ERROR]' not in text, text)
+            check('and --off says so', (run('--off'), run.code)[1] == 1 and 'still on' in run.out, run.out)
+fresh()
 job.free_bytes = lambda path: 1 / 0
 text = run()
 check('an unforeseen error is one [ERROR] without its text', run.code == 1 and re.search(r'\[ERROR\] \[.*\] download-guard cannot work: ZeroDivisionError in line \d+\.', text), text)

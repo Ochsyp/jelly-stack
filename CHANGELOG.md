@@ -30,6 +30,9 @@ sudo /srv/jelly-stack/host/download-guard.py --look
 sudo /srv/jelly-stack/host/download-guard.py --on
 ```
 
+**Before a `--rollback` to a release without the guard,** run `download-guard.py --off`. Otherwise the
+downloads it has paused stay paused.
+
 ### Added
 
 - `youtube-worker` files a video only while a marker file is on the media disk. Without the disk,
@@ -43,7 +46,7 @@ sudo /srv/jelly-stack/host/download-guard.py --on
 - The picture check finds files with missing scenes: 10 seconds or more without picture and sound.
   It replaces them like files without sound ([docs/host.md](docs/host.md#the-picture-check)).
 - The download guard, `host/download-guard.py`: it pauses the downloads below 60 GB free, and starts
-  the same ones again from 100 GB on. Discord gets one message for each. It is off after the
+  the same ones again at 100 GB. Discord gets one message for each. It is off after the
   install ([docs/host.md](docs/host.md#the-download-guard)).
 
 ### Changed
