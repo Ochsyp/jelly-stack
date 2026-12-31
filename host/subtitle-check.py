@@ -995,7 +995,7 @@ class Job:
             tell('Nothing was put back: %s.' % ('the record of the repairs cannot be read' if self.unknown else 'the media disk is not there'))
             return 1
         self.load()
-        count = left = 0
+        count = left = failed = 0
         for file, e in self.repairs['files'].items():
             if e['result'] not in ('begun', 'done') or not e['kept'] or digest(KEPT() + file) != e['old']:
                 continue
@@ -1003,15 +1003,20 @@ class Job:
             if digest(path) != e['new']:
                 left += 1
                 continue
-            with open(KEPT() + file, 'rb') as f:
-                text = f.read()
-            like = os.lstat(path)
-            replace(path, text, stat.S_IMODE(like.st_mode), like)
-            os.utime(path, (e['time'], e['time']))
-            s = os.stat(path)
-            e.update(result='back', kept=False, marks=dict(e['marks'], **{e['lang']: [s.st_size, int(s.st_mtime)]}))
-            self.save_repairs()
-            self.drop_old(file)
+            try:
+                with open(KEPT() + file, 'rb') as f:
+                    text = f.read()
+                like = os.lstat(path)
+                replace(path, text, stat.S_IMODE(like.st_mode), like)
+                os.utime(path, (e['time'], e['time']))
+                s = os.stat(path)
+                e.update(result='back', kept=False, marks=dict(e['marks'], **{e['lang']: [s.st_size, int(s.st_mtime)]}))
+                self.save_repairs()
+                self.drop_old(file)
+            except OSError as error:
+                self.say('WARN', 'A subtitle file could not be put back (%s). Run --back again.' % type(error).__name__)
+                failed = 1
+                break
             # The next night looks at it again.
             self.state.pop(e['name'], None)
             count += 1
@@ -1020,7 +1025,7 @@ class Job:
         self.say('INFO', 'Put back: %d. Left as they are, because the file has changed since: %d.' % (count, left))
         if not sys.stdout.isatty():
             tell('Put back: %d. Left as they are, because the file has changed since: %d.' % (count, left))
-        return 0
+        return failed
 
     def report_repairs(self, found):
         done = [e for e in self.repairs['files'].values() if e['result'] == 'done']

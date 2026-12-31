@@ -872,6 +872,14 @@ code, log, out = run('--trial', '1', at=NOON)
 job.replace = real_replace
 check('the disk is full: a [WARN], and the old file stays', '[WARN]' in log and '[ERROR]' not in log and path(stem).read_bytes() == was, log)
 stem, was = two()
+new = path(stem).read_bytes()
+job.replace = full
+code, log, out = run('--back', at=(5, 12, 0))
+job.replace = real_replace
+check('the disk is full during --back: it says so, and nothing is lost', code == 1 and '[WARN]' in log and '[ERROR]' not in log and path(stem).read_bytes() == new and (KEPT / (stem + '.de.srt')).exists(), log)
+run('--back', at=(5, 13, 0))
+check('and the next --back does it', path(stem).read_bytes() == was)
+stem, was = two()
 REPAIRS.write_text('{"files"')
 code, log, out = run(at=(4, 23, 0))
 check('a damaged record is a [WARN], and nothing is deleted', '[WARN]' in log and '[ERROR]' not in log and (KEPT / (stem + '.de.srt')).exists(), log)
