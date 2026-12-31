@@ -30,8 +30,8 @@ sudo /srv/jelly-stack/host/download-guard.py --look
 sudo /srv/jelly-stack/host/download-guard.py --on
 ```
 
-**Before a `--rollback` to a release without the guard,** run `download-guard.py --off`. Otherwise the
-downloads it has paused stay paused.
+**Before a `--rollback` to a release without the guard,** run `download-guard.py --off`.
+Otherwise the downloads it has paused stay paused.
 
 ### Added
 
