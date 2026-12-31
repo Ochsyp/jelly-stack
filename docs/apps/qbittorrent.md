@@ -51,6 +51,8 @@ Please leave these as they are. In the speed limit, 0 means "no limit".
 | Torrent management | automatic | manual | the category decides the folder |
 | Folder for unfinished downloads | on | off | the apps never see half a file |
 | Excluded file names | on, 27 patterns | off | see below |
+| Space reserved at the start | none | none | a download takes only the space it has filled |
+| Size of the log file | 1 MiB | 65 KiB | most lines are logins, and they pushed the real events out |
 
 **Program files are never loaded.** Some releases brought them. The 27 patterns cover:
 

@@ -21,6 +21,7 @@ SCRIPT, LIST = ROOT / 'host/app-settings.py', ROOT / 'host/app-settings.json'
 SCRATCH = pathlib.Path(tempfile.mkdtemp())
 SRV, JELLYFIN = SCRATCH / 'srv', SCRATCH / 'srv/jellyfin-config'
 PRIVATE = 'planted'                     # in every made-up private value, and in no output
+NETWORK = next(x.split()[3] for x in (ROOT / 'squid/squid.conf').read_text().splitlines() if x.startswith('acl localnet src '))
 failures = 0
 
 
@@ -162,7 +163,7 @@ def bazarr():
         out += s + ':\n' + ''.join('  %s: %s\n' % (k, {True: 'true', False: 'false'}.get(v, v) if isinstance(v, bool) else v) for k, v in rows.items())
         if s == 'general':
             out += '  enabled_providers:\n' + ('  - %s\n' % PRIVATE) * want['providers:sites'] + '  - embeddedsubtitles\n'
-            out += '  allowed_hosts:\n  - %s\n' % PRIVATE
+            out += '  allowed_hosts:\n  - %s\n' % PRIVATE + '  trusted_proxy:\n  - %s\n' % NETWORK
     (SRV / 'bazarr/config/config.yaml').write_text(out)
     db = sqlite3.connect(SRV / 'bazarr/db/bazarr.db')
     table(db, 'table_languages_profiles', [{'profileId': 1, 'name': PRIVATE, 'items': json.dumps([{'language': x} for x in want['profile:languages']])}])
@@ -200,7 +201,8 @@ def jellyfin():
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text('<X>%s</X>' % ''.join('<%s>%s</%s>' % (k, {True: 'true', False: 'false', None: ''}.get(v, v) if isinstance(v, bool) or v is None else v, k)
                                               for k, v in rows.items()))
-    write(JELLYFIN / 'config/system.xml', {'ServerName': PRIVATE, **part(want, 'system')})
+    source = '<RepositoryInfo><Name>%s</Name><Url>%s</Url><Enabled>true</Enabled></RepositoryInfo>' % (PRIVATE, PRIVATE)
+    write(JELLYFIN / 'config/system.xml', {'ServerName': PRIVATE, 'PluginRepositories': source * want['sources:count'], **part(want, 'system')})
     write(JELLYFIN / 'config/network.xml', {'CertificatePath': PRIVATE, 'CertificatePassword': PRIVATE, **part(want, 'network')})
     write(JELLYFIN / 'config/encoding.xml', part(want, 'encoding'))
     write(JELLYFIN / 'config/branding.xml', {'CustomCss': ('@import url(%s);' % PRIVATE) * want['branding:imports']})
@@ -218,8 +220,10 @@ def jellyfin():
         (JELLYFIN / ('plugins/%s_%d/meta.json' % (PRIVATE, n))).write_text(json.dumps({'name': PRIVATE, 'autoUpdate': True, 'status': 'Active'}))
     kinds = {'hidden': 1, 'delete_media': 10, 'collections': 21, 'subtitles': 22}
     db = sqlite3.connect(JELLYFIN / 'data/jellyfin.db')
-    table(db, 'Users', [{'Id': n, 'Username': PRIVATE, 'Password': PRIVATE} for n in range(3)])
-    table(db, 'Permissions', [{'UserId': n, 'Kind': kinds[k], 'Value': int(v == 'everyone')} for k, v in part(want, 'rights').items() for n in range(3)])
+    # The first one is the administrator, who is never locked.
+    table(db, 'Users', [{'Id': n, 'Username': PRIVATE, 'Password': PRIVATE, 'LoginAttemptsBeforeLockout': want['lock:tries'] if n else None} for n in range(3)])
+    table(db, 'Permissions', [{'UserId': n, 'Kind': kinds[k], 'Value': int(v == 'everyone')} for k, v in part(want, 'rights').items() for n in range(3)]
+          + [{'UserId': n, 'Kind': 0, 'Value': int(n == 0)} for n in range(3)])
     db.commit(), db.close()
 
 
@@ -370,6 +374,14 @@ for what, name, do in (
         ('one library of Jellyfin looks for subtitles itself', 'every:SubtitleDownloadLanguages', lambda: edit(
             JELLYFIN / 'root/default/Series/options.xml', '<SubtitleDownloadLanguages>', '<SubtitleDownloadLanguages><string>eng</string>')),
         ('one account of Jellyfin may delete media', 'rights:delete_media', lambda: sql('jellyfin', 'update Permissions set Value = 1 where Kind = 10 and UserId = 1')),
+        ('one account of Jellyfin is never locked', 'lock:tries', lambda: sql('jellyfin', 'update Users set LoginAttemptsBeforeLockout = -1 where Id = 2')),
+        ("Jellyfin's administrator can be locked out", 'lock:administrator', lambda: sql('jellyfin', 'update Users set LoginAttemptsBeforeLockout = 10 where Id = 0')),
+        ('Jellyfin has one more plugin source', 'sources:count', lambda: edit(JELLYFIN / 'config/system.xml', '<PluginRepositories>', '<PluginRepositories><RepositoryInfo></RepositoryInfo>')),
+        ('Bazarr trusts the whole internet', 'proxy:own_network', lambda: edit(YAML, NETWORK, '0.0.0.0/0')),
+        ('Bazarr trusts nobody', 'proxy:own_network', lambda: edit(YAML, '  trusted_proxy:\n  - %s\n' % NETWORK, '  trusted_proxy: []\n')),
+        ('Bazarr trusts one more network', 'proxy:own_network', lambda: edit(YAML, '  - %s\n' % NETWORK, '  - %s\n  - 192.0.2.0/24\n' % NETWORK)),
+        ('Bazarr trusts another private network', 'proxy:own_network', lambda: edit(YAML, NETWORK, '192.0.2.0/24')),
+        ('qBittorrent reserves space', 'conf:Session\\Preallocation', lambda: edit(CONF, 'Session\\Preallocation=false', 'Session\\Preallocation=true')),
         ('one plugin does not update itself', 'plugins:self_update', lambda: edit(JELLYFIN / ('plugins/%s_3/meta.json' % PRIVATE), 'true', 'false')),
         ('one plugin does not run', 'plugins:active', lambda: edit(JELLYFIN / ('plugins/%s_3/meta.json' % PRIVATE), 'Active', 'Malfunctioned')),
         ('Theme Songs has an address', 'themes:ThemeSongUrlTemplate', lambda: edit(

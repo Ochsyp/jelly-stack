@@ -62,6 +62,7 @@ Playback, Video Quality. Set both qualities, for the home network and the intern
 |---|---|---|
 | Quick Connect | off | a login by a short code is one way in more |
 | Old kinds of login for apps | off | the app's default |
+| Lock after wrong passwords | after 10, except for the administrator | nobody can guess on without end, and nobody can lock the administrator out |
 | Names on the login page | hidden, for every account | the page can be reached from outside |
 | Delete media, change collections, change subtitles | no account may do it | deleting is left to Sonarr and Radarr |
 | Open a port in the router (UPnP) | off | the tunnel is the only way in |
@@ -94,16 +95,18 @@ nginx and Jellyfin use the same certificate. It signs itself, was made by hand a
 
 | For | Plugins |
 |---|---|
-| Descriptions and pictures | TheTVDB, IMVDb, Artwork, TMDb Box Sets, LrcLib Lyrics, Theme Songs |
+| Descriptions and pictures | TheTVDB, Artwork, TMDb Box Sets, Theme Songs |
 | Skipping intros and credits | Intro Skipper, Chapter Segments Provider |
-| The home page and the menus | Home Screen Sections, Editor's Choice, Custom Tabs, Plugin Pages, Jellyfin Tweaks |
+| The home page and the menus | Home Screen Sections, Editor's Choice, Plugin Pages, Jellyfin Tweaks |
 | Requests | Jellyfin Enhanced |
-| Subtitles | Open Subtitles, Subtitle Extract |
 | Upkeep | Session Cleaner, Jellysleep, File Transformation, JavaScript Injector |
 
-**All 20 update themselves,** at each start and once a day. Jellyfin itself is updated at night, and some
+**All 15 update themselves,** at each start and once a day. Jellyfin itself is updated at night, and some
 plugins are built for exactly one version of it. Without their own update they could stop working after
 Jellyfin's. The price is that a bad update of a plugin arrives by itself too.
+
+They come from 6 sources. Each stands in Jellyfin's dashboard under Plugins. A source that no plugin needs
+any more is removed there, because every source may offer programs that run inside Jellyfin.
 
 Chosen in them:
 
@@ -120,6 +123,9 @@ Chosen in them:
 | Session Cleaner | forgets a device | after 30 days |
 | TMDb Box Sets | makes a collection | from 2 films on |
 | Theme Songs | address for theme songs | empty ([README](../../README.md#services)) |
+
+**If Seerr ever gets a new key,** enter it in the settings of Home Screen Sections and Jellyfin Enhanced.
+Until then the rows "Discover Movies" and "Discover TV Shows" stay empty.
 
 **The look** is a theme of three style sheets, under Dashboard, Branding. Each visitor's browser loads them
 from an outside server.
