@@ -25,6 +25,8 @@ flowchart TD
 3. When it is finished, it moves to `/data/torrents/completed`, into the category's folder.
 4. The app copies the video into the library and removes the download from qBittorrent.
 5. A download started by hand has no category. No app fetches it, and it stays until someone deletes it.
+6. One with the tag `picture-check` has no category for a while either. The
+   [picture check](../host.md#the-picture-check) reads it before the app may have it.
 
 ## No upload
 

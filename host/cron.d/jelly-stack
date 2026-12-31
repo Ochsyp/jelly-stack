@@ -77,7 +77,8 @@
 20 1,7,10,13,16,19,22 * * * root /srv/jelly-stack/host/media-search.py
 
 # Picture check half an hour after each media search, whose 20 searches a day it shares: it finds
-# films without sound, with wrong colours or with far too little data, and fetches better ones. It
+# films with missing scenes, without sound, with wrong colours or with far too little data, and
+# fetches better ones, which it reads before Sonarr or Radarr may import them. It
 # writes its own picture-check.log, and only says what it would do until it is switched on
 # (docs/host.md). It holds the media search's lock while it searches and changes nothing in Docker.
 50 1,7,10,13,16,19,22 * * * root nice -n 19 /srv/jelly-stack/host/picture-check.py

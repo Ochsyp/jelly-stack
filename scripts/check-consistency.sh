@@ -161,12 +161,15 @@ else
   done
 fi
 
-# qBittorrent's WebUI port is hard-coded in the nginx vhost and the blackbox target list.
+# qBittorrent's WebUI port is hard-coded in the nginx vhost, the blackbox target list and the
+# picture check's way to it.
 QBT_PORT="$(env_value QBITTORRENT_PORT)"
 expect_equal "nginx/conf.d/qbittorrent.conf port" \
   "$(sed -n 's/.*proxy_pass http:\/\/$upstream_host:\([0-9]*\);.*/\1/p' nginx/conf.d/qbittorrent.conf)" "$QBT_PORT"
 expect_equal "prometheus/prometheus.yml qbittorrent target port" \
   "$(sed -n 's/.*http:\/\/qbittorrent:\([0-9]*\).*/\1/p' prometheus/prometheus.yml)" "$QBT_PORT"
+expect_equal "host/media-search.py qbittorrent port" \
+  "$(sed -n "s/^PORT = .*'qbittorrent': \([0-9]*\).*/\1/p" host/media-search.py)" "$QBT_PORT"
 
 # -------------------------------------------------------
 # What cron and systemd run, and where their logs go. Each check first runs on built-in bad

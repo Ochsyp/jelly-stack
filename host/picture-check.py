@@ -3,19 +3,26 @@
 # -------------------------------------------------------
 # Picture check
 #
-# Some films have no sound, grey colours or far too little data, and often a better version exists.
+# Some films have missing scenes, no sound, grey colours or far too little data, and often a better
+# version exists.
 # This job, from cron seven times a day half an hour after the media search, finds them:
-#   - broken: no sound at all, or Tdarr's last job for the file ended with "BROKEN:";
+#   - broken: no sound at all, scenes missing for MISSING seconds or more in all, or Tdarr's last job
+#     for the file ended with "BROKEN:". A scene is missing where neither the picture nor the sound
+#     has anything. For MP4 the index of the file tells, so no film is read for it;
 #   - grey: the marks of HDR on a picture of 8 bit;
 #   - green: black lies below the lowest value a normal picture has. It is only listed;
 #   - too little data: 1080p below LIMIT bits per pixel;
 #   - what you wrote into Review/looks-bad.txt on the media disk. The line written once more means that
 #     the new file is bad too.
 # For each of them, except green, it asks Sonarr or Radarr for the releases and takes one only when
-# the app itself allows it and it has clearly more data than the file. The app moves the old file
-# into its recycle bin once the new one is in. Then the job looks at the new file: with less data
-# than promised, or without sound, it blocks that release and tries another one. After TRIES tries a
-# file is only listed.
+# the app itself allows it and it has clearly more data than the file.
+#
+# The app would move the old file away and only then take the new one. So the job holds each of its
+# downloads back: it takes the app's category off it in qBittorrent, and the app no longer sees it.
+# Once the download is finished, the job reads the whole film. A good one gets its category back, and
+# the app imports it. One without sound or with missing scenes is deleted and its release blocked,
+# and the old file has never moved. After the import the job compares the size: with less data than
+# promised, that release is blocked too. After TRIES tries a file is only listed.
 #
 # Its searches count among the 20 a day of host/media-search.py, and come after what is missing. It
 # holds back when that job does. A file that Tdarr's present flow made is judged by its download,
@@ -34,18 +41,25 @@
 #   sudo /srv/jelly-stack/host/picture-check.py --back      # off, and the old files back from the recycle bin
 # -------------------------------------------------------
 
+import array
 import collections
 import datetime
 import fcntl
 import glob
+import http.client
 import importlib.util
 import json
 import os
 import re
 import sqlite3
+import struct
 import subprocess
 import sys
+import tempfile
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
 
 # Without spaces: scripts/check-consistency.sh reads this line in every host script.
 LOGFILE="/var/log/picture-check.log"
@@ -75,7 +89,18 @@ RELEASES_TIMEOUT = 300  # seconds; the app answers only when all sources have
 LOCK_WAIT = 600         # seconds for the media search to end
 GREEN_BELOW = 12        # black is 16 in a normal picture of 8 bit
 GREEN_SECONDS = 600     # in one run
+MISSING = 10            # seconds without picture and sound, all such places together
+SCENE = .2              # seconds; a shorter gap is none
+INDEX_SECONDS = 600     # in one run, for the indexes of MP4 files
+FILM_TIMEOUT = 3600     # seconds to read one download
+READ_AGAIN = 60         # seconds until a file that could not be read is read once more
+UNREADABLE = 'nothing that can be read'
+PIECES = 10**7          # more pictures or pieces of sound than any film has
+HOLD_WAIT = 60          # seconds until a download that was just started must be known to qBittorrent
+TAG = 'picture-check'   # what qBittorrent's page shows on a download that is held back
+VIDEO = ('.mkv', '.mp4', '.m4v', '.avi', '.ts', '.m2ts', '.mov', '.wmv', '.webm', '.mpg', '.mpeg')
 FAULTS = ('broken', 'grey', 'green', 'wish', 'data')     # the worst first; what you named comes before what was measured
+DONE = ('uploading', 'stalledUP', 'queuedUP', 'forcedUP', 'stoppedUP')     # qBittorrent's words for a finished download
 GRABBED, IMPORTED, FAILED = 1, 3, 4     # the kinds of event in the history of both apps
 
 # How the apps are asked, the 20 searches and when to hold back are the media search's.
@@ -149,6 +174,222 @@ def make_file(app, number, parent, season, episodes, folder, relative, size, add
                 m.get('videotransfercharacteristics') in ('smpte2084', 'arib-std-b67'), sound, anime, profile, name)
 
 
+# --- missing scenes ----------------------------------------------------------------------------------
+def gaps(times):
+    """The places without anything in one track, as (from, to). TIMES says when each piece of it begins."""
+    times = sorted(times)
+    steps = [b - a for a, b in zip(times, times[1:])]
+    usual = sorted(steps)[len(steps) // 2] if steps else 0
+    return [(t + usual, t + step) for t, step in zip(times, steps) if step > max(3.5 * usual, SCENE)]
+
+
+def missing_in(tracks):
+    """The seconds that lie in a gap of every track. A picture that stands still has a gap too, but its sound goes on."""
+    both = tracks[0]
+    for other in tracks[1:]:
+        both = [(max(a, c), min(b, d)) for a, b in both for c, d in other if min(b, d) > max(a, c)]
+    return sum(b - a for a, b in both if b - a >= SCENE)
+
+
+def fault_of_film(app, path):
+    """Why a finished download is no good, or '' when it is; None when that cannot be told now."""
+    fault = read_film(app, path)
+    # The app may have been starting, or its disk may be away, so once more before the file is to blame.
+    if fault == UNREADABLE and runs(app) and media.free_bytes() is not None:
+        time.sleep(READ_AGAIN)
+        fault = read_film(app, path)
+    return None if fault == UNREADABLE and not (runs(app) and media.free_bytes() is not None) else fault
+
+
+def read_film(app, path):
+    """The app's own ffprobe reads the whole film without decoding it: what is damaged is not there then."""
+    with tempfile.TemporaryFile('w+', errors='replace') as out:
+        try:
+            subprocess.run(['docker', 'exec', app, 'nice', '-n', '19', '/app/bin/ffprobe', '-v', 'error', '-show_entries',
+                            'packet=stream_index,pts_time,dts_time,duration_time:stream=index,codec_type:stream_disposition=attached_pic:format=duration',
+                            '-of', 'compact', path], stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.DEVNULL, timeout=FILM_TIMEOUT)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        out.seek(0)
+        times, picture, sound, length, end = collections.defaultdict(lambda: array.array('d')), [], [], None, 0
+        for line in out:
+            kind, *fields = line.rstrip('\n').split('|')
+            x = dict(f.split('=', 1) for f in fields if '=' in f)
+            if kind == 'packet':
+                at = x.get('pts_time', 'N/A')
+                at = x.get('dts_time', 'N/A') if at == 'N/A' else at
+                if at != 'N/A':
+                    times[x.get('stream_index')].append(float(at))
+                    lasts = x.get('duration_time', 'N/A')
+                    end = max(end, float(at) + (0 if lasts == 'N/A' else float(lasts)))
+            elif kind == 'stream' and x.get('codec_type') == 'video' and x.get('disposition:attached_pic') != '1':
+                picture.append(x.get('index'))
+            elif kind == 'stream' and x.get('codec_type') == 'audio':
+                sound.append(x.get('index'))
+            elif kind == 'format':          # the last line
+                length = 0 if x.get('duration', 'N/A') == 'N/A' else float(x['duration'])
+    if length is None:
+        return None if times else UNREADABLE        # cut off in the middle, or never begun
+    if not times:
+        return UNREADABLE
+    picture, sound = ([i for i in found if i in times] for found in (picture, sound))
+    if not picture or not sound:
+        return 'no sound' if picture else 'no picture'
+    # A file that was cut off still names its whole length. Subtitles count, because they may go on after the film.
+    seconds_missing = missing_in([gaps(times[i]) for i in picture[:1] + sound]) + max(0, length - end)
+    return 'missing scenes, %d seconds in all' % seconds_missing if seconds_missing >= MISSING else ''
+
+
+def boxes(h, start, end):
+    """The boxes an MP4 consists of, between two places: name, start and end of what is in them."""
+    while start + 8 <= end:
+        h.seek(start)
+        size, name = struct.unpack('>I4s', h.read(8))
+        head = 8
+        if size == 1:
+            size, head = struct.unpack('>Q', h.read(8))[0], 16
+        size = size or end - start
+        if size < head:
+            return
+        yield name, start + head, start + size
+        start += size
+
+
+def box(h, area, *names):
+    for name in names:
+        area = area and next(((a, b) for n, a, b in boxes(h, *area) if n == name), None)
+    return area
+
+
+def pairs(h, area, kind):
+    """A table of an MP4: a count, then that many pairs."""
+    h.seek(area[0] + 4)
+    count = struct.unpack('>I', h.read(4))[0]
+    if 8 * count > area[1] - area[0]:
+        raise ValueError
+    return list(struct.iter_unpack(kind, h.read(8 * count)))
+
+
+def missing_in_mp4(path):
+    """The seconds of missing scenes in an MP4, from its index alone: where nothing is, and where the picture is missing
+    and the sound is silent. Tdarr's flow once filled missing sound with silence. But a good film can have dark, silent
+    places whose equal pictures were left out, so the second number says nothing by itself."""
+    with open(path, 'rb') as h:
+        index = box(h, (0, os.fstat(h.fileno()).st_size), b'moov')
+        tracks, scale = [], ticks(h, box(h, index, b'mvhd'))
+        for name, *area in boxes(h, *index):
+            media_area = name == b'trak' and box(h, area, b'mdia')
+            if not media_area:
+                continue
+            h.seek(box(h, media_area, b'hdlr')[0] + 8)
+            kind, unit = h.read(4), ticks(h, box(h, media_area, b'mdhd'))
+            tables = box(h, media_area, b'minf', b'stbl')
+            steps = pairs(h, box(h, tables, b'stts'), '>II') if kind in (b'vide', b'soun') else []
+            if sum(n for n, _ in steps) > 2:        # a cover is one picture
+                tracks.append((kind, unit, steps, box(h, tables, b'ctts'), box(h, area, b'edts', b'elst'), box(h, tables, b'stsz')))
+        if {t[0] for t in tracks} != {b'vide', b'soun'}:
+            return 0, 0
+        found, silent = [], []
+        for kind, unit, steps, later, edits, sizes in sorted(tracks, key=lambda t: t[0] != b'vide'):
+            # Most films have no long steps in the picture, so nothing is worked out for them.
+            if not found and sum(n * step for n, step in steps if step > SCENE * unit) < MISSING * unit:
+                return 0, 0
+            if sum(n for n, _ in steps) > PIECES:
+                raise ValueError
+            times, at = [], 0
+            for n, step in steps:
+                times += range(at, at + n * step, step) if step else [at] * n
+                at += n * step
+            if later:
+                times = [t + x for t, x in zip(times, (x for n, x in pairs(h, later, '>Ii') for _ in range(n)))]
+            begin = starts(h, edits, scale, unit) if edits else 0
+            times = [t / unit + begin for t in times]
+            found.append(gaps(times))
+            if kind == b'soun':
+                h.seek(sizes[0] + 4)
+                one, count = struct.unpack('>II', h.read(8))
+                if count > PIECES:
+                    raise ValueError
+                sizes = [one] * count if one else struct.unpack('>%dI' % count, h.read(4 * count))
+                usual = sorted(sizes)[count // 2]
+                silent.append(gaps(t for t, size in zip(times, sizes) if size * 5 > usual))
+        return missing_in(found), missing_in(found[:1] + silent)
+
+
+def ticks(h, area):
+    """How many units a second has, from a box that begins with the times of its making."""
+    h.seek(area[0])
+    h.seek(area[0] + (20 if h.read(1)[0] else 12))
+    return struct.unpack('>I', h.read(4))[0]
+
+
+def starts(h, area, scale, unit):
+    """When a track begins, in seconds: after an empty entry of its list, and without what the first one leaves out."""
+    h.seek(area[0])
+    long, count = h.read(1)[0], struct.unpack('>3xI', h.read(7))[0]
+    begin = 0
+    for _ in range(count):
+        length, at = struct.unpack('>Qq', h.read(16)) if long else struct.unpack('>Ii', h.read(8))
+        h.read(4)
+        if at >= 0:
+            return begin - at / unit
+        begin += length / scale
+    return begin
+
+
+# --- the downloads -----------------------------------------------------------------------------------
+class Client:
+    """qBittorrent, with the login that the app itself uses for it."""
+
+    def __init__(self, app):
+        key = 'tvcategory' if app == 'sonarr' else 'moviecategory'
+        rows = table(APP_DB % (app, app), "select Settings from DownloadClients where Implementation = 'QBittorrent' and Enable = 1")
+        settings = {k.lower(): v for k, v in json.loads(rows[0][0]).items()} if len(rows) == 1 else {}
+        self.category = settings.get(key)
+        if not self.category:
+            raise AppDown('qbittorrent')
+        self.url, self.headers = media.address('qbittorrent') + '/api/v2/', {}
+        if settings.get('apikey'):
+            self.headers['Authorization'] = 'Bearer ' + settings['apikey']
+        else:
+            answer = self.send('auth/login', {'username': settings.get('username') or '', 'password': settings.get('password') or ''})[1]
+            self.headers['Cookie'] = '; '.join(c.split(';')[0] for c in answer.get_all('Set-Cookie') or [])
+
+    def send(self, path, form=None):
+        request = urllib.request.Request(self.url + path, None if form is None else urllib.parse.urlencode(form).encode(), headers=self.headers)
+        try:
+            with media.opener.open(request, timeout=media.TIMEOUT) as answer:
+                return answer.read(), answer.headers
+        except (OSError, ValueError, http.client.HTTPException):
+            raise AppDown('qbittorrent') from None
+
+    def get(self, path):
+        try:
+            return json.loads(self.send('torrents/' + path)[0])
+        except ValueError:
+            raise AppDown('qbittorrent') from None
+
+    def torrent(self, download):
+        return next(iter(self.get('info?hashes=' + download.lower())), None)
+
+    def films(self, download, torrent):
+        """The films in a download, by their path in the apps; what is far smaller than the largest is a sample or an extra."""
+        files = [f for f in self.get('files?hash=' + download.lower()) if f.get('priority') and f['name'].lower().endswith(VIDEO)]
+        most = max((f['size'] for f in files), default=0)
+        return ['%s/%s' % (torrent['save_path'].rstrip('/'), f['name']) for f in files if f['size'] * 10 >= most]
+
+    def hold(self, download):
+        self.send('torrents/addTags', {'hashes': download.lower(), 'tags': TAG})
+        self.send('torrents/setCategory', {'hashes': download.lower(), 'category': ''})
+
+    def give(self, download):
+        self.send('torrents/setCategory', {'hashes': download.lower(), 'category': self.category})
+        self.send('torrents/removeTags', {'hashes': download.lower(), 'tags': TAG})
+
+    def delete(self, download):
+        self.send('torrents/delete', {'hashes': download.lower(), 'deleteFiles': 'true'})
+
+
 class Job:
     def __init__(self, look):
         self.look = look                    # it writes no file at all
@@ -163,6 +404,8 @@ class Job:
         self.apps, self.queues, self.config, self.held, self.search = {}, {}, {}, {}, None
         self.lists, self.blocked = {}, set()    # what each app has blocked; what this run blocked
         self.dropped = set()                # downloads this run took out of a queue
+        self.clients = {}                   # qBittorrent, by app
+        self.verdicts, self.told = {}, set()    # what is wrong with a download, by its id; and those the log has named
         self.load()
         self.live = not look and bool(self.on or self.trial)
 
@@ -174,7 +417,7 @@ class Job:
             write_log(line)
 
     def load(self):
-        empty = {'items': {}, 'trial': [], 'looked': {}, 'green': [], 'poor': 0}
+        empty = {'items': {}, 'trial': [], 'looked': {}, 'green': [], 'index': {}, 'poor': 0}
         self.state = dict(empty)
         try:
             with open(STATEDIR + '/state.json') as f:
@@ -306,7 +549,10 @@ class Job:
         wishes = self.named or {}
         green, looked = set(self.state['green']), self.state['looked']
         for key, f in self.files.items():
-            if not f.sound or f.path in broken:
+            size, gone, silent = self.state['index'].get(key, (0, 0, 0))
+            # Silence counts for the file that was named, not for the new one that came for it.
+            named = key in wishes and 'better' not in self.items.get(key, {})
+            if not f.sound or f.path in broken or size == f.size and (gone >= MISSING or named and silent >= MISSING):
                 self.hits[key] = 'broken'
             elif f.hdr and f.depth < 10 or self.was_grey(f):
                 self.hits[key] = 'grey'
@@ -316,6 +562,22 @@ class Job:
                 self.hits[key] = 'wish'
             elif self.has_little(f):
                 self.hits[key] = 'data'
+
+    def read_indexes(self):
+        """How much is missing in each MP4, read once for each file."""
+        until = time.monotonic() + INDEX_SECONDS
+        index = self.state['index'] = {k: v for k, v in self.state['index'].items() if k in self.files or k in self.unsure}
+        todo = [f for k, f in self.files.items() if f.path.lower().endswith(('.mp4', '.m4v')) and index.get(k, [0])[0] != f.size]
+        for n, f in enumerate(todo):
+            if time.monotonic() > until or os.path.exists(TRANSACTION):
+                self.say('INFO', '%d files are not read for missing scenes yet.' % (len(todo) - n))
+                break
+            try:
+                index[f.key] = [f.size, *(round(s, 1) for s in missing_in_mp4('%s/%s' % (MEDIA, f.path)))]
+            except OSError:
+                pass                        # it may be gone since; the next run sees
+            except (TypeError, ValueError, IndexError, struct.error):
+                index[f.key] = [f.size, 0, 0]   # no index this can read, which says nothing about the film
 
     def note(self):
         """What was found goes into the state; what is good again leaves it."""
@@ -356,6 +618,8 @@ class Job:
             self.say('WARN', '%s did not answer as expected; the next run tries again.' % NAME[down])
             self.apps.pop(down, None)
             self.config.pop(down, None)
+            if down == 'qbittorrent':
+                self.clients.clear()
             return None
 
     def connect(self):
@@ -371,7 +635,10 @@ class Job:
             s['indexerId'] for s in a.get('indexerstatus')} - set(self.search.state['paused']))
         queues = {app: self.reachable(app, self.search.read_queue) for app in APPS}
         self.queues = {app: queue for app, queue in queues.items() if queue is not None}
+        for app in self.queues:
+            self.reachable(app, self.meet_client)
         self.held = self.search.hold(self.queues, works)
+        self.held.update({app: 'qBittorrent does not answer' for app in self.queues if app not in self.clients and app not in self.held})
         coming = sum(max(float(r.get('sizeleft') or 0) for r in records) for queue in self.queues.values() for records in queue.values())
         self.space = (media.free_bytes() or 0) - coming - media.KEEP_FREE
         for app in self.queues:
@@ -380,6 +647,18 @@ class Job:
                 self.config[app] = settings
                 if not settings.get('recycleBin'):
                     self.held.setdefault(app, 'it has no recycle bin, so the old files would be lost')
+
+    def meet_client(self, app):
+        """Log in to qBittorrent, and note how much of each download that is held back is still to come."""
+        client = Client(app.app)
+        for key, item in self.items.items():
+            run = item.get('run', {})
+            if key.startswith(app.app + ' ') and 'held' in run and 'passed' not in run:
+                torrent = client.torrent(run['held'])
+                run['left'] = (torrent or {}).get('amount_left') or 0
+                for record in self.queues[app.app].get(run['held'], []):
+                    record['sizeleft'] = run['left']
+        self.clients[app.app] = client
 
     def missing_waits(self):
         """Whether the media search still has something missing to search for in this round."""
@@ -391,13 +670,16 @@ class Job:
 
     # --- after a download ----------------------------------------------------------------------------
     def follow(self):
-        """What became of the downloads this job started."""
+        """What became of the downloads this job started. Switched off, it still ends those that run: nobody else gives
+        back what is held."""
         for key, item in list(self.items.items()):
             app = key.split(' ')[0]
             if app not in self.config or key in self.unsure:
                 continue
             if 'run' in item:
                 self.reachable(app, lambda a, k=key, i=item: self.follow_one(a, k, i))
+            elif not self.live:
+                continue
             elif 'again' in item:
                 # Your word counts more than the tries so far, and than a file that --back has put back.
                 if 'better' in item:
@@ -416,16 +698,101 @@ class Job:
                 continue
             self.save()
 
+    def grab_of(self, key, run):
+        """What the app noted since this download began, and the line that says it took it."""
+        rows = self.history(key.split(' ')[0], int(key.split(' ')[1]), datetime.datetime.fromisoformat(run['started']))
+        return rows, next((r for r in rows if r[1] == GRABBED and plain(r[3]) == plain(run['title'])), None)
+
+    def hold_back(self, app, key, item):
+        """Take the app's category off a download, so that the app does not see it; False while qBittorrent does not know it."""
+        grab = self.grab_of(key, item['run'])[1]
+        torrent = grab and grab[4] and app.app in self.clients and self.clients[app.app].torrent(grab[4])
+        if not torrent:
+            return False
+        self.clients[app.app].hold(grab[4])
+        item['run'].update(held=grab[4], grab=grab[0], left=torrent.get('amount_left') or 0)
+        self.save()
+        return True
+
+    def hold_new(self):
+        """Hold back what this run started, before any of it can be finished."""
+        until = time.monotonic() + HOLD_WAIT
+        while True:
+            rest = [k for k, v in self.items.items() if 'run' in v and not {'held', 'passed'} & set(v['run'])
+                    and not self.reachable(k.split(' ')[0], lambda a, k=k, v=v: self.hold_back(a, k, v))]
+            if not rest or time.monotonic() >= until:
+                break
+            time.sleep(3)
+        if rest:
+            self.say('WARN', '%d downloads could not be held back in qBittorrent. If one is imported meanwhile, its film is read after that.' % len(rest))
+
+    def follow_held(self, app, item):
+        """A download that the app does not see: read the finished film, then give it to the app or delete it."""
+        run, client = item['run'], self.clients.get(app.app)
+        if not client:
+            return
+        download = run['held']
+        if download not in self.verdicts and 'bad' not in run:
+            torrent = client.torrent(download)
+            if not torrent:
+                self.give_up(item, 'is gone from qBittorrent')
+                return
+            if torrent.get('state') in DONE and torrent.get('progress') == 1:
+                films = client.films(download, torrent)
+                verdict = '' if films else 'no film in it'
+                for path in films:
+                    verdict = fault_of_film(app.app, path)
+                    if verdict != '':
+                        break
+                if verdict is None:
+                    self.say('WARN', 'A finished download could not be read; the next run tries again.')
+                    if age(run.setdefault('unread', now().isoformat())) < datetime.timedelta(days=STALE):
+                        return
+                    verdict = UNREADABLE
+            elif age(run['at']) >= datetime.timedelta(days=STALE):
+                verdict = 'not ended in %d days' % STALE
+            else:
+                return
+            self.verdicts[download] = verdict
+        fault = run.get('bad') or self.verdicts[download]
+        if fault:
+            run['bad'] = fault              # first, so that a run that is cut off goes on here
+            self.save()
+            client.delete(download)
+            self.queues[app.app].pop(download, None)
+            if not self.block(app, item, run['title'], run['grab']):
+                return
+            del item['run']
+            word = 'A download has %s; that release is blocked, and the old file is still there.' % fault
+        else:
+            client.give(download)
+            run.update(passed=True, at=now().isoformat())
+            word = 'A download is whole, so the app may import it.'
+        if download not in self.told:       # once for a pack
+            self.told.add(download)
+            self.say('INFO', word)
+
     def follow_one(self, app, key, item):
         run, f = item['run'], self.files.get(key)
-        rows = self.history(app.app, int(key.split(' ')[1]), datetime.datetime.fromisoformat(run['started']))
-        grab = next((r for r in rows if r[1] == GRABBED and plain(r[3]) == plain(run['title'])), None)
+        rows, grab = self.grab_of(key, run)
         done = next((r for r in reversed(rows) if r[1] == IMPORTED), None)
         if done and f and f.id != run['id']:
             if not grab or done[4] != grab[4]:
-                del self.items[key]         # another download brought it; it is looked at like any other file
+                # Another download brought it, so it is looked at like any other file. The one that is held back is of
+                # no use any more, unless another episode waits for it.
+                if 'held' in run and 'passed' not in run and not any(
+                        k != key and v.get('run', {}).get('held') == run['held'] for k, v in self.items.items()):
+                    if app.app not in self.clients:
+                        return
+                    self.clients[app.app].delete(run['held'])
+                del self.items[key]
                 return
-            good = f.sound and (run['fault'] == 'broken' or (size_in(done[5]) or f.size) >= run['need'])
+            # What could not be held back is read only now.
+            unread = '' if 'passed' in run or not f.sound else fault_of_film(app.app, '%s/%s' % (IN_APPS, f.path))
+            if unread is None:
+                self.say('WARN', 'A new file could not be read; the next run tries again.')
+                return
+            good = f.sound and not unread and (run['fault'] == 'broken' or (size_in(done[5]) or f.size) >= run['need'])
             if not good and not self.block(app, item, run['title'], grab[0]):
                 return
             del item['run']
@@ -435,7 +802,10 @@ class Job:
                 item.update(better=now().isoformat(), title=run['title'], grab=grab[0])
                 self.say('INFO', 'A new file is in, and better than the old one.')
             else:
-                self.say('INFO', 'A new file has %s; that release is blocked.' % ('less data than promised' if f.sound else 'no sound'))
+                self.say('INFO', 'A new file has %s; that release is blocked.' % (unread or ('less data than promised' if f.sound else 'no sound')))
+            return
+        if 'passed' not in run and ('held' in run or self.hold_back(app, key, item)):
+            self.follow_held(app, item)
             return
         waited = age(run['at'])
         records = self.queues[app.app].get(grab[4]) if grab else None
@@ -516,7 +886,7 @@ class Job:
         count = taken = 0
         for unit in units:
             app = self.files[unit[0]].app
-            if count >= room or app not in self.config or len(self.queues[app]) >= media.QUEUE_FULL:
+            if count >= room or app not in self.config or app not in self.clients or len(self.queues[app]) >= media.QUEUE_FULL:
                 continue
             if self.trial and unit[0] not in self.state['trial']:
                 if len(self.state['trial']) >= self.trial:
@@ -524,6 +894,7 @@ class Job:
                 self.state['trial'].append(unit[0])
             count += 1
             taken += self.reachable(app, lambda a, u=unit: self.find(a, u)) or 0
+            self.hold_new()                 # at once: the next search can take minutes
         self.say('INFO', 'Started %d of %d searches for better files, and from them %d downloads.' % (count, len(units), taken))
 
     def find(self, app, unit):
@@ -624,7 +995,7 @@ class Job:
             if time.monotonic() > until or os.path.exists(TRANSACTION):
                 return len(todo) - n
             values = [darkest(f.path, int(f.length * part)) for part in (.2, .5, .8)]
-            if None in values and not node_runs():
+            if None in values and not runs('tdarr-node'):
                 self.say('INFO', "Tdarr's node does not run, so the look for green pictures waits.")
                 return len(todo) - n
             self.state['green'] = [k for k in self.state['green'] if k != f.key]
@@ -644,6 +1015,8 @@ class Job:
             return False
         try:
             self.read_library()
+            if not self.look:
+                self.read_indexes()
             self.judge()
         except CannotRead as e:
             self.say('WARN', 'The database %s cannot be read; the next run tries again.' % os.path.basename(e.args[0]))
@@ -659,7 +1032,7 @@ class Job:
         with media_lock(self.look) as free:
             if free:
                 self.connect()
-                if self.live:
+                if self.live or not self.look and any('run' in v for v in self.items.values()):
                     self.follow()
                 self.start()
             else:
@@ -764,6 +1137,11 @@ class Job:
         if f and f.id != run['id'] and any(r[1] == IMPORTED for r in rows):
             item.setdefault('first', {'path': run['path'], 'size': run['size'], 'parent': f.parent, 'fault': run['fault']})
             return True
+        if 'held' in run and 'passed' not in run:
+            if app.app not in self.clients:
+                raise AppDown('qbittorrent')
+            self.clients[app.app].delete(run['held'])
+            return True
         download = next((r[4] for r in rows if r[1] == GRABBED and plain(r[3]) == plain(run['title'])), None)
         records = self.queues[app.app].pop(download, None)
         if records:
@@ -845,9 +1223,9 @@ def says_broken(folder, number):
     return False
 
 
-def node_runs():
+def runs(container):
     try:
-        return subprocess.run(['docker', 'exec', 'tdarr-node', 'true'], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+        return subprocess.run(['docker', 'exec', container, 'true'], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                               stderr=subprocess.DEVNULL, timeout=60).returncode == 0
     except (OSError, subprocess.SubprocessError):
         return False
@@ -937,7 +1315,7 @@ def switch(name, count=0):
         with open(STATEDIR + '/' + name[2:], 'w') as f:
             f.write(str(count or ''))
     print({'--on': 'The picture check is on: it works from its next run.',
-           '--off': 'The picture check is off: it only writes down what it would do. Downloads that run go on.',
+           '--off': 'The picture check is off: it only writes down what it would do. Downloads that run go on, and are still read before the import.',
            '--trial': 'From its next run the picture check works for %d episodes in all, and for nothing else.' % count}[name])
 
 

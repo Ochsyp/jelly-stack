@@ -30,9 +30,13 @@ mountpoint /mnt/media && sudo install -D -m 0644 /dev/null /mnt/media/Videos/.li
   That covers the way from a request to the finished film, Pi-hole, Grafana and Discord.
 - `host/app-settings.py` compares those documents with the apps. It only reads, and shows no key, no
   account and no name of a source ([docs/apps.md](docs/apps.md#keeping-the-pages-true)).
+- The picture check finds files with missing scenes: 10 seconds or more without picture and sound.
+  It replaces them like files without sound ([docs/host.md](docs/host.md#the-picture-check)).
 
 ### Changed
 
+- The picture check reads each film it downloads before Sonarr or Radarr may import it. Until then
+  it holds the download back in qBittorrent. So a damaged one never replaces the old file.
 - Pi-hole's upstream servers and DNSSEC now stand in `docker-compose.yml`, so that a rebuilt host
   resolves names at once. Its page can no longer change them.
 - Pi-hole keeps its query log for 30 days instead of 91. It deletes the older entries in its first

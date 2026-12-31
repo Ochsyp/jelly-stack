@@ -241,7 +241,7 @@ spec = importlib.util.spec_from_file_location('media_search', SCRIPT)
 job = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(job)
 FIXED = {'LOGFILE': '/var/log/media-search.log', 'TRANSACTION': '/var/lib/jelly-stack/transaction', 'STATEDIR': '/var/lib/jelly-stack/media-search',
-         'LOCKFILE': '/run/media-search.lock', 'STACKDIR': '/srv/jelly-stack', 'DOWNLOADS': '/mnt/downloads'}
+         'LOCKFILE': '/run/media-search.lock', 'PICTURES': '/var/lib/jelly-stack/picture-check/state.json', 'STACKDIR': '/srv/jelly-stack', 'DOWNLOADS': '/mnt/downloads'}
 for name, value in FIXED.items():
     check('%s is %s' % (name, value), getattr(job, name) == value, getattr(job, name))
     setattr(job, name, str(SCRATCH / value.strip('/')))
@@ -579,6 +579,34 @@ run()
 check('with the media search off nothing better is searched for', world.commands == [], world.commands)
 run('--better-on')
 check('--better-on says when the media search itself is off', '--on' in run.out.replace('--better-on', ''), run.out)
+
+def held(*records):
+    """What the picture check says about its downloads: the key of an episode or a film, and more of the download."""
+    path = pathlib.Path(job.PICTURES)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({'items': {k: {'run': dict(v, title=TITLE)} for k, v in records}}))
+
+
+better()
+season(1, 1, 1, files=5)
+film(7)
+film(8)
+held(('sonarr 10101', {'held': 'D1', 'left': GB}), ('radarr 7', {'held': 'D2', 'left': GB}), ('radarr 8', {'held': 'D3', 'passed': True}))
+run()
+check('what the picture check holds back is not searched for', world.commands == [{'name': 'MoviesSearch', 'movieIds': [8]}], world.commands)
+better()
+film(8)
+job.free_bytes = lambda: 101 * GB
+held(('radarr 7', {'held': 'D2', 'left': 2 * GB}))
+run()
+check('and what is still to come of it counts as space that is taken', world.commands == [] and 'less than 100 GB free' in run.log, run.log)
+better()
+film(8)
+for text in ('{"broken', '[]', '{}', '{"items": []}'):
+    held()
+    pathlib.Path(job.PICTURES).write_text(text)
+    run('--look')
+    check('a state of the picture check that cannot be read does no harm: ' + text, 'Would start 1 of 1' in run.out, run.out)
 
 better()
 season(1, 1, 10)
