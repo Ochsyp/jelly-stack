@@ -24,6 +24,7 @@ import sqlite3
 import stat
 import sys
 import tempfile
+import threading
 import time
 
 sys.dont_write_bytecode = True
@@ -116,6 +117,8 @@ DOCKER = r'''#!/usr/bin/env python3
 import hashlib, json, os, random, sys, time
 here = os.path.dirname(os.path.abspath(__file__))
 args = sys.argv[1:]
+if os.getpgid(0) == os.getpgid(os.getppid()):
+    open(here + '/shared', 'w').close()
 open(here + '/calls', 'a').write(json.dumps(args) + '\n')
 if os.path.exists(here + '/down'):
     sys.exit(1)
@@ -461,6 +464,7 @@ REPAIRS = SCRATCH / 'state/repairs.json'
 KEPT = MEDIA / 'Review/old-subtitles'
 NOON = (4, 12, 0)
 job.HANGS = 3
+job.PAUSE = .05
 
 
 def spoiled(name, right, wrong, lang='de', data=None, spoken=A, other=None, **more):
@@ -695,8 +699,16 @@ with open(SCRATCH / 'image lock', 'w') as held:
     job.fcntl.flock(held, job.fcntl.LOCK_EX)
     code, log, out = run('--trial', '2', at=NOON)
     check('an image or an update at work: it does not begin', code == 1 and not done() and 'image' in out, out)
+held = open(SCRATCH / 'image lock', 'w')
+job.fcntl.flock(held, job.fcntl.LOCK_EX)
+threading.Timer(.2, held.close).start()
 code, log, out = run('--trial', '2', at=NOON)
-check('afterwards it does', done() == 2, out)
+check('a watchdog that holds the lock for a moment does not stop it', code == 0 and done() == 2, out)
+names = shelf(3)
+job.Job.fitted = lambda self, *a: (real_fit(self, *a), globals().update(held=open(SCRATCH / 'image lock', 'w')), job.fcntl.flock(held, job.fcntl.LOCK_EX), threading.Timer(.2, held.close).start())[0]
+code, log, out = run('--trial', '3', at=NOON)
+job.Job.fitted = real_fit
+check('nor in the middle of it', done() == 3, out)
 names = shelf(1)
 with open(job.LOCKFILE, 'w') as held:
     job.fcntl.flock(held, job.fcntl.LOCK_EX)
@@ -858,6 +870,35 @@ run(at=(3, 23, 0))
 code, log, out = run('--trial', '1', at=NOON)
 check("Bazarr's container down: one [WARN], and nothing is noted", log.count('[WARN]') == 1 and not entry(stem), log)
 (SCRATCH / 'bin/down').unlink()
+fresh()
+stem = spoiled('x', B, moved(B, 6))
+run(at=(3, 23, 0))
+program('crash')
+(SCRATCH / 'bin/shared').unlink(missing_ok=True)
+run('--trial', '1', at=NOON)
+check('Ctrl-C reaches none of the calls into the container', any(c[-1] == 'true' for c in calls()) and not (SCRATCH / 'bin/shared').exists(), calls())
+
+# One file that cannot be written does not hold up the others.
+folder = MEDIA / 'Series/long'
+folder.mkdir()
+longest = folder / ('x' * 255)
+job.replace(str(longest), 'words', 0o644)
+check('a name of 255 letters can be written', longest.read_text() == 'words' and len(list(folder.iterdir())) == 1)
+names = shelf(4)
+bad = path(names[-1])
+was = bad.read_bytes()
+for at_the, stubborn in (('kept file', KEPT / (names[-1] + '.de.srt')), ('file itself', bad)):
+    def refused(where, *a, **k):
+        if str(where) == str(stubborn):
+            raise OSError(36, 'File name too long')
+        real_replace(where, *a, **k)
+
+    names = shelf(4)
+    job.replace = refused
+    code, log, out = run('--trial', '4', at=NOON)
+    job.replace = real_replace
+    check('the %s cannot be written: the others are repaired' % at_the, code == 0 and done() == 3 and bad.read_bytes() == was and '[WARN]' in log, (code, done(), log))
+    check('the %s cannot be written: it is noted, and nothing is left behind' % at_the, entry(names[-1]).get('result') == 'failed' and not (KEPT / (names[-1] + '.de.srt')).exists(), entry(names[-1]))
 
 
 def full(where, *a, **k):
@@ -866,6 +907,9 @@ def full(where, *a, **k):
     real_replace(where, *a, **k)
 
 
+fresh()
+stem = spoiled('x', B, moved(B, 6))
+run(at=(3, 23, 0))
 was = path(stem).read_bytes()
 job.replace = full
 code, log, out = run('--trial', '1', at=NOON)

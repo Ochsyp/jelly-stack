@@ -34,6 +34,7 @@
 import array
 import collections
 import datetime
+import errno
 import fcntl
 import hashlib
 import json
@@ -87,6 +88,7 @@ SPEEDS = (25 / 23.976, 23.976 / 25, 25 / 24, 24 / 25)
 # --- the repair ---
 # While one of these is held, an image is written or an update runs, and no trial goes on.
 OTHERS = ('/run/image-backup.lock', '/var/lock/jelly-stack-docker.lock')
+PAUSE = 5               # seconds between twelve looks at them
 DAY = datetime.time(6, 30), datetime.time(22, 45)   # when a trial may work
 LAST_REPAIR = datetime.time(2, 15)                  # none begins later in a night
 TRIAL_MINUTES = 90
@@ -98,6 +100,7 @@ HANGS = 660             # seconds until the program or the sound of one film is 
 # alone it takes five, and at most four parts: none of 323 files of other films came through.
 SURE, SURE_BY_SOUND, PARTS = 3, 5, 4
 STEP, JUMP = 300, 1.2   # a look at the sound every 30 seconds, and what another offset costs there
+DISK = (errno.ENOSPC, errno.EDQUOT, errno.EROFS, errno.EIO, errno.ENODEV, errno.ESTALE)     # not about one file
 FFSUBSYNC = 'import sys; from ffsubsync import main; sys.exit(main())'
 
 VIDEO = ('.mkv', '.mp4', '.m4v', '.avi', '.ts')
@@ -229,7 +232,7 @@ def loud(power):
 def bazarr_runs():
     try:
         return subprocess.run(['docker', 'exec', '--user', 'nobody', 'bazarr', 'true'], stdin=subprocess.DEVNULL,
-                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60).returncode == 0
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60, start_new_session=True).returncode == 0
     except (OSError, subprocess.SubprocessError):
         return False
 
@@ -414,7 +417,7 @@ def write_log(line):
 
 def replace(path, text, mode, like=None):
     """Writes a file whole or not at all."""
-    part = path + '.part'
+    part = os.path.dirname(path) + '/.subtitle-check.part'      # short: the name of a film may have all 255 bytes
     if os.path.lexists(part):
         os.remove(part)
     try:
@@ -452,7 +455,17 @@ def digest(path):
 
 
 def others_at_work():
-    """Whether an image is written or an update runs. Only looks: to take their lock, even for a moment, could turn them away."""
+    """Whether an image is written or an update runs. The watchdogs of host/cron.d/jelly-stack hold the same lock for a
+    moment every few minutes, so it counts only when it is held for a minute."""
+    for _ in range(12):
+        if not is_held():
+            return False
+        time.sleep(PAUSE)
+    return is_held()
+
+
+def is_held():
+    """Only looks: to take the lock of the others, even for a moment, could turn them away."""
     try:
         with open('/proc/locks') as f:
             held = {line.split()[5] for line in f if 'FLOCK' in line and '->' not in line}
@@ -846,6 +859,28 @@ class Job:
                      look=[int(moved[len(moved) * i // 6] / 10) for i in (1, 3, 5)])
         self.repairs['files'][file] = entry
         self.save_repairs()
+        try:
+            self.put(file, path, text, after, like)
+        except OSError as error:
+            if error.errno in DISK or digest(path) != entry['old']:
+                raise
+            # Something about this file alone. It is noted, so that it does not end every night for the others.
+            self.say('WARN', 'One subtitle file could not be written (%s) and stays as it was.' % type(error).__name__)
+            self.drop_old(file)
+            entry.update(result='failed', kept=False)
+            self.save_repairs()
+            return False
+        s = os.stat(path)
+        entry.update(result='done', marks=dict(marks, **{lang: [s.st_size, int(s.st_mtime)]}))
+        self.repairs['last'].append(file)
+        self.save_repairs()
+        state = self.state[name]
+        state['wrong'] = [w for w in state['wrong'] if w != lang]
+        self.save()
+        return True
+
+    def put(self, file, path, text, after, like):
+        """Keeps the old file, then puts the new one in its place."""
         owner = os.stat('%s/%s' % (MEDIA, FOLDERS[0]))
         folder = MEDIA
         for part in os.path.dirname(KEPT()[len(MEDIA) + 1:] + file).split('/'):
@@ -856,14 +891,6 @@ class Job:
         mode = stat.S_IMODE(like.st_mode)
         replace(KEPT() + file, text, mode, like)
         replace(path, after, mode, like)
-        s = os.stat(path)
-        entry.update(result='done', marks=dict(marks, **{lang: [s.st_size, int(s.st_mtime)]}))
-        self.repairs['last'].append(file)
-        self.save_repairs()
-        state = self.state[name]
-        state['wrong'] = [w for w in state['wrong'] if w != lang]
-        self.save()
-        return True
 
     def work(self, found, way, room, ends, series=None, after=lambda done: None):
         """Repairs up to ROOM files, until ENDS says why not to go on. With SERIES, one of each only. Gives how many."""
@@ -930,7 +957,8 @@ class Job:
                 return 'It is 22:45, and the nightly check needs the time.'
             if now() - began >= datetime.timedelta(minutes=TRIAL_MINUTES):
                 return 'The %d minutes are over.' % TRIAL_MINUTES
-            return 'An image is being written or an update runs.' if others_at_work() else ''
+            busy = others_at_work()
+            return self.stop or ('An image is being written or an update runs.' if busy else '')
 
         def interrupted(number, frame):
             self.stop = 'You ended it.'

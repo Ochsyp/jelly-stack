@@ -72,7 +72,8 @@ flowchart TD
 Bazarr does not notice a repair and does not have to: the name of the file stays.
 
 **What it cannot do:** where music covers the speech for long, nothing is sure and nothing is repaired.
-Near a cut, single lines can stay off by some seconds.
+Near a cut, single lines can stay off by some seconds. The sound alone cannot repair a file made for another
+speed.
 
 ## Switching it on
 
