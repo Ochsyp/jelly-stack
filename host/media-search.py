@@ -496,23 +496,29 @@ class Job:
     def clear_still(self, queues, works):
         """Count how long each download has received nothing, and remove those that have waited too long."""
         module, clients = pictures(), {}
-        try:
-            for app in queues:
+        for app in queues:
+            try:
                 clients[app] = module.Client(app)
-            if not clients:
-                return
-            client = next(iter(clients.values()))
+            except (module.AppDown, module.CannotRead, AttributeError, TypeError, ValueError):
+                self.say('WARN', '%s gives no login for qBittorrent that works, so its downloads are not counted.' % NAME[app])
+        if not clients:
+            return
+        client = next(iter(clients.values()))
+        try:
             line, torrents = json.loads(client.send('transfer/info')[0]), client.get('info')
-            alive = self.traffic(line['dl_info_data']) and line['connection_status'] != 'disconnected'
-            due = self.count(torrents, {c.category: app for app, c in clients.items()}, bool(works) and alive and not downloads_paused())
+            alive = self.traffic(line['dl_info_data'])
+            held = ('no source works' if not works else 'the downloads are paused' if downloads_paused() else
+                    'qBittorrent has no connection' if line['connection_status'] == 'disconnected' else '' if alive else
+                    'qBittorrent has received nothing at all for %d hours' % NOTHING_ARRIVES)
+            due = self.count(torrents, {c.category: app for app, c in clients.items()}, not held)
         except (module.AppDown, module.CannotRead, KeyError, TypeError, ValueError):
             self.say('WARN', 'qBittorrent did not answer as expected; the next run counts on.')
             return
         self.save()
         ready = [h for h in due if self.may_go(h, queues) and self.reachable(self.state['stalled'][h]['app'], lambda a, h=h: self.grabbed(a, h))]
         if self.look:
-            self.show(torrents, due, ready)
-        if not works or not alive or downloads_paused():
+            self.show(torrents, due, ready, held)
+        if held:
             return
         room = MAX_STILL - sum(x.startswith(self.today) for x in self.state['cleared'])
         if self.live and self.stalled:
@@ -589,14 +595,15 @@ class Job:
         self.say('INFO', 'Removed a download in %s that received nothing for %d days, and blocked that release. %d %% of it was there. %d of %d today.' % (
             app.name, STILL_DAYS, int(t['progress'] * 100), sum(x.startswith(self.today) for x in self.state['cleared']), MAX_STILL))
 
-    def show(self, torrents, due, ready):
+    def show(self, torrents, due, ready, held):
         """What has waited for a day or more, by number: the day it was added finds it in qBittorrent's list."""
         progress = {t['hash']: t['progress'] for t in torrents}
         rows = sorted((x for x in self.state['stalled'].items() if x[1]['hours'] >= 24 and x[0] in progress), key=lambda x: -x[1]['hours'])
-        print('%d downloads have received nothing for a day or more.%s' % (len(rows), '' if self.stalled else ' Removing them is not switched on.'))
+        print('%d downloads have received nothing for a day or more.%s%s' % (
+            len(rows), '' if self.stalled else ' Removing them is not switched on.', ' None goes now: %s.' % held if held else ''))
         for n, (h, x) in enumerate(rows, 1):
             what = ''
-            if h in due:
+            if h in due and not (held and h in ready):
                 what = ': it would go, %d a day' % MAX_STILL if h in ready else ': it stays, because its app cannot block it or the picture check started it'
             print('  %d. %s, added %s, %d %% there, %d of %d days without data%s' % (
                 n, NAME[x['app']], datetime.date.fromtimestamp(x['added']), int(progress[h] * 100), min(STILL_DAYS, x['hours'] // 24), STILL_DAYS, what))

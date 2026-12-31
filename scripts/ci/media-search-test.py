@@ -865,7 +865,6 @@ def still(n, app='sonarr', state='stalledDL', items=1, queue=True, grab=True, **
     """A download that has begun and stands still: in qBittorrent, in the app's queue and in its history."""
     world.torrents['d%d' % n] = dict({'hash': 'd%d' % n, 'name': TITLE, 'state': state, 'category': CATEGORY[app], 'tags': '', 'downloaded': 5 * GB,
                                       'time_active': 1000,      # as the real one: it does not move while nothing happens
-                                     
                                       'progress': .375, 'amount_left': 8 * GB, 'added_on': 1790000000 + n}, **more)
     if queue:
         world.queue[app] += entry(app, n, items=items)
@@ -1076,6 +1075,29 @@ for what, change in (('Sonarr is down', lambda: world.down.add('sonarr')), ('qBi
     world.down.clear()
     run()
     check('%s: the next run removes it' % what, 'D1' in gone(), (gone(), run.log))
+
+stands()
+still(1)
+still(2, 'radarr')
+aged(1, 2)
+db = sqlite3.connect(SCRATCH / 'srv/jelly-stack/radarr/radarr.db')
+db.execute('update DownloadClients set Enable = 0')
+db.commit()
+db.close()
+run()
+check('an app without qBittorrent: the other one goes on, and its own count is kept', gone() == ['D1'] and counted(2) == 336, (gone(), run.log))
+check('and the log names it', 'Radarr gives no login for qBittorrent' in run.log and '[ERROR]' not in run.log, run.log)
+
+for what, change in (('no source works', lambda: (world.paused.update(prowlarr={1, 2, 3}), world.dead.update({1, 2, 3}))), ('the downloads are paused', lambda: guard('{"paused": "a disk is full"}')),
+                     ('qBittorrent has no connection', lambda: setattr(world, 'line', 'disconnected'))):
+    stands()
+    still(1)
+    aged(1)
+    change()
+    run()
+    check('%s: nothing goes' % what, gone() == [], gone())
+    run('--look')
+    check('%s: --look says why' % what, 'None goes now: ' + what in run.out and 'it would go' not in run.out, run.out)
 
 # The switches.
 stands(on=False)
