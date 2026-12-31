@@ -21,6 +21,7 @@ SCRIPT, LIST = ROOT / 'host/app-settings.py', ROOT / 'host/app-settings.json'
 SCRATCH = pathlib.Path(tempfile.mkdtemp())
 SRV, JELLYFIN = SCRATCH / 'srv', SCRATCH / 'srv/jellyfin-config'
 PRIVATE = 'planted'                     # in every made-up private value, and in no output
+NETWORK = next(x.split()[3] for x in (ROOT / 'squid/squid.conf').read_text().splitlines() if x.startswith('acl localnet src '))
 failures = 0
 
 
@@ -162,7 +163,7 @@ def bazarr():
         out += s + ':\n' + ''.join('  %s: %s\n' % (k, {True: 'true', False: 'false'}.get(v, v) if isinstance(v, bool) else v) for k, v in rows.items())
         if s == 'general':
             out += '  enabled_providers:\n' + ('  - %s\n' % PRIVATE) * want['providers:sites'] + '  - embeddedsubtitles\n'
-            out += '  allowed_hosts:\n  - %s\n' % PRIVATE + '  trusted_proxy:\n  - 192.0.2.0/24\n'
+            out += '  allowed_hosts:\n  - %s\n' % PRIVATE + '  trusted_proxy:\n  - %s\n' % NETWORK
     (SRV / 'bazarr/config/config.yaml').write_text(out)
     db = sqlite3.connect(SRV / 'bazarr/db/bazarr.db')
     table(db, 'table_languages_profiles', [{'profileId': 1, 'name': PRIVATE, 'items': json.dumps([{'language': x} for x in want['profile:languages']])}])
@@ -376,9 +377,10 @@ for what, name, do in (
         ('one account of Jellyfin is never locked', 'lock:tries', lambda: sql('jellyfin', 'update Users set LoginAttemptsBeforeLockout = -1 where Id = 2')),
         ("Jellyfin's administrator can be locked out", 'lock:administrator', lambda: sql('jellyfin', 'update Users set LoginAttemptsBeforeLockout = 10 where Id = 0')),
         ('Jellyfin has one more plugin source', 'sources:count', lambda: edit(JELLYFIN / 'config/system.xml', '<PluginRepositories>', '<PluginRepositories><RepositoryInfo></RepositoryInfo>')),
-        ('Bazarr trusts the whole internet', 'proxy:inside', lambda: edit(YAML, '192.0.2.0/24', '0.0.0.0/0')),
-        ('Bazarr trusts nobody', 'proxy:inside', lambda: edit(YAML, '  trusted_proxy:\n  - 192.0.2.0/24\n', '  trusted_proxy: []\n')),
-        ('Bazarr trusts one more network', 'proxy:inside', lambda: edit(YAML, '  - 192.0.2.0/24\n', '  - 192.0.2.0/24\n  - 198.51.100.0/24\n')),
+        ('Bazarr trusts the whole internet', 'proxy:own_network', lambda: edit(YAML, NETWORK, '0.0.0.0/0')),
+        ('Bazarr trusts nobody', 'proxy:own_network', lambda: edit(YAML, '  trusted_proxy:\n  - %s\n' % NETWORK, '  trusted_proxy: []\n')),
+        ('Bazarr trusts one more network', 'proxy:own_network', lambda: edit(YAML, '  - %s\n' % NETWORK, '  - %s\n  - 192.0.2.0/24\n' % NETWORK)),
+        ('Bazarr trusts another private network', 'proxy:own_network', lambda: edit(YAML, NETWORK, '192.0.2.0/24')),
         ('qBittorrent reserves space', 'conf:Session\\Preallocation', lambda: edit(CONF, 'Session\\Preallocation=false', 'Session\\Preallocation=true')),
         ('one plugin does not update itself', 'plugins:self_update', lambda: edit(JELLYFIN / ('plugins/%s_3/meta.json' % PRIVATE), 'true', 'false')),
         ('one plugin does not run', 'plugins:active', lambda: edit(JELLYFIN / ('plugins/%s_3/meta.json' % PRIVATE), 'Active', 'Malfunctioned')),

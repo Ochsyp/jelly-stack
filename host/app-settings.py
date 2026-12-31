@@ -214,13 +214,13 @@ def jackett(srv, app, names):
     return {n: one(n) for n in names}
 
 
-def inside(network):
-    """Whether this is one network inside the host, and not half the internet."""
+def own_network(text):
+    """Whether this is the stack's internal network, whose fixed range squid.conf names too."""
+    ranges = re.findall(r'^acl localnet src (\S+)', (ROOT / 'squid/squid.conf').read_text(), re.M)
     try:
-        n = ipaddress.ip_network(network)
+        return [ipaddress.ip_network(text)] == [ipaddress.ip_network(r) for r in ranges]
     except ValueError:
         return False
-    return n.is_private and n.prefixlen >= 16
 
 
 def bazarr(srv, app, names):
@@ -251,8 +251,8 @@ def bazarr(srv, app, names):
             return values.get(what)
         if kind == 'providers':
             return {'sites': len([s for s in sites if s != 'embeddedsubtitles']), 'inside': 'embeddedsubtitles' in sites, 'machine_made': machine}[what]
-        if name == 'proxy:inside':      # the address itself is never shown
-            return len(proxies) == 1 and inside(proxies[0])
+        if name == 'proxy:own_network':  # the address itself is never shown
+            return len(proxies) == 1 and own_network(proxies[0])
         if name == 'profile:languages':
             return [i['language'] for i in json.loads(profiles[0]['items'])]
         if name == 'profile:others':

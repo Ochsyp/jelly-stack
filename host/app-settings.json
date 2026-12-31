@@ -260,7 +260,7 @@
       {"read": "providers:inside", "is": true, "page": "| Sites | 5, and the tracks inside the film |"},
       {"read": "providers:machine_made", "is": 3, "page": "the sites that mark machine-made files may deliver them", "in_words": true},
       {"read": "yaml:auth.type", "is": "form", "page": "Bazarr asks for a login."},
-      {"read": "proxy:inside", "is": true, "page": "**Its trusted proxy is the stack's own network.**"}
+      {"read": "proxy:own_network", "is": true, "page": "**Its trusted proxy is the stack's own network.**"}
     ]
   },
   "tdarr": {
