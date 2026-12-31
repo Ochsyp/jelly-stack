@@ -26,13 +26,31 @@ const misses = (film, set) => {
   return out;
 };
 
+const VIDEO = /\.(3gp|asf|avi|divx|flv|iso|m2ts|m4v|mkv|mov|mp4|mpe?g|mts|ogm|ogv|ts|vob|webm|wmv)$/i;
+const SUBTITLE = /\.(srt|ass|ssa|sub|idx|vtt|smi|sup|mks)$/i;
+// What may stand behind the language in the name of a subtitle file.
+const EXTRA = /^(\d+|cc|commentary|default|forced|foreign|full|hans|hant|hoh|sdh|signs|songs|sub|subs|subtitles?|track)$/i;
+
 // A subtitle file beside the film in a language nobody wants: Film.fr.srt, Film.1.spa.forced.srt. Without a mark it stays.
 // ".en.hi" is English for the hard of hearing, ".hi" alone is Hindi.
+// Only the last words count, because a title has words that are languages too: "Film.The.Italian.Job.srt" stays.
 const isOther = (name, stem, wanted) => {
   if (wanted.includes('all')) return false;
-  const words = path.parse(name).name.slice(stem.length).split(/[. ()[\]]+/).map((w) => w.split(/[-_]/)[0]);
-  const found = words.filter((w) => w && isLanguage(w)).map(languageCode).filter((l) => l !== 'und');
+  const found = [];
+  for (const part of path.parse(name).name.slice(stem.length).split('.').reverse()) {
+    const words = part.split(/[ ()[\]]+/).map((w) => w.split(/[-_]/)[0]).filter(Boolean);
+    if (words.length && !isLanguage(words[0]) && !EXTRA.test(words[0])) break;
+    found.push(...words.filter(isLanguage).map(languageCode).filter((l) => l !== 'und'));
+  }
   return found.length > 0 && !found.some((l) => wanted.includes(l));
 };
 
-module.exports = { misses, isOther };
+// The subtitle files of a film that go. "Film.No.2.srt" begins like "Film.mkv", but it belongs to "Film.No.2.mkv" if that is there too.
+const dropped = (film, names, wanted) => {
+  const { name: stem } = path.parse(film);
+  const longer = names.filter((n) => VIDEO.test(n)).map((n) => path.parse(n).name.toLowerCase()).filter((n) => n.startsWith(`${stem.toLowerCase()}.`));
+  return names.filter((n) => SUBTITLE.test(n) && n.startsWith(`${stem}.`)
+    && !longer.some((l) => n.toLowerCase().startsWith(`${l}.`)) && isOther(n, stem, wanted));
+};
+
+module.exports = { SUBTITLE, misses, isOther, dropped };

@@ -44,7 +44,7 @@ const input = (s) => ({
   tooltip: [s.tip, s.look ? '' : `Library variable: ${s.name}`].filter(Boolean).join('. '),
 });
 const base = (name, description, colour, icon, inputs, outputs) => ({
-  name, description, style: { borderColor: colour }, tags: 'jelly', isStartPlugin: false, pType: '', requiresVersion: '2.11.01', sidebarPosition: -1, icon, inputs,
+  name, description, style: { borderColor: colour }, tags: 'jelly-stack', isStartPlugin: false, pType: '', requiresVersion: '2.11.01', sidebarPosition: -1, icon, inputs,
   outputs: outputs.map((tooltip, i) => ({ number: i + 1, tooltip })),
 });
 const one = ['Go on'];
@@ -64,7 +64,8 @@ const BLOCKS = {
   back: ['Put subtitles back', 'green', one, 'Tells Sonarr or Radarr, puts the subtitle files back, sets the date'],
   again: ['Is there another way?', 'orange', ['Try again', 'Give up', 'Too large, leave it alone'], 'Looks at where it failed and chooses what comes next'],
 };
-const pluginName = (key) => `jelly${key[0].toUpperCase()}${key.slice(1)}`;
+// Other names than any flow of your own has: Tdarr finds a block by its name alone, whatever folder it is in.
+const pluginName = (key) => `jellyStack${key[0].toUpperCase()}${key.slice(1)}`;
 const save = (key, text) => { const d = join(out, 'blocks', pluginName(key), '1.0.0'); mkdirSync(d, { recursive: true }); writeFileSync(join(d, 'index.js'), text); };
 for (const [form, name] of Object.entries(FORMS)) {
   save(form, bundle(['languages', 'settings'], base(name, 'A library variable with the same name wins over the value here', 'green', 'faGear', SETTINGS.filter((s) => s.form === form).map(input), one),
@@ -77,7 +78,7 @@ for (const [key, [name, colour, outputs, text]] of Object.entries(BLOCKS)) {
 // The two flows.
 const own = { ...FORMS, ...BLOCKS };
 // How high Tdarr's editor draws each comment, so that it ends just above its block. Read again in the editor when a text changes.
-const H = { jellySettings_n_setPicture: 111, jellyConvert_n_measure: 51, jellyConvert_n_encoder: 96, jellyConvert_n_try: 51, jellyConvert_n_again: 186 };
+const H = { jellyStackSettings_n_setPicture: 111, jellyStackConvert_n_measure: 51, jellyStackConvert_n_encoder: 96, jellyStackConvert_n_try: 51, jellyStackConvert_n_again: 186 };
 const flow = (id, name, description) => {
   const f = { _id: id, name, description, tags: '', flowPlugins: [], flowEdges: [] };
   const put = (key, plugin, title, x, y, inputsDB = {}, version = '1.0.0') => f.flowPlugins.push({
@@ -91,19 +92,19 @@ const flow = (id, name, description) => {
 };
 const write = (f, n) => writeFileSync(join(out, n), `${JSON.stringify(f, null, 1)}\n`);
 
-const s = flow('jellySettings', '1 - Settings', 'The values. Change only this flow');
+const s = flow('jellyStackSettings', '1 - Settings', 'The values. Change only this flow');
 const forms = Object.keys(FORMS);
 const signs = { setPicture: 'Settings - Picture 🎯', setQuality: 'Settings - Quality 🎯', setEncoder: 'Settings - Encoder 🎯', setSound: 'Settings - Sound 🎯', setSubtitles: 'Settings - Subtitles & file 🎯', setSaving: 'Settings - Checks & saving 🎯' };
 s.put('in', 'inputFile', 'The film to work on 📁', 0, 0, { fileAccessChecks: 'true' });
 s.put('bad', 'failFlow', "Can't read the file 🚨", 190, 60, { reason: 'The file cannot be read' });
 forms.forEach((k, i) => s.put(k, k, signs[k], 0, 130 + i * 62, Object.fromEntries(SETTINGS.filter((x) => x.form === k && !x.late).map((x) => [x.name, x.value]))));
-s.put('go', 'goToFlow', 'Go to Flow 2 Convert ➡️', 0, 130 + 6 * 62, { flowId: 'jellyConvert', pluginId: 'jellyConvert_start' }, '2.0.0');
+s.put('go', 'goToFlow', 'Go to Flow 2 Convert ➡️', 0, 130 + 6 * 62, { flowId: 'jellyStackConvert', pluginId: 'jellyStackConvert_start' }, '2.0.0');
 s.chain('in', ...forms, 'go');
 s.line('in', 'bad', 'err1');
 s.note('setPicture', -190, 'ℹ️ Double-click a block to change its values.\n\nA library variable with the same name wins, for example\nquality_nvidia_h264 = 23');
 write(s.f, '1-settings.json');
 
-const w = flow('jellyConvert', '2 - Convert', 'The work. The values are in 1 - Settings');
+const w = flow('jellyStackConvert', '2 - Convert', 'The work. The values are in 1 - Settings');
 const [A, B, C] = [0, 560, 1120];
 const fromUser = (name) => `{{{args.variables.user.${name}}}}`;
 // 1 Look and decide
@@ -152,7 +153,7 @@ w.line('check', 'move', '2'); w.chain('move', 'wait', 'test'); w.line('test', 'k
 w.put('error', 'onFlowError', 'When anything above fails 🚨', B, 600);
 w.put('reset', 'resetFlowError', 'Reset the error ⚠️', B, 662);
 w.put('again', 'again', 'Is there another way? 🔍', B, 724);
-w.put('jump', 'goToFlow', 'Go back to 2 Convert ➡️', B - 165, 792, { flowId: 'jellyConvert', pluginId: 'jellyConvert_convert' }, '2.0.0');
+w.put('jump', 'goToFlow', 'Go back to 2 Convert ➡️', B - 165, 792, { flowId: 'jellyStackConvert', pluginId: 'jellyStackConvert_convert' }, '2.0.0');
 w.put('fail', 'failFlow', 'Give up, the original stays 🚨🚨', B, 792, { reason: fromUser('fail_reason') });
 w.put('big', 'comment', 'Too large, and you chose to leave the original alone ✅', B + 165, 792);
 w.chain('error', 'reset', 'again', 'jump'); w.line('again', 'fail', '2'); w.line('again', 'big', '3');

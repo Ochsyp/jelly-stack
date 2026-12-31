@@ -237,7 +237,6 @@ const collect = (form, args) => {
   const user = args.variables.user || {};
   args.variables.user = user;
   Object.entries(RENAMED).filter(([, now]) => list.some((s) => s.name === now && s.form === form)).forEach(([old, now]) => {
-    if (old in (args.inputs || {})) throw new Error('The flows in Tdarr are older than its blocks. Import both flows again. The film stays as it is');
     [[library, 'library'], [shared, 'global']].filter(([from]) => old in from).forEach(([, kind]) => {
       throw new Error(`The ${kind} variable "${old}" has the name "${now}" now. Rename it, or delete it. The film stays as it is`);
     });

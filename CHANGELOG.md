@@ -33,17 +33,17 @@ sudo /srv/jelly-stack/host/download-guard.py --on
 **Before a `--rollback` to a release without the guard,** run `download-guard.py --off`.
 Otherwise the downloads it has paused stay paused.
 
-**The Tdarr flow needs two steps of yours,** because Tdarr keeps its flows and variables in its own
-database:
+**The new Tdarr flow waits for you.** Until then nothing changes: a flow you use already has its own
+blocks and goes on. To change over, whenever you like:
 
-1. Before the install, stop the conversions, and set the variables of
-   [docs/apps/tdarr.md](docs/apps/tdarr.md#setting-it-up-again) in each library. The flow's own
-   defaults are English only.
-2. After it, import both files again and let the conversions go on
+1. Set the variables of [docs/apps/tdarr.md](docs/apps/tdarr.md#setting-it-up-again) in each
+   library. The flow's own defaults are English only.
+2. If flows of yours are called `1 - Settings` or `2 - Convert`, rename them to tell them apart.
+3. Import both files and choose the new `1 - Settings` in each library
    ([docs/apps/tdarr-flow.md](docs/apps/tdarr-flow.md#bring-it-into-tdarr)).
 
-A film never gets lost on the way: with the old flows the job stops, and the original stays. After a
-`--rollback`, import the old flows again.
+**Before a `--rollback` after that,** choose your earlier flow again in each library. The new one
+has no blocks then: each film fails before it begins, and the original stays.
 
 ### Added
 

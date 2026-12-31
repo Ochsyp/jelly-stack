@@ -176,11 +176,11 @@ expect_equal "host/media-search.py qbittorrent port" \
 FLOW_MARK="$(sed -n "s/^const MARK = '\(.*\), version [0-9]*'.*/\1/p" tdarr-flow/src/film.js)"
 expect_equal "host/picture-check.py mark of the Tdarr flow" \
   "$(sed -n "s/^MARK = '\(.*\)'\$/\1/p" host/picture-check.py)" "$FLOW_MARK"
-# Tdarr's nodes fetch the blocks from the server, so one service mounts them, read-only, and in the
-# folder whose name the flows know.
+# Tdarr's nodes fetch the blocks from the server, so one service mounts them, read-only, and in a
+# folder of their own, so that no local block of the host is hidden.
 expect_equal "docker-compose.yml: the one mount of the Tdarr flow's blocks" \
   "$(awk '/^  [a-z-]+:$/ { service = $1 } /tdarr-flow/ && /^ +- / { print service, $2 }' docker-compose.yml)" \
-  'tdarr: ${DOCKERCONFDIR}/tdarr-flow/blocks:/app/server/Tdarr/Plugins/FlowPlugins/LocalFlowPlugins/jelly:ro'
+  'tdarr: ${DOCKERCONFDIR}/tdarr-flow/blocks:/app/server/Tdarr/Plugins/FlowPlugins/LocalFlowPlugins/jelly-stack:ro'
 
 # -------------------------------------------------------
 # What cron and systemd run, and where their logs go. Each check first runs on built-in bad

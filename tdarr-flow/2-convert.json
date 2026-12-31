@@ -1,5 +1,5 @@
 {
- "_id": "jellyConvert",
+ "_id": "jellyStackConvert",
  "name": "2 - Convert",
  "description": "The work. The values are in 1 - Settings",
  "tags": "",
@@ -11,7 +11,7 @@
    "version": "1.0.0",
    "inputsDB": {},
    "fpEnabled": true,
-   "id": "jellyConvert_start",
+   "id": "jellyStackConvert_start",
    "position": {
     "x": 0,
     "y": 0
@@ -24,7 +24,7 @@
    "version": "1.0.0",
    "inputsDB": {},
    "fpEnabled": true,
-   "id": "jellyConvert_own1",
+   "id": "jellyStackConvert_own1",
    "position": {
     "x": 0,
     "y": 60
@@ -33,11 +33,11 @@
   {
    "name": "Look at the film 🔍",
    "sourceRepo": "Local",
-   "pluginName": "jellyLook",
+   "pluginName": "jellyStackLook",
    "version": "1.0.0",
    "inputsDB": {},
    "fpEnabled": true,
-   "id": "jellyConvert_look",
+   "id": "jellyStackConvert_look",
    "position": {
     "x": 0,
     "y": 136
@@ -50,7 +50,7 @@
    "version": "1.0.0",
    "inputsDB": {},
    "fpEnabled": true,
-   "id": "jellyConvert_same",
+   "id": "jellyStackConvert_same",
    "position": {
     "x": 145,
     "y": 204
@@ -59,11 +59,11 @@
   {
    "name": "Choose the tracks 🧮",
    "sourceRepo": "Local",
-   "pluginName": "jellyTracks",
+   "pluginName": "jellyStackTracks",
    "version": "1.0.0",
    "inputsDB": {},
    "fpEnabled": true,
-   "id": "jellyConvert_tracks",
+   "id": "jellyStackConvert_tracks",
    "position": {
     "x": -25,
     "y": 204
@@ -72,11 +72,11 @@
   {
    "name": "Read the film once ⏳",
    "sourceRepo": "Local",
-   "pluginName": "jellyMeasure",
+   "pluginName": "jellyStackMeasure",
    "version": "1.0.0",
    "inputsDB": {},
    "fpEnabled": true,
-   "id": "jellyConvert_measure",
+   "id": "jellyStackConvert_measure",
    "position": {
     "x": -25,
     "y": 266
@@ -85,11 +85,11 @@
   {
    "name": "Plan the sound 🧮",
    "sourceRepo": "Local",
-   "pluginName": "jellySound",
+   "pluginName": "jellyStackSound",
    "version": "1.0.0",
    "inputsDB": {},
    "fpEnabled": true,
-   "id": "jellyConvert_sound",
+   "id": "jellyStackConvert_sound",
    "position": {
     "x": -25,
     "y": 328
@@ -98,11 +98,11 @@
   {
    "name": "Plan the subtitles 🧮",
    "sourceRepo": "Local",
-   "pluginName": "jellySubtitles",
+   "pluginName": "jellyStackSubtitles",
    "version": "1.0.0",
    "inputsDB": {},
    "fpEnabled": true,
-   "id": "jellyConvert_subtitles",
+   "id": "jellyStackConvert_subtitles",
    "position": {
     "x": -25,
     "y": 390
@@ -111,11 +111,11 @@
   {
    "name": "Plan the picture: anything to do? 🔍",
    "sourceRepo": "Local",
-   "pluginName": "jellyPicture",
+   "pluginName": "jellyStackPicture",
    "version": "1.0.0",
    "inputsDB": {},
    "fpEnabled": true,
-   "id": "jellyConvert_picture",
+   "id": "jellyStackConvert_picture",
    "position": {
     "x": -25,
     "y": 452
@@ -128,7 +128,7 @@
    "version": "1.0.0",
    "inputsDB": {},
    "fpEnabled": true,
-   "id": "jellyConvert_fine",
+   "id": "jellyStackConvert_fine",
    "position": {
     "x": -125,
     "y": 528
@@ -141,7 +141,7 @@
    "version": "1.0.0",
    "inputsDB": {},
    "fpEnabled": true,
-   "id": "jellyConvert_n_measure",
+   "id": "jellyStackConvert_n_measure",
    "position": {
     "x": -195,
     "y": 171
@@ -154,7 +154,7 @@
    "version": "1.0.0",
    "inputsDB": {},
    "fpEnabled": true,
-   "id": "jellyConvert_convert",
+   "id": "jellyStackConvert_convert",
    "position": {
     "x": 560,
     "y": 0
@@ -163,11 +163,11 @@
   {
    "name": "Choose the encoder 🔍",
    "sourceRepo": "Local",
-   "pluginName": "jellyEncoder",
+   "pluginName": "jellyStackEncoder",
    "version": "1.0.0",
    "inputsDB": {},
    "fpEnabled": true,
-   "id": "jellyConvert_encoder",
+   "id": "jellyStackConvert_encoder",
    "position": {
     "x": 560,
     "y": 60
@@ -186,7 +186,7 @@
     "checkDelaySeconds": "{{{args.variables.user.watch_wait}}}"
    },
    "fpEnabled": true,
-   "id": "jellyConvert_watch",
+   "id": "jellyStackConvert_watch",
    "position": {
     "x": 560,
     "y": 122
@@ -199,7 +199,7 @@
    "version": "1.0.0",
    "inputsDB": {},
    "fpEnabled": true,
-   "id": "jellyConvert_begin",
+   "id": "jellyStackConvert_begin",
    "position": {
     "x": 560,
     "y": 184
@@ -208,11 +208,11 @@
   {
    "name": "Write the command 📼",
    "sourceRepo": "Local",
-   "pluginName": "jellyCommand",
+   "pluginName": "jellyStackCommand",
    "version": "1.0.0",
    "inputsDB": {},
    "fpEnabled": true,
-   "id": "jellyConvert_command",
+   "id": "jellyStackConvert_command",
    "position": {
     "x": 560,
     "y": 260
@@ -221,11 +221,11 @@
   {
    "name": "Try a few seconds first 🔍",
    "sourceRepo": "Local",
-   "pluginName": "jellyTry",
+   "pluginName": "jellyStackTry",
    "version": "1.0.0",
    "inputsDB": {},
    "fpEnabled": true,
-   "id": "jellyConvert_try",
+   "id": "jellyStackConvert_try",
    "position": {
     "x": 560,
     "y": 336
@@ -238,7 +238,7 @@
    "version": "1.0.0",
    "inputsDB": {},
    "fpEnabled": true,
-   "id": "jellyConvert_run",
+   "id": "jellyStackConvert_run",
    "position": {
     "x": 560,
     "y": 398
@@ -251,7 +251,7 @@
    "version": "1.0.0",
    "inputsDB": {},
    "fpEnabled": true,
-   "id": "jellyConvert_own2",
+   "id": "jellyStackConvert_own2",
    "position": {
     "x": 560,
     "y": 474
@@ -264,7 +264,7 @@
    "version": "1.0.0",
    "inputsDB": {},
    "fpEnabled": true,
-   "id": "jellyConvert_n_encoder",
+   "id": "jellyStackConvert_n_encoder",
    "position": {
     "x": 750,
     "y": -80
@@ -277,7 +277,7 @@
    "version": "1.0.0",
    "inputsDB": {},
    "fpEnabled": true,
-   "id": "jellyConvert_n_try",
+   "id": "jellyStackConvert_n_try",
    "position": {
     "x": 390,
     "y": 241
@@ -290,7 +290,7 @@
    "version": "1.0.0",
    "inputsDB": {},
    "fpEnabled": true,
-   "id": "jellyConvert_save",
+   "id": "jellyStackConvert_save",
    "position": {
     "x": 1120,
     "y": 0
@@ -299,11 +299,11 @@
   {
    "name": "Check the result 🔍",
    "sourceRepo": "Local",
-   "pluginName": "jellyCheck",
+   "pluginName": "jellyStackCheck",
    "version": "1.0.0",
    "inputsDB": {},
    "fpEnabled": true,
-   "id": "jellyConvert_check",
+   "id": "jellyStackConvert_check",
    "position": {
     "x": 1120,
     "y": 60
@@ -319,7 +319,7 @@
     "keepRelativePath": "false"
    },
    "fpEnabled": true,
-   "id": "jellyConvert_move",
+   "id": "jellyStackConvert_move",
    "position": {
     "x": 1265,
     "y": 128
@@ -332,7 +332,7 @@
    "version": "1.0.0",
    "inputsDB": {},
    "fpEnabled": true,
-   "id": "jellyConvert_wait",
+   "id": "jellyStackConvert_wait",
    "position": {
     "x": 1265,
     "y": 190
@@ -349,7 +349,7 @@
     "value": "false"
    },
    "fpEnabled": true,
-   "id": "jellyConvert_test",
+   "id": "jellyStackConvert_test",
    "position": {
     "x": 1095,
     "y": 272
@@ -366,7 +366,7 @@
     "makeWorkingFile": "false"
    },
    "fpEnabled": true,
-   "id": "jellyConvert_keep",
+   "id": "jellyStackConvert_keep",
    "position": {
     "x": 1240,
     "y": 340
@@ -382,7 +382,7 @@
     "customPath": ""
    },
    "fpEnabled": true,
-   "id": "jellyConvert_hand",
+   "id": "jellyStackConvert_hand",
    "position": {
     "x": 1240,
     "y": 408
@@ -391,11 +391,11 @@
   {
    "name": "Set subtitles aside 🧮",
    "sourceRepo": "Local",
-   "pluginName": "jellyAside",
+   "pluginName": "jellyStackAside",
    "version": "1.0.0",
    "inputsDB": {},
    "fpEnabled": true,
-   "id": "jellyConvert_aside",
+   "id": "jellyStackConvert_aside",
    "position": {
     "x": 1070,
     "y": 340
@@ -404,11 +404,11 @@
   {
    "name": "Put the new film in its place 💾",
    "sourceRepo": "Local",
-   "pluginName": "jellyReplace",
+   "pluginName": "jellyStackReplace",
    "version": "1.0.0",
    "inputsDB": {},
    "fpEnabled": true,
-   "id": "jellyConvert_replace",
+   "id": "jellyStackConvert_replace",
    "position": {
     "x": 1070,
     "y": 402
@@ -417,11 +417,11 @@
   {
    "name": "Put subtitles back, tell Sonarr or Radarr 🧮",
    "sourceRepo": "Local",
-   "pluginName": "jellyBack",
+   "pluginName": "jellyStackBack",
    "version": "1.0.0",
    "inputsDB": {},
    "fpEnabled": true,
-   "id": "jellyConvert_back",
+   "id": "jellyStackConvert_back",
    "position": {
     "x": 1070,
     "y": 464
@@ -434,7 +434,7 @@
    "version": "1.0.0",
    "inputsDB": {},
    "fpEnabled": true,
-   "id": "jellyConvert_done",
+   "id": "jellyStackConvert_done",
    "position": {
     "x": 1070,
     "y": 540
@@ -447,7 +447,7 @@
    "version": "1.0.0",
    "inputsDB": {},
    "fpEnabled": true,
-   "id": "jellyConvert_error",
+   "id": "jellyStackConvert_error",
    "position": {
     "x": 560,
     "y": 600
@@ -460,7 +460,7 @@
    "version": "1.0.0",
    "inputsDB": {},
    "fpEnabled": true,
-   "id": "jellyConvert_reset",
+   "id": "jellyStackConvert_reset",
    "position": {
     "x": 560,
     "y": 662
@@ -469,11 +469,11 @@
   {
    "name": "Is there another way? 🔍",
    "sourceRepo": "Local",
-   "pluginName": "jellyAgain",
+   "pluginName": "jellyStackAgain",
    "version": "1.0.0",
    "inputsDB": {},
    "fpEnabled": true,
-   "id": "jellyConvert_again",
+   "id": "jellyStackConvert_again",
    "position": {
     "x": 560,
     "y": 724
@@ -485,11 +485,11 @@
    "pluginName": "goToFlow",
    "version": "2.0.0",
    "inputsDB": {
-    "flowId": "jellyConvert",
-    "pluginId": "jellyConvert_convert"
+    "flowId": "jellyStackConvert",
+    "pluginId": "jellyStackConvert_convert"
    },
    "fpEnabled": true,
-   "id": "jellyConvert_jump",
+   "id": "jellyStackConvert_jump",
    "position": {
     "x": 395,
     "y": 792
@@ -504,7 +504,7 @@
     "reason": "{{{args.variables.user.fail_reason}}}"
    },
    "fpEnabled": true,
-   "id": "jellyConvert_fail",
+   "id": "jellyStackConvert_fail",
    "position": {
     "x": 560,
     "y": 792
@@ -517,7 +517,7 @@
    "version": "1.0.0",
    "inputsDB": {},
    "fpEnabled": true,
-   "id": "jellyConvert_big",
+   "id": "jellyStackConvert_big",
    "position": {
     "x": 725,
     "y": 792
@@ -530,7 +530,7 @@
    "version": "1.0.0",
    "inputsDB": {},
    "fpEnabled": true,
-   "id": "jellyConvert_n_again",
+   "id": "jellyStackConvert_n_again",
    "position": {
     "x": 390,
     "y": 494
@@ -539,344 +539,344 @@
  ],
  "flowEdges": [
   {
-   "source": "jellyConvert_start",
+   "source": "jellyStackConvert_start",
    "sourceHandle": "1",
-   "target": "jellyConvert_own1",
+   "target": "jellyStackConvert_own1",
    "targetHandle": null,
-   "id": "jellyConvert_start_1_own1",
+   "id": "jellyStackConvert_start_1_own1",
    "type": "smoothstep",
    "animated": true
   },
   {
-   "source": "jellyConvert_own1",
+   "source": "jellyStackConvert_own1",
    "sourceHandle": "1",
-   "target": "jellyConvert_look",
+   "target": "jellyStackConvert_look",
    "targetHandle": null,
-   "id": "jellyConvert_own1_1_look",
+   "id": "jellyStackConvert_own1_1_look",
    "type": "smoothstep",
    "animated": true
   },
   {
-   "source": "jellyConvert_look",
+   "source": "jellyStackConvert_look",
    "sourceHandle": "1",
-   "target": "jellyConvert_tracks",
+   "target": "jellyStackConvert_tracks",
    "targetHandle": null,
-   "id": "jellyConvert_look_1_tracks",
+   "id": "jellyStackConvert_look_1_tracks",
    "type": "smoothstep",
    "animated": true
   },
   {
-   "source": "jellyConvert_tracks",
+   "source": "jellyStackConvert_tracks",
    "sourceHandle": "1",
-   "target": "jellyConvert_measure",
+   "target": "jellyStackConvert_measure",
    "targetHandle": null,
-   "id": "jellyConvert_tracks_1_measure",
+   "id": "jellyStackConvert_tracks_1_measure",
    "type": "smoothstep",
    "animated": true
   },
   {
-   "source": "jellyConvert_measure",
+   "source": "jellyStackConvert_measure",
    "sourceHandle": "1",
-   "target": "jellyConvert_sound",
+   "target": "jellyStackConvert_sound",
    "targetHandle": null,
-   "id": "jellyConvert_measure_1_sound",
+   "id": "jellyStackConvert_measure_1_sound",
    "type": "smoothstep",
    "animated": true
   },
   {
-   "source": "jellyConvert_sound",
+   "source": "jellyStackConvert_sound",
    "sourceHandle": "1",
-   "target": "jellyConvert_subtitles",
+   "target": "jellyStackConvert_subtitles",
    "targetHandle": null,
-   "id": "jellyConvert_sound_1_subtitles",
+   "id": "jellyStackConvert_sound_1_subtitles",
    "type": "smoothstep",
    "animated": true
   },
   {
-   "source": "jellyConvert_subtitles",
+   "source": "jellyStackConvert_subtitles",
    "sourceHandle": "1",
-   "target": "jellyConvert_picture",
+   "target": "jellyStackConvert_picture",
    "targetHandle": null,
-   "id": "jellyConvert_subtitles_1_picture",
+   "id": "jellyStackConvert_subtitles_1_picture",
    "type": "smoothstep",
    "animated": true
   },
   {
-   "source": "jellyConvert_picture",
+   "source": "jellyStackConvert_picture",
    "sourceHandle": "1",
-   "target": "jellyConvert_fine",
+   "target": "jellyStackConvert_fine",
    "targetHandle": null,
-   "id": "jellyConvert_picture_1_fine",
+   "id": "jellyStackConvert_picture_1_fine",
    "type": "smoothstep",
    "animated": true
   },
   {
-   "source": "jellyConvert_look",
+   "source": "jellyStackConvert_look",
    "sourceHandle": "2",
-   "target": "jellyConvert_same",
+   "target": "jellyStackConvert_same",
    "targetHandle": null,
-   "id": "jellyConvert_look_2_same",
+   "id": "jellyStackConvert_look_2_same",
    "type": "smoothstep",
    "animated": true
   },
   {
-   "source": "jellyConvert_n_measure",
+   "source": "jellyStackConvert_n_measure",
    "sourceHandle": "1",
-   "target": "jellyConvert_measure",
+   "target": "jellyStackConvert_measure",
    "targetHandle": null,
-   "id": "jellyConvert_n_measure_1_measure",
+   "id": "jellyStackConvert_n_measure_1_measure",
    "type": "smoothstep",
    "animated": true
   },
   {
-   "source": "jellyConvert_picture",
+   "source": "jellyStackConvert_picture",
    "sourceHandle": "2",
-   "target": "jellyConvert_convert",
+   "target": "jellyStackConvert_convert",
    "targetHandle": null,
-   "id": "jellyConvert_picture_2_convert",
+   "id": "jellyStackConvert_picture_2_convert",
    "type": "smoothstep",
    "animated": true
   },
   {
-   "source": "jellyConvert_convert",
+   "source": "jellyStackConvert_convert",
    "sourceHandle": "1",
-   "target": "jellyConvert_encoder",
+   "target": "jellyStackConvert_encoder",
    "targetHandle": null,
-   "id": "jellyConvert_convert_1_encoder",
+   "id": "jellyStackConvert_convert_1_encoder",
    "type": "smoothstep",
    "animated": true
   },
   {
-   "source": "jellyConvert_encoder",
+   "source": "jellyStackConvert_encoder",
    "sourceHandle": "1",
-   "target": "jellyConvert_watch",
+   "target": "jellyStackConvert_watch",
    "targetHandle": null,
-   "id": "jellyConvert_encoder_1_watch",
+   "id": "jellyStackConvert_encoder_1_watch",
    "type": "smoothstep",
    "animated": true
   },
   {
-   "source": "jellyConvert_watch",
+   "source": "jellyStackConvert_watch",
    "sourceHandle": "1",
-   "target": "jellyConvert_begin",
+   "target": "jellyStackConvert_begin",
    "targetHandle": null,
-   "id": "jellyConvert_watch_1_begin",
+   "id": "jellyStackConvert_watch_1_begin",
    "type": "smoothstep",
    "animated": true
   },
   {
-   "source": "jellyConvert_begin",
+   "source": "jellyStackConvert_begin",
    "sourceHandle": "1",
-   "target": "jellyConvert_command",
+   "target": "jellyStackConvert_command",
    "targetHandle": null,
-   "id": "jellyConvert_begin_1_command",
+   "id": "jellyStackConvert_begin_1_command",
    "type": "smoothstep",
    "animated": true
   },
   {
-   "source": "jellyConvert_command",
+   "source": "jellyStackConvert_command",
    "sourceHandle": "1",
-   "target": "jellyConvert_try",
+   "target": "jellyStackConvert_try",
    "targetHandle": null,
-   "id": "jellyConvert_command_1_try",
+   "id": "jellyStackConvert_command_1_try",
    "type": "smoothstep",
    "animated": true
   },
   {
-   "source": "jellyConvert_try",
+   "source": "jellyStackConvert_try",
    "sourceHandle": "1",
-   "target": "jellyConvert_run",
+   "target": "jellyStackConvert_run",
    "targetHandle": null,
-   "id": "jellyConvert_try_1_run",
+   "id": "jellyStackConvert_try_1_run",
    "type": "smoothstep",
    "animated": true
   },
   {
-   "source": "jellyConvert_run",
+   "source": "jellyStackConvert_run",
    "sourceHandle": "1",
-   "target": "jellyConvert_own2",
+   "target": "jellyStackConvert_own2",
    "targetHandle": null,
-   "id": "jellyConvert_run_1_own2",
+   "id": "jellyStackConvert_run_1_own2",
    "type": "smoothstep",
    "animated": true
   },
   {
-   "source": "jellyConvert_n_encoder",
+   "source": "jellyStackConvert_n_encoder",
    "sourceHandle": "1",
-   "target": "jellyConvert_encoder",
+   "target": "jellyStackConvert_encoder",
    "targetHandle": null,
-   "id": "jellyConvert_n_encoder_1_encoder",
+   "id": "jellyStackConvert_n_encoder_1_encoder",
    "type": "smoothstep",
    "animated": true
   },
   {
-   "source": "jellyConvert_n_try",
+   "source": "jellyStackConvert_n_try",
    "sourceHandle": "1",
-   "target": "jellyConvert_try",
+   "target": "jellyStackConvert_try",
    "targetHandle": null,
-   "id": "jellyConvert_n_try_1_try",
+   "id": "jellyStackConvert_n_try_1_try",
    "type": "smoothstep",
    "animated": true
   },
   {
-   "source": "jellyConvert_own2",
+   "source": "jellyStackConvert_own2",
    "sourceHandle": "1",
-   "target": "jellyConvert_save",
+   "target": "jellyStackConvert_save",
    "targetHandle": null,
-   "id": "jellyConvert_own2_1_save",
+   "id": "jellyStackConvert_own2_1_save",
    "type": "smoothstep",
    "animated": true
   },
   {
-   "source": "jellyConvert_save",
+   "source": "jellyStackConvert_save",
    "sourceHandle": "1",
-   "target": "jellyConvert_check",
+   "target": "jellyStackConvert_check",
    "targetHandle": null,
-   "id": "jellyConvert_save_1_check",
+   "id": "jellyStackConvert_save_1_check",
    "type": "smoothstep",
    "animated": true
   },
   {
-   "source": "jellyConvert_check",
+   "source": "jellyStackConvert_check",
    "sourceHandle": "1",
-   "target": "jellyConvert_test",
+   "target": "jellyStackConvert_test",
    "targetHandle": null,
-   "id": "jellyConvert_check_1_test",
+   "id": "jellyStackConvert_check_1_test",
    "type": "smoothstep",
    "animated": true
   },
   {
-   "source": "jellyConvert_test",
+   "source": "jellyStackConvert_test",
    "sourceHandle": "1",
-   "target": "jellyConvert_aside",
+   "target": "jellyStackConvert_aside",
    "targetHandle": null,
-   "id": "jellyConvert_test_1_aside",
+   "id": "jellyStackConvert_test_1_aside",
    "type": "smoothstep",
    "animated": true
   },
   {
-   "source": "jellyConvert_aside",
+   "source": "jellyStackConvert_aside",
    "sourceHandle": "1",
-   "target": "jellyConvert_replace",
+   "target": "jellyStackConvert_replace",
    "targetHandle": null,
-   "id": "jellyConvert_aside_1_replace",
+   "id": "jellyStackConvert_aside_1_replace",
    "type": "smoothstep",
    "animated": true
   },
   {
-   "source": "jellyConvert_replace",
+   "source": "jellyStackConvert_replace",
    "sourceHandle": "1",
-   "target": "jellyConvert_back",
+   "target": "jellyStackConvert_back",
    "targetHandle": null,
-   "id": "jellyConvert_replace_1_back",
+   "id": "jellyStackConvert_replace_1_back",
    "type": "smoothstep",
    "animated": true
   },
   {
-   "source": "jellyConvert_back",
+   "source": "jellyStackConvert_back",
    "sourceHandle": "1",
-   "target": "jellyConvert_done",
+   "target": "jellyStackConvert_done",
    "targetHandle": null,
-   "id": "jellyConvert_back_1_done",
+   "id": "jellyStackConvert_back_1_done",
    "type": "smoothstep",
    "animated": true
   },
   {
-   "source": "jellyConvert_check",
+   "source": "jellyStackConvert_check",
    "sourceHandle": "2",
-   "target": "jellyConvert_move",
+   "target": "jellyStackConvert_move",
    "targetHandle": null,
-   "id": "jellyConvert_check_2_move",
+   "id": "jellyStackConvert_check_2_move",
    "type": "smoothstep",
    "animated": true
   },
   {
-   "source": "jellyConvert_move",
+   "source": "jellyStackConvert_move",
    "sourceHandle": "1",
-   "target": "jellyConvert_wait",
+   "target": "jellyStackConvert_wait",
    "targetHandle": null,
-   "id": "jellyConvert_move_1_wait",
+   "id": "jellyStackConvert_move_1_wait",
    "type": "smoothstep",
    "animated": true
   },
   {
-   "source": "jellyConvert_wait",
+   "source": "jellyStackConvert_wait",
    "sourceHandle": "1",
-   "target": "jellyConvert_test",
+   "target": "jellyStackConvert_test",
    "targetHandle": null,
-   "id": "jellyConvert_wait_1_test",
+   "id": "jellyStackConvert_wait_1_test",
    "type": "smoothstep",
    "animated": true
   },
   {
-   "source": "jellyConvert_test",
+   "source": "jellyStackConvert_test",
    "sourceHandle": "2",
-   "target": "jellyConvert_keep",
+   "target": "jellyStackConvert_keep",
    "targetHandle": null,
-   "id": "jellyConvert_test_2_keep",
+   "id": "jellyStackConvert_test_2_keep",
    "type": "smoothstep",
    "animated": true
   },
   {
-   "source": "jellyConvert_keep",
+   "source": "jellyStackConvert_keep",
    "sourceHandle": "1",
-   "target": "jellyConvert_hand",
+   "target": "jellyStackConvert_hand",
    "targetHandle": null,
-   "id": "jellyConvert_keep_1_hand",
+   "id": "jellyStackConvert_keep_1_hand",
    "type": "smoothstep",
    "animated": true
   },
   {
-   "source": "jellyConvert_error",
+   "source": "jellyStackConvert_error",
    "sourceHandle": "1",
-   "target": "jellyConvert_reset",
+   "target": "jellyStackConvert_reset",
    "targetHandle": null,
-   "id": "jellyConvert_error_1_reset",
+   "id": "jellyStackConvert_error_1_reset",
    "type": "smoothstep",
    "animated": true
   },
   {
-   "source": "jellyConvert_reset",
+   "source": "jellyStackConvert_reset",
    "sourceHandle": "1",
-   "target": "jellyConvert_again",
+   "target": "jellyStackConvert_again",
    "targetHandle": null,
-   "id": "jellyConvert_reset_1_again",
+   "id": "jellyStackConvert_reset_1_again",
    "type": "smoothstep",
    "animated": true
   },
   {
-   "source": "jellyConvert_again",
+   "source": "jellyStackConvert_again",
    "sourceHandle": "1",
-   "target": "jellyConvert_jump",
+   "target": "jellyStackConvert_jump",
    "targetHandle": null,
-   "id": "jellyConvert_again_1_jump",
+   "id": "jellyStackConvert_again_1_jump",
    "type": "smoothstep",
    "animated": true
   },
   {
-   "source": "jellyConvert_again",
+   "source": "jellyStackConvert_again",
    "sourceHandle": "2",
-   "target": "jellyConvert_fail",
+   "target": "jellyStackConvert_fail",
    "targetHandle": null,
-   "id": "jellyConvert_again_2_fail",
+   "id": "jellyStackConvert_again_2_fail",
    "type": "smoothstep",
    "animated": true
   },
   {
-   "source": "jellyConvert_again",
+   "source": "jellyStackConvert_again",
    "sourceHandle": "3",
-   "target": "jellyConvert_big",
+   "target": "jellyStackConvert_big",
    "targetHandle": null,
-   "id": "jellyConvert_again_3_big",
+   "id": "jellyStackConvert_again_3_big",
    "type": "smoothstep",
    "animated": true
   },
   {
-   "source": "jellyConvert_n_again",
+   "source": "jellyStackConvert_n_again",
    "sourceHandle": "1",
-   "target": "jellyConvert_again",
+   "target": "jellyStackConvert_again",
    "targetHandle": null,
-   "id": "jellyConvert_n_again_1_again",
+   "id": "jellyStackConvert_n_again_1_again",
    "type": "smoothstep",
    "animated": true
   }

@@ -35,7 +35,7 @@ async function walk(src,o={}){
       try{if(o.breakAt===key&&(!o.breakOnce||!o.broke)){o.broke=true;throw Error('made to fail')}
         const own=o.own&&o.own[key];if(!own)delete require.cache[code(n)];const r=own?await own(args):await require(code(n)).plugin(args);out=String(r.outputNumber);variables=json(r.variables);
         if(o.after)await o.after(key,args,r);
-        if(r.outputFileObj._id!==cur._id||n.pluginName==='jellyReplace')cur=probe(r.outputFileObj._id)}
+        if(r.outputFileObj._id!==cur._id||n.pluginName==='jellyStackReplace')cur=probe(r.outputFileObj._id)}
       catch(e){failed=e;logs.push(`ERROR in "${n.name}": ${e.message}`);variables=json(args.variables);out='err1'}
       const e=flow.flowEdges.find(x=>x.source===id&&x.sourceHandle===out);
       if(n.pluginName==='goToFlow'){flow=flows.find(f=>f._id===args.inputs.flowId);id=args.inputs.pluginId;continue}

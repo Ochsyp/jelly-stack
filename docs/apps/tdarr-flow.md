@@ -42,11 +42,14 @@ flowchart TD
 **In this stack** the blocks are there already: `docker-compose.yml` mounts `tdarr-flow/blocks`. Begin
 with step 3.
 
-1. Copy the folder `blocks` to `server/Tdarr/Plugins/FlowPlugins/LocalFlowPlugins/jelly` in Tdarr's data.
+1. Copy the folder `blocks` to `server/Tdarr/Plugins/FlowPlugins/LocalFlowPlugins/jelly-stack` in
+   Tdarr's data.
 2. Restart Tdarr's server. Its nodes fetch the blocks by themselves.
 3. Open *Flows* in Tdarr and import `1-settings.json` and `2-convert.json`.
 4. Make a library with **copies** of a few films, and choose the flow `1 - Settings` for it.
 5. Look at the results. Then choose the flow for your real libraries.
+
+Other flows and blocks in your Tdarr stay as they are: these have names of their own.
 
 A flow replaces files. To see results without that, switch on *Only a test: keep the original* and name a
 folder for them.
@@ -73,10 +76,24 @@ A wrong value stops the job, and the message names the setting and what it may b
 ## Update it
 
 - **The blocks** come with a release of this stack. The server restarts, and its nodes fetch them.
-- **The two flows** stay as they are in Tdarr. The release notes say when to import them again. If a flow
-  is too old for the blocks, the job stops and says so.
+- **The two flows** stay as they are in Tdarr. A new setting has its default value until you import them
+  again, and the release notes say when that is worth it.
+- **At a second import** Tdarr says that the flow exists already. Choose *Update Existing Flow*, for both
+  flows. *Create New Flow* makes a copy, and the first flow would still go on to the old second one.
+  The import replaces the values in the form. The variables of a library stay.
 - **A film that is being converted during an update** may stop too. Its original stays. Put it into
   the queue once more.
+
+## When its blocks are gone
+
+That happens after a way back to a release without the flow. A film then fails before the first block,
+and the job report says `Plugin does not exist`. Nothing is converted, and the original stays.
+
+A node that ran all the time still has its own copy of the blocks, and works with it until it is made
+anew.
+
+1. Choose another flow in the settings of each library.
+2. Put the failed films into the queue again.
 
 ## Where it ran
 

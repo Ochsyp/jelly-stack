@@ -1,7 +1,7 @@
 // Test 0: everything that needs neither ffmpeg nor Tdarr, so GitHub runs it with Node alone.   node 0-rules.cjs
 const fs=require('fs'),path=require('path'),os=require('os'),{execFileSync}=require('child_process');const R=path.dirname(__dirname);
 const {readAll,collect,SETTINGS,TUNING,FORMS}=require('../src/settings.js');const {languageCode}=require('../src/languages.js');const {choose}=require('../src/tracks.js');
-const {misses,isOther}=require('../src/rule.js');const {planPicture,classOf}=require('../src/picture.js');const {planSound}=require('../src/sound.js');const {encoderArgs}=require('../src/encoders.js');const {MARK}=require('../src/film.js');
+const {misses,isOther,dropped}=require('../src/rule.js');const {planPicture,classOf}=require('../src/picture.js');const {planSound}=require('../src/sound.js');const {encoderArgs}=require('../src/encoders.js');const {MARK}=require('../src/film.js');
 let all=0,bad=0;const is=(name,seen,want)=>{all++;const [a,b]=[JSON.stringify(seen),JSON.stringify(want)];if(a!==b){bad++;console.log(`BAD ${name}\n   >> ${a}\n   >> wanted ${b}`)}else console.log('ok  '+name)};
 const error=(f)=>{try{f();return''}catch(e){return e.message}};const no=()=>{};
 // Settings
@@ -16,7 +16,7 @@ is('an app with its address and key',error(()=>readAll({app:'radarr'},{radarr_ur
 is('spellings of a language',['en','ENG','English','de','ger','deu','German','fr','fre','fra'].map(languageCode).join(),'eng,eng,eng,ger,ger,ger,ger,fre,fre,fre');
 const said=[];const args={inputs:{sound_languages:'fr'},userVariables:{library:{sound_languages:'de',loudness:' '},global:{sound_languages:'it',sound_codec:'opus'}},variables:{},jobLog:t=>said.push(t)};collect('setSound',args);
 is('library before global before form',[args.variables.user.sound_languages,args.variables.user.sound_codec,args.variables.user.loudness],['de','opus','-16']);is('and the report says where from',said.filter(t=>/^sound_/.test(t)),['sound_languages = de, from the library variable','sound_codec = opus, from the global variable']);
-for(const[from,text]of[[{inputs:{test_mode:'false'}},/Import both flows again/],[{userVariables:{library:{test_mode:'false'}}},/library variable "test_mode" has the name "keep_original" now/],[{userVariables:{global:{test_folder:'/x'}}},/global variable "test_folder" has the name "result_folder" now/]])is(`a name from before: ${JSON.stringify(from)}`,text.test(error(()=>collect('setSaving',{variables:{},jobLog:no,...from}))),true);
+for(const[from,text]of[[{userVariables:{library:{test_mode:'false'}}},/library variable "test_mode" has the name "keep_original" now/],[{userVariables:{global:{test_folder:'/x'}}},/global variable "test_folder" has the name "result_folder" now/]])is(`a name from before: ${JSON.stringify(from)}`,text.test(error(()=>collect('setSaving',{variables:{},jobLog:no,...from}))),true);
 // Tracks
 const a=(index,codec_name,channels,language,more={})=>({index,codec_type:'audio',codec_name,channels,sample_rate:'48000',disposition:{},...more,tags:{...(language?{language}:{}),...more.tags}});
 const v={index:0,codec_type:'video',codec_name:'h264',profile:'High',level:40,width:1920,height:1080,pix_fmt:'yuv420p',avg_frame_rate:'25/1',field_order:'progressive',disposition:{},tags:{}};
@@ -30,6 +30,16 @@ is('no wanted language: the first choice of the film stays, and it is said',(([s
 is('an unmarked track stays, and it is said',(([s,,r])=>[s,/no language mark/.test(r.join())])(pick({},a(1,'aac',2))),[[1],true]);
 is('subtitles: wanted languages and unmarked ones',pick({},t(1,'subrip','eng'),t(2,'subrip','ger'),t(3,'subrip'),t(4,'subrip','fre'))[1],[1,3]);
 is('files beside the film',['Film.fr.srt','Film.1.spa.forced.srt','Film.en.srt','Film.en.hi.srt','Film.hi.srt','Film.srt','Film.pt-BR.srt'].filter(n=>isOther(n,'Film',['eng','und'])),['Film.fr.srt','Film.1.spa.forced.srt','Film.hi.srt','Film.pt-BR.srt']);
+is('only the last words name a language',['Film.No.Way.srt','Film.Is.It.You.srt','Film.The.Italian.Job.srt','Film.Italian.Job.2.srt','Film.Part.Two.srt','Film.Long.Version.fr.srt','Film.fr.2.srt','Film.fr.sdh.1.srt','Film.French (Canadian).srt','Film.No.en.srt'].filter(n=>isOther(n,'Film',['eng','und'])),['Film.Long.Version.fr.srt','Film.fr.2.srt','Film.fr.sdh.1.srt','Film.French (Canadian).srt']);
+const go=(film,names)=>dropped(film,names,['eng','ger','und']);
+is('another video with a longer name keeps its files',[
+ go('Film.mp4',['Film.mp4','Film.No.2.mkv','Film.No.2.srt','Film.No.2.fr.srt','Film.no.srt','Film.no.2.srt','Film.fr.srt','Film.en.srt']),
+ go('Film.No.2.mkv',['Film.mp4','Film.No.2.mkv','Film.No.2.srt','Film.No.2.fr.srt','Film.no.srt','Film.fr.srt']),
+ go('Film.mp4',['Film.mp4','FILM.NO.2.MKV','Film.no.2.srt','Film.no.srt']),
+ go('Film.mp4',['Film.mp4','Film.1.mkv','Film.2.mkv','Film.1.fr.srt','Film.2.fr.srt','Film.3.fr.srt']),
+ go('Film.mp4',['Film.mp4','Film.2.ts','Film.2.fr.srt','Film.2.fr.sub','Film.10.fr.srt'])],
+ [['Film.no.srt','Film.fr.srt'],['Film.No.2.fr.srt'],['Film.no.srt'],['Film.3.fr.srt'],['Film.10.fr.srt']]);
+is('the film itself under its old ending is no other video',go('Film.mp4',['Film.mkv','Film.mp4','Film.fr.srt','Film.nfo','Film.fr.nfo']),['Film.fr.srt']);
 // The rule, and what is fine already
 const file=(p,s,f='mov,mp4,m4a,3gp,3g2,mj2')=>({path:p,format:{format_name:f},streams:s});const good=file('/a.mp4',[v,a(1,'aac',2,'eng')]);
 is('fine already',misses(good,d),[]);is('no MP4',misses(file('/a.mkv',good.streams,'matroska,webm'),d),['it is no MP4']);is('no sound',misses(file('/a.mp4',[v]),d),['it has no sound']);

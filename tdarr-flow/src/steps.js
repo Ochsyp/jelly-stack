@@ -15,12 +15,11 @@ const { mayStay, writeCommand, containerNow } = require('./command');
 const { tryCommand } = require('./trial');
 const { checkResult } = require('./check');
 const { putBackAll, putNew, sync } = require('./putback');
-const { misses, isOther } = require('./rule');
+const { SUBTITLE, misses, dropped } = require('./rule');
 
 // The number of what stands in the notebook. It goes up when a block needs something there that an older one does not write.
 // After an update a film that is on its way goes on with the new blocks, in the middle.
 const LAYOUT = 2;
-const SUBTITLE = /\.(srt|ass|ssa|sub|idx|vtt|smi|sup|mks)$/i;
 
 // The notebook, the settings, and the two ways to speak: say is for the report's body, report for what you should read.
 const open = (args, stage) => {
@@ -267,7 +266,7 @@ const dropOthers = (args, set, film, say, report) => {
   if (set.other_subtitles !== 'delete' || !there(film) || !there(film).size) return;
   const folder = path.dirname(film);
   try {
-    const names = fs.readdirSync(folder).filter((n) => n.startsWith(`${stemOf(film)}.`) && SUBTITLE.test(n) && isOther(n, stemOf(film), set.subtitle_languages));
+    const names = dropped(path.basename(film), fs.readdirSync(folder), set.subtitle_languages);
     names.forEach((n) => fs.rmSync(path.join(folder, n)));
     if (names.length) say(`${names.length} subtitle files in other languages are deleted`);
   } catch (e) { report(`subtitle files in other languages stay beside the film: ${e.code || e.message}`); }

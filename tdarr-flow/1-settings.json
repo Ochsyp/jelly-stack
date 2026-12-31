@@ -1,5 +1,5 @@
 {
- "_id": "jellySettings",
+ "_id": "jellyStackSettings",
  "name": "1 - Settings",
  "description": "The values. Change only this flow",
  "tags": "",
@@ -13,7 +13,7 @@
     "fileAccessChecks": "true"
    },
    "fpEnabled": true,
-   "id": "jellySettings_in",
+   "id": "jellyStackSettings_in",
    "position": {
     "x": 0,
     "y": 0
@@ -28,7 +28,7 @@
     "reason": "The file cannot be read"
    },
    "fpEnabled": true,
-   "id": "jellySettings_bad",
+   "id": "jellyStackSettings_bad",
    "position": {
     "x": 190,
     "y": 60
@@ -37,7 +37,7 @@
   {
    "name": "Settings - Picture 🎯",
    "sourceRepo": "Local",
-   "pluginName": "jellySetPicture",
+   "pluginName": "jellyStackSetPicture",
    "version": "1.0.0",
    "inputsDB": {
     "picture": "when needed",
@@ -53,7 +53,7 @@
     "extra_filter": ""
    },
    "fpEnabled": true,
-   "id": "jellySettings_setPicture",
+   "id": "jellyStackSettings_setPicture",
    "position": {
     "x": 0,
     "y": 130
@@ -62,7 +62,7 @@
   {
    "name": "Settings - Quality 🎯",
    "sourceRepo": "Local",
-   "pluginName": "jellySetQuality",
+   "pluginName": "jellyStackSetQuality",
    "version": "1.0.0",
    "inputsDB": {
     "aim": "quality",
@@ -89,7 +89,7 @@
     "below_rate": "use quality"
    },
    "fpEnabled": true,
-   "id": "jellySettings_setQuality",
+   "id": "jellyStackSettings_setQuality",
    "position": {
     "x": 0,
     "y": 192
@@ -98,7 +98,7 @@
   {
    "name": "Settings - Encoder 🎯",
    "sourceRepo": "Local",
-   "pluginName": "jellySetEncoder",
+   "pluginName": "jellyStackSetEncoder",
    "version": "1.0.0",
    "inputsDB": {
     "encoder": "auto",
@@ -167,7 +167,7 @@
     "extra_processor_av1": "-svtav1-params mbr-overshoot-pct=0"
    },
    "fpEnabled": true,
-   "id": "jellySettings_setEncoder",
+   "id": "jellyStackSettings_setEncoder",
    "position": {
     "x": 0,
     "y": 254
@@ -176,7 +176,7 @@
   {
    "name": "Settings - Sound 🎯",
    "sourceRepo": "Local",
-   "pluginName": "jellySetSound",
+   "pluginName": "jellyStackSetSound",
    "version": "1.0.0",
    "inputsDB": {
     "sound_tracks": "best of each language",
@@ -198,7 +198,7 @@
     "codec_order": "flac, truehd, pcm_s24le, pcm_s16le, dts, eac3, opus, ac3"
    },
    "fpEnabled": true,
-   "id": "jellySettings_setSound",
+   "id": "jellyStackSettings_setSound",
    "position": {
     "x": 0,
     "y": 316
@@ -207,7 +207,7 @@
   {
    "name": "Settings - Subtitles & file 🎯",
    "sourceRepo": "Local",
-   "pluginName": "jellySetSubtitles",
+   "pluginName": "jellyStackSetSubtitles",
    "version": "1.0.0",
    "inputsDB": {
     "container": "mp4",
@@ -225,7 +225,7 @@
     "mkv_statistics": "true"
    },
    "fpEnabled": true,
-   "id": "jellySettings_setSubtitles",
+   "id": "jellyStackSettings_setSubtitles",
    "position": {
     "x": 0,
     "y": 378
@@ -234,7 +234,7 @@
   {
    "name": "Settings - Checks & saving 🎯",
    "sourceRepo": "Local",
-   "pluginName": "jellySetSaving",
+   "pluginName": "jellyStackSetSaving",
    "version": "1.0.0",
    "inputsDB": {
     "app": "none",
@@ -255,7 +255,7 @@
     "redo": "false"
    },
    "fpEnabled": true,
-   "id": "jellySettings_setSaving",
+   "id": "jellyStackSettings_setSaving",
    "position": {
     "x": 0,
     "y": 440
@@ -267,11 +267,11 @@
    "pluginName": "goToFlow",
    "version": "2.0.0",
    "inputsDB": {
-    "flowId": "jellyConvert",
-    "pluginId": "jellyConvert_start"
+    "flowId": "jellyStackConvert",
+    "pluginId": "jellyStackConvert_start"
    },
    "fpEnabled": true,
-   "id": "jellySettings_go",
+   "id": "jellyStackSettings_go",
    "position": {
     "x": 0,
     "y": 502
@@ -284,7 +284,7 @@
    "version": "1.0.0",
    "inputsDB": {},
    "fpEnabled": true,
-   "id": "jellySettings_n_setPicture",
+   "id": "jellyStackSettings_n_setPicture",
    "position": {
     "x": -190,
     "y": -25
@@ -293,83 +293,83 @@
  ],
  "flowEdges": [
   {
-   "source": "jellySettings_in",
+   "source": "jellyStackSettings_in",
    "sourceHandle": "1",
-   "target": "jellySettings_setPicture",
+   "target": "jellyStackSettings_setPicture",
    "targetHandle": null,
-   "id": "jellySettings_in_1_setPicture",
+   "id": "jellyStackSettings_in_1_setPicture",
    "type": "smoothstep",
    "animated": true
   },
   {
-   "source": "jellySettings_setPicture",
+   "source": "jellyStackSettings_setPicture",
    "sourceHandle": "1",
-   "target": "jellySettings_setQuality",
+   "target": "jellyStackSettings_setQuality",
    "targetHandle": null,
-   "id": "jellySettings_setPicture_1_setQuality",
+   "id": "jellyStackSettings_setPicture_1_setQuality",
    "type": "smoothstep",
    "animated": true
   },
   {
-   "source": "jellySettings_setQuality",
+   "source": "jellyStackSettings_setQuality",
    "sourceHandle": "1",
-   "target": "jellySettings_setEncoder",
+   "target": "jellyStackSettings_setEncoder",
    "targetHandle": null,
-   "id": "jellySettings_setQuality_1_setEncoder",
+   "id": "jellyStackSettings_setQuality_1_setEncoder",
    "type": "smoothstep",
    "animated": true
   },
   {
-   "source": "jellySettings_setEncoder",
+   "source": "jellyStackSettings_setEncoder",
    "sourceHandle": "1",
-   "target": "jellySettings_setSound",
+   "target": "jellyStackSettings_setSound",
    "targetHandle": null,
-   "id": "jellySettings_setEncoder_1_setSound",
+   "id": "jellyStackSettings_setEncoder_1_setSound",
    "type": "smoothstep",
    "animated": true
   },
   {
-   "source": "jellySettings_setSound",
+   "source": "jellyStackSettings_setSound",
    "sourceHandle": "1",
-   "target": "jellySettings_setSubtitles",
+   "target": "jellyStackSettings_setSubtitles",
    "targetHandle": null,
-   "id": "jellySettings_setSound_1_setSubtitles",
+   "id": "jellyStackSettings_setSound_1_setSubtitles",
    "type": "smoothstep",
    "animated": true
   },
   {
-   "source": "jellySettings_setSubtitles",
+   "source": "jellyStackSettings_setSubtitles",
    "sourceHandle": "1",
-   "target": "jellySettings_setSaving",
+   "target": "jellyStackSettings_setSaving",
    "targetHandle": null,
-   "id": "jellySettings_setSubtitles_1_setSaving",
+   "id": "jellyStackSettings_setSubtitles_1_setSaving",
    "type": "smoothstep",
    "animated": true
   },
   {
-   "source": "jellySettings_setSaving",
+   "source": "jellyStackSettings_setSaving",
    "sourceHandle": "1",
-   "target": "jellySettings_go",
+   "target": "jellyStackSettings_go",
    "targetHandle": null,
-   "id": "jellySettings_setSaving_1_go",
+   "id": "jellyStackSettings_setSaving_1_go",
    "type": "smoothstep",
    "animated": true
   },
   {
-   "source": "jellySettings_in",
+   "source": "jellyStackSettings_in",
    "sourceHandle": "err1",
-   "target": "jellySettings_bad",
+   "target": "jellyStackSettings_bad",
    "targetHandle": null,
-   "id": "jellySettings_in_err1_bad",
+   "id": "jellyStackSettings_in_err1_bad",
    "type": "smoothstep",
    "animated": true
   },
   {
-   "source": "jellySettings_n_setPicture",
+   "source": "jellyStackSettings_n_setPicture",
    "sourceHandle": "1",
-   "target": "jellySettings_setPicture",
+   "target": "jellyStackSettings_setPicture",
    "targetHandle": null,
-   "id": "jellySettings_n_setPicture_1_setPicture",
+   "id": "jellyStackSettings_n_setPicture_1_setPicture",
    "type": "smoothstep",
    "animated": true
   }

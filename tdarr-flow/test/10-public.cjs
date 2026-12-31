@@ -1,4 +1,4 @@
-// Test 10: the values the forms come with, settings that have a new name, flows that are older than the blocks, and
+// Test 10: the values the forms come with, settings that have a new name, and
 // blocks that are replaced while a film is on its way.   node 10-public.cjs [WORD IN THE NAME]
 const fs=require('fs'),path=require('path');const {say,walk,S}=require('./walk.cjs');const {readAll,collect,SETTINGS}=require('../src/settings.js');
 const src=S+'/h/src/',root=S+'/n10',only=process.argv[2];fs.rmSync(root,{recursive:true,force:true});let k=0,bad=0,all=0;
@@ -11,7 +11,7 @@ test('defaults: English sound and subtitles, nothing beside a film goes, no app,
 test('defaults: a film with English and German keeps English, and German files beside it stay',async()=>{const f=film('twolang.mkv','de','fr');const r=await walk(f,{plain:true});const snd=r.file.ffProbeData.streams.filter(s=>s.codec_type==='audio').map(s=>s.tags.language).join();const left=fs.readdirSync(path.dirname(f)).filter(n=>/\.srt$/.test(n)).join();return[[r.outcome==='done',r.outcome+text(r)],[snd==='eng',snd],[left==='Film.de.srt,Film.fr.srt',left]]});
 for(const[old,now]of[['test_mode','keep_original'],['test_folder','result_folder']])for(const kind of['library','global'])for(const value of['true','false'])
  test(`the old name ${old} as a ${kind} variable, ${value}`,async()=>{const f=film('fits.mp4');const o=kind==='library'?{set:{[old]:value}}:{global:{[old]:value}};const r=await walk(f,o);return[[r.outcome==='failed',r.outcome],[same(f,'fits.mp4'),'the film is another one'],[r.logs.join().includes(`"${old}" has the name "${now}" now`),r.logs.slice(-3).join()],[!r.visited.includes('look'),'it went on: '+r.visited]]});
-test('a flow that still has the old name in its form',()=>{let e='';try{collect('setSaving',{inputs:{test_mode:'false'},variables:{},jobLog(){}})}catch(x){e=x.message}return[[/Import both flows again/.test(e),e]]});
+test('a flow from before a new setting: the setting has its default',()=>{const args={inputs:{},variables:{},jobLog(){}};for(const f of new Set(SETTINGS.map(s=>s.form)))collect(f,args);const s=readAll(args.variables.user);return[[s.keep_original===false&&s.other_subtitles==='keep',JSON.stringify([s.keep_original,s.other_subtitles])]]});
 test('the other forms do not mind the old name twice',()=>{const args={inputs:{},userVariables:{library:{test_mode:'true'}},variables:{},jobLog(){}};let e='';for(const f of new Set(SETTINGS.map(s=>s.form))){try{collect(f,args)}catch(x){e+=f+' '}}return[[e==='setSaving ',e]]});
 
 // The blocks change in front of this step: what the steps before it wrote down has another number.
