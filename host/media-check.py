@@ -270,6 +270,8 @@ class Job:
         parts.append('Tdarr: %d done, %d waiting.' % (n['tdarr_done'], n['tdarr_waiting']) if 'tdarr_done' in n else 'Tdarr: not known.')
         parts += self.pictures()
         parts.append('Free for downloads: %s.' % ('%d GB' % n['free_gb'] if 'free_gb' in n else 'not known'))
+        if media.downloads_paused():
+            parts.append('The downloads are paused.')
         parts.append('Needs a hand: %s.' % '; '.join(sorted(self.hands)) if self.hands else 'Nothing needs a hand.')
         return ' '.join(parts)
 

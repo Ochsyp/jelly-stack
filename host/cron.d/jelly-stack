@@ -87,6 +87,12 @@
 # numbers of Grafana's home page and, in the run at 08:00, the daily line. Its own lock only.
 0 * * * * root /srv/jelly-stack/host/media-check.py
 
+# Download guard every 5 minutes, at :03, :08 and so on: it pauses the downloads while the system disk
+# or the download disk is nearly full, and starts them again. It writes its own download-guard.log,
+# and only says what it would do until it is switched on (docs/host.md). Its own lock only: it changes
+# nothing in Docker.
+3-59/5 * * * * root /srv/jelly-stack/host/download-guard.py
+
 # Subtitle check at 23:00: it looks for subtitle files that do not fit the film and lists them, and
 # changes none (docs/host.md). It stops by itself at 02:30, before the backup at 03:00, and writes
 # its own subtitle-check.log. Its own lock only: it changes nothing in Docker.

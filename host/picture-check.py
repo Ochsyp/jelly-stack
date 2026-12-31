@@ -672,6 +672,12 @@ class Job:
     def follow(self):
         """What became of the downloads this job started. Switched off, it still ends those that run: nobody else gives
         back what is held."""
+        if media.downloads_paused():
+            # Time during which nothing may load does not count against a download.
+            for item in self.items.values():
+                if 'run' in item:
+                    item['run']['at'] = now().isoformat()
+            self.save()
         for key, item in list(self.items.items()):
             app = key.split(' ')[0]
             if app not in self.config or key in self.unsure:

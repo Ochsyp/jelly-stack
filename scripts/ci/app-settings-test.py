@@ -381,6 +381,7 @@ for what, name, do in (
         ('Bazarr trusts nobody', 'proxy:own_network', lambda: edit(YAML, '  trusted_proxy:\n  - %s\n' % NETWORK, '  trusted_proxy: []\n')),
         ('Bazarr trusts one more network', 'proxy:own_network', lambda: edit(YAML, '  - %s\n' % NETWORK, '  - %s\n  - 192.0.2.0/24\n' % NETWORK)),
         ('Bazarr trusts another private network', 'proxy:own_network', lambda: edit(YAML, NETWORK, '192.0.2.0/24')),
+        ('qBittorrent does not read a finished download again', 'conf:Advanced\\RecheckOnCompletion', lambda: edit(CONF, 'Advanced\\RecheckOnCompletion=true\n', '')),
         ('qBittorrent reserves space', 'conf:Session\\Preallocation', lambda: edit(CONF, 'Session\\Preallocation=false', 'Session\\Preallocation=true')),
         ('one plugin does not update itself', 'plugins:self_update', lambda: edit(JELLYFIN / ('plugins/%s_3/meta.json' % PRIVATE), 'true', 'false')),
         ('one plugin does not run', 'plugins:active', lambda: edit(JELLYFIN / ('plugins/%s_3/meta.json' % PRIVATE), 'Active', 'Malfunctioned')),

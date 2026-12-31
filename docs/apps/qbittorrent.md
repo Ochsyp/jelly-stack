@@ -16,16 +16,20 @@ flowchart TD
   A[Sonarr or Radarr] --> Q[qBittorrent]
   H[Search by hand] --> J[Jackett]
   J --> Q
-  Q --> C[Folder incomplete, then completed]
+  Q --> I[Folder incomplete]
+  I --> R([Read again: every piece right?])
+  R -->|no| Q
+  R -->|yes| C[Folder completed]
   C --> L[Copied into the library]
 ```
 
 1. Sonarr or Radarr hands over a release, with its own category.
 2. qBittorrent loads it into `/data/torrents/incomplete`, without files that are programs.
-3. When it is finished, it moves to `/data/torrents/completed`, into the category's folder.
-4. The app copies the video into the library and removes the download from qBittorrent.
-5. A download started by hand has no category. No app fetches it, and it stays until someone deletes it.
-6. One with the tag `picture-check` has no category for a while either. The
+3. When it is finished, qBittorrent reads it from the disk once more. It fetches a damaged piece again.
+4. It moves to `/data/torrents/completed`, into the category's folder.
+5. The app copies the video into the library and removes the download from qBittorrent.
+6. A download started by hand has no category. No app fetches it, and it stays until someone deletes it.
+7. One with the tag `picture-check` has no category for a while either. The
    [picture check](../host.md#the-picture-check) reads it before the app may have it.
 
 ## No upload
@@ -54,7 +58,14 @@ Please leave these as they are. In the speed limit, 0 means "no limit".
 | Folder for unfinished downloads | on | off | the apps never see half a file |
 | Excluded file names | on, 27 patterns | off | see below |
 | Space reserved at the start | none | none | a download takes only the space it has filled |
+| Read again when finished | on | off | a piece can break on its way to the disk. The apps wait meanwhile |
 | Size of the log file | 1 MiB | 65 KiB | most lines are logins, and they pushed the real events out |
+
+**"Read again when finished"** is "Recheck torrents on completion" under Options, Advanced. Sonarr and
+Radarr show a download as queued while it runs, and take the file only after it.
+
+**The tag `low-disk`** marks a download that the [download guard](../host.md#the-download-guard) has
+paused. It starts it again by itself. Take the tag off, and the download stays paused.
 
 **Program files are never loaded.** Some releases brought them. The 27 patterns cover:
 
@@ -96,7 +107,7 @@ On a new host the backup image brings everything back. Without it, in qBittorren
 
 1. Log in with the password that its log shows at the first start, and set your own.
 2. **Downloads:** automatic management, the two folders, the excluded file names.
-3. **Connection, Speed, BitTorrent:** the values of the two tables above.
+3. **Connection, Speed, BitTorrent, Advanced:** the values of the two tables above.
 4. The two categories, without a folder of their own.
 5. Add qBittorrent in [Sonarr and Radarr](sonarr-radarr.md#setting-it-up-again).
 

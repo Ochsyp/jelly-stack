@@ -179,6 +179,7 @@ code that checks it.
 | `/var/lib/jelly-stack/media-check/` | The media check's state: since when something is wrong, the day of its last daily line, and the switch for Tdarr |
 | `/var/lib/jelly-stack/media-search/` | The media search's state: its two switches, today's searches and tests, the paused sources, the last searches, and the empty downloads it has seen |
 | `/var/lib/jelly-stack/picture-check/` | The picture check's state: its switches, what it found, the downloads it started, and where the old files were; root only |
+| `/var/lib/jelly-stack/download-guard/` | The download guard's state: its switch, and since when and why the downloads are paused; root only |
 | `/var/lib/jelly-stack/subtitle-check/` | What the subtitle check found, with the names of the films; root only |
 | `/var/lib/jelly-stack/preflight-result` | The last preflight: version, outcome and time; `unfinished` while one runs or after one stopped |
 | `/var/lib/jelly-stack/preflight-detail` | The last preflight's problems and tool output; root only |

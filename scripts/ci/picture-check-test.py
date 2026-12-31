@@ -356,7 +356,7 @@ for name in ('LOGFILE', 'TRANSACTION', 'STATEDIR', 'LOCKFILE', 'TDARR', 'APP_DB'
 for name in ('STATEDIR', 'LOCKFILE'):
     setattr(job.media, name, str(SCRATCH) + getattr(job.media, name))
 job.MEDIA, job.WISHES, job.LISTFILE = str(MEDIA), str(MEDIA / 'Review/looks-bad.txt'), str(MEDIA / 'Review/pictures.txt')
-job.media.PICTURES = job.STATEDIR + '/state.json'
+job.media.PICTURES, job.media.GUARD = job.STATEDIR + '/state.json', str(SCRATCH / 'guard.json')
 job.LOCK_WAIT = job.HOLD_WAIT = job.READ_AGAIN = 0
 job.now = job.media.now = Clock.now
 job.utc = lambda: Clock.now(UTC).replace(tzinfo=None, microsecond=0)
@@ -1088,6 +1088,27 @@ run(hours=24 * 6)
 check('a download may take 6 days', not world.deleted, world.deleted)
 run(hours=24 * 2)
 check('after 7 days it counts as failed, and is deleted and blocked', world.deleted == ['d2'] and world.failed == world.grabs[1:2] and items()['sonarr 10101']['tries'] == 3, (world.removed, items()))
+
+# The download guard stops the downloads while a disk is nearly full.
+fresh('--on')
+series()
+release([10101], FINE, 'Try1')
+release([10101], FINE, 'Try2')
+pathlib.Path(job.media.GUARD).write_text('{"paused": "the system disk had less than 60 GB free", "forced": [], "told": ""}')
+settle()
+check('while the downloads are paused no search starts', not world.grabs and not world.searches, world.grabs)
+pathlib.Path(job.media.GUARD).unlink()
+run(hours=3)
+check('once they go on it does', len(world.grabs) == 1, world.grabs)
+pathlib.Path(job.media.GUARD).write_text('{"paused": "the system disk had less than 60 GB free", "forced": [], "told": ""}')
+for _ in range(4):
+    run(hours=24 * 3)
+check('a download that is paused for 12 days does not fail', not world.deleted, world.deleted)
+pathlib.Path(job.media.GUARD).unlink()
+run(hours=24 * 6)
+check('nor within 6 days after that', not world.deleted, world.deleted)
+run(hours=24 * 2)
+check('the 7 days count from there', world.deleted == ['d1'], world.deleted)
 
 fresh('--on')
 series()
