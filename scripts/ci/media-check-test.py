@@ -121,6 +121,7 @@ job.media.key = lambda app: KEYS[app]
 job.LOGFILE, job.STATEDIR = str(SCRATCH / 'log'), str(SCRATCH / 'state')
 job.MARKER = str(SCRATCH / 'library-mounted')
 job.VERSION, job.PICTURES = str(SCRATCH / 'VERSION'), str(SCRATCH / 'pictures')
+job.media.GUARD = str(SCRATCH / 'guard')
 job.LOCKFILE, job.TRANSACTION, job.TDARR_DB = str(SCRATCH / 'lock'), str(SCRATCH / 'transaction'), str(SCRATCH / 'tdarr.db')
 
 
@@ -208,8 +209,11 @@ check('08:00: the daily line', re.findall(r'Daily: (.*)', run.text), [
     'Tdarr: 0 done, 0 waiting. Free for downloads: 250 GB. Nothing needs a hand.'])
 run()
 check('a second run at 08:00: not again', 'Daily:' in run.text, False)
+pathlib.Path(job.media.GUARD).write_text('{"paused": "the system disk had less than 60 GB free", "forced": [], "told": ""}')
 run(hours=24)
 check('the next day again', run.text.count('Daily:'), 1)
+check('it says that the downloads are paused', 'Free for downloads: 250 GB. The downloads are paused.' in run.text, True)
+pathlib.Path(job.media.GUARD).unlink()
 
 (SCRATCH / 'pictures').mkdir()
 begin('2030-01-07 08:00')

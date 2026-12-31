@@ -160,7 +160,8 @@ x-thresholds:
 
   # above_0 over an hour, matching the crash-loop rule's `changes(...[1h])` and
   # the hourly media check.
-  # Used by: container-crashloop, needs-a-hand, media-check-stale.
+  # Used by: container-crashloop, needs-a-hand, downloads-paused,
+  # media-check-stale.
   above_0_over_1h: &above_0_over_1h
     refId: C
     relativeTimeRange:
@@ -911,6 +912,39 @@ groups:
         notification_settings:
           receiver: discord
           repeat_interval: 23h
+
+      # ------------------------------------------------------------------
+      # Downloads are paused                                     [warning]
+      # ------------------------------------------------------------------
+      # The download guard stopped the downloads, because a disk is nearly full.
+      # It writes this line every 5 minutes until they go on, with the same text
+      # before the |. So this is one message at the pause and one at the end.
+      - uid: jelly-stack-downloads-paused
+        title: "Downloads are paused"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 3600
+              to: 0
+            datasourceUid: loki
+            model:
+              # 16 minutes hold three runs, so that one that is missed gives no all-clear.
+              expr: 'sum by (why) (count_over_time({job="jelly-stack-cron", script="download-guard"} |= " Downloads are paused: " | regexp `Downloads are paused: (?P<why>.+) \| free_gb=` [16m]))'
+              queryType: instant
+              refId: A
+          - *above_0_over_1h
+        noDataState: OK
+        execErrState: KeepLast
+        for: 0m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'The downloads wait, because {{ $labels.why }}. They go on by themselves from 100 GB on -- if that does not come, delete finished downloads in qBittorrent'
+        notification_settings:
+          receiver: discord
+          # Grafana forgets after 5 days what it has sent, so this is as long as it can stay quiet.
+          repeat_interval: 5d
 
       # ------------------------------------------------------------------
       # Media: daily line                                           [info]

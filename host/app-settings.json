@@ -214,6 +214,7 @@
       {"read": "excluded:names", "is": ["*.apk", "*.arj", "*.bat", "*.cmd", "*.com", "*.cpl", "*.dll", "*.exe", "*.hta", "*.jar", "*.js", "*.jse", "*.lnk", "*.lzh", "*.msi", "*.msp", "*.pif", "*.ps1", "*.psm1", "*.reg", "*.scr", "*.sh", "*.vbe", "*.vbs", "*.wsf", "*.wsh", "*.zipx"], "page": "| Excluded file names | on, 27 patterns |"},
       {"read": "conf:Session\\Preallocation", "is": false, "page": "| Space reserved at the start | none |"},
       {"read": "conf:FileLogger\\MaxSizeBytes", "is": 1048576, "page": "| Size of the log file | 1 MiB |", "in_words": true},
+      {"read": "conf:Advanced\\RecheckOnCompletion", "is": true, "page": "| Read again when finished | on | off |"},
       {"read": "categories:names", "is": ["radarr", "tv-sonarr"], "page": "**The two categories** are `tv-sonarr` and `radarr`."}
     ]
   },

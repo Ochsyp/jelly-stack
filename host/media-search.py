@@ -57,6 +57,8 @@ STACKDIR = '/srv/jelly-stack'
 DOWNLOADS = '/mnt/downloads'
 # What the picture check has started. The apps' queues do not show what it holds back.
 PICTURES = '/var/lib/jelly-stack/picture-check/state.json'
+# Whether the download guard holds the downloads.
+GUARD = '/var/lib/jelly-stack/download-guard/state.json'
 # The apps are asked by address on this network: the host resolves no container names.
 NETWORK = 'jelly-stack_jelly_internal'
 
@@ -118,6 +120,15 @@ def key(app):
 def free_bytes():
     """Free space on the download disk, or None while it is not mounted."""
     return shutil.disk_usage(DOWNLOADS).free if os.path.ismount(DOWNLOADS) else None
+
+
+def downloads_paused():
+    """Whether the download guard holds the downloads, because a disk is nearly full."""
+    try:
+        with open(GUARD) as f:
+            return bool(json.load(f)['paused'])
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
 
 
 class App:
@@ -359,6 +370,8 @@ class Job:
             reason = 'no source works'
         elif free is None:
             reason = 'the download disk is not mounted'
+        elif downloads_paused():
+            reason = 'the downloads are paused, because a disk is nearly full'
         elif free - coming < KEEP_FREE:
             reason = 'the download disk would have less than %d GB free' % (KEEP_FREE // 10**9)
         return {app: reason or '%d downloads are waiting there' % len(queue) for app, queue in queues.items() if reason or len(queue) >= QUEUE_FULL}

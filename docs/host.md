@@ -27,14 +27,15 @@ excluded by `.gitignore` and never leaves the host.
 | 01:20, 07:20 and every 3 hours until 22:20 | `media-search.py`: wakes paused torrent sources, clears empty downloads, searches for what is missing and for better versions; until you switch it on, it only writes ([below](#the-media-search)) |
 | 01:50, 07:50 and every 3 hours until 22:50 | `picture-check.py`: finds films with missing scenes, without sound, with wrong colours or with far too little data, and fetches better ones; until you switch it on, it only writes ([below](#the-picture-check)) |
 | Every hour, at :00 | `media-check.py`: only reads, and notes what needs a hand, the numbers of Grafana's home page and, at 08:00, the daily line ([below](#the-media-check)) |
+| Every 5 minutes, at :03, :08 and so on | `download-guard.py`: pauses the downloads while a disk is nearly full; until you switch it on, it only writes ([below](#the-download-guard)) |
 | 23:00 until 02:30 at the latest | `subtitle-check.py`: finds subtitle files that do not fit the film and lists them ([below](#the-subtitle-check)) |
 | Boot and Docker start | `docker-waits-for-mounts.service` holds Docker back until the media disk and the two loop images have mounted, or have failed to |
 | Boot and Docker restart | `update-firewall.service` writes the `DOCKER-USER` rules |
 | Boot | `update-release-recover.service` finishes or undoes an install a power cut stopped |
 
 **One lock.** The cron jobs that change something in Docker share
-`/var/lock/jelly-stack-docker.lock`. The alert path watchdog, the two media jobs, the picture check
-and the subtitle check change nothing in Docker and do without. The 05:07 and 06:00 jobs wait up to
+`/var/lock/jelly-stack-docker.lock`. The alert path watchdog, the two media jobs, the picture check,
+the download guard and the subtitle check change nothing in Docker and do without. The 05:07 and 06:00 jobs wait up to
 30 minutes for the lock and log an `[ERROR]` when they give up. Every run of the firewall script,
 including the boot unit's, also serialises on `/run/jelly-stack-firewall.lock`.
 
@@ -92,8 +93,8 @@ The first round starts with the first run after you switch it on.
 - 20 searches a day for everything together, and 3 in one run for missing items and better versions;
 - better versions come last, and leave 5 of the 20 searches for the rest of the day;
 - 8 tests a day of one source in one app;
-- no search while 20 downloads wait in that app, no source works, or less than 100 GB would stay
-  free on the download disk;
+- no search while 20 downloads wait in that app, no source works, the downloads are paused, or less
+  than 100 GB would stay free on the download disk;
 - more than 5 downloads of 0 bytes at once: it touches none and logs an `[ERROR]`, because something
   else is wrong then.
 
@@ -213,6 +214,61 @@ holds numbers only. Once it is on, the daily line says how many poor pictures ar
 
 **After `--back`** the files that came back are left alone, also when you switch it on again. To have
 one replaced after all, write it into `looks-bad.txt`, or once more if it stands there.
+
+## The download guard
+
+A full system disk stops every app, because their databases lie there. The downloads can fill it.
+`host/download-guard.py` pauses them in time.
+
+**Why it looks at two disks.** The download disk is an image file on the system disk. The file grows
+when a part of it is written for the first time. It shrinks only when `fstrim` gives deleted parts
+back, which the host does once a week. So the system disk can be full while the image still has room,
+and the other way round.
+
+```mermaid
+flowchart TD
+  A[Every 5 minutes] --> B([Below 60 GB on the system disk or in the image?])
+  B -->|no| Z[Nothing happens]
+  B -->|yes| T[System disk low: the image gives deleted parts back]
+  T --> S([Still below 60 GB?])
+  S -->|no| Z
+  S -->|yes| P[Downloads are paused, one message]
+  P --> G([100 GB free on both?])
+  G -->|no| P
+  G -->|yes| R[The same downloads go on, one message]
+```
+
+1. Below 60 GB on one of the two, it stops every download that still loads, and gives it the tag
+   `low-disk`.
+2. If the system disk is the low one, it first runs `fstrim` on the image. Often that is enough.
+3. From 100 GB on both, it starts the downloads with that tag again.
+
+**Why these limits:**
+
+- **60 GB:** Grafana warns of a full disk at 10 %, which is 47 GB of the system disk and 37 GB of the
+  image. In a month the system disk lost at most 9 GB in an hour. So the pause comes more than an hour
+  before that warning.
+- **100 GB:** the media search starts nothing below it either. The gap keeps the downloads from
+  stopping and starting in turn.
+
+**What it leaves alone:**
+
+- a download that you stopped, also after a restart of the host or of qBittorrent;
+- one that is finished or is being read again: once it is in the library, it makes room;
+- everything, when it cannot read one of the disks. The log says so.
+
+While the downloads are paused, the media search and the picture check start nothing new. The days a
+download may take start again after the pause. If you start one by hand meanwhile, it runs until less
+than 60 GB are free again.
+
+**After the install it changes nothing.** It writes into `/var/log/download-guard.log` what it would
+do. The log holds numbers, no titles.
+
+| Command | What it does |
+|---|---|
+| `sudo /srv/jelly-stack/host/download-guard.py --look` | Shows the free space and the paused downloads, and changes nothing |
+| `sudo /srv/jelly-stack/host/download-guard.py --on` | From the next run on it works |
+| `sudo /srv/jelly-stack/host/download-guard.py --off` | It starts what it had paused, and only writes down again |
 
 ## The subtitle check
 

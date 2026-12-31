@@ -40,7 +40,7 @@ NOT_PRIVATE = {'xml:AllowedHosts', 'themes:ThemeSongUrlTemplate', 'enhanced:Jell
                'home:AllowUserOverride'}
 # qBittorrent writes a switch only once someone has touched it. Until then it is off.
 SWITCHES = {'ExcludedFileNamesEnabled', 'Session\\UseAlternativeGlobalSpeedLimit', 'Session\\BandwidthSchedulerEnabled',
-            'Session\\Preallocation'}
+            'Session\\Preallocation', 'Advanced\\RecheckOnCompletion'}
 OWN_SOURCES = ('json-by-imdb', 'json-by-source')        # indexer-definitions/
 JELLYFIN_PLUGINS = {'enhanced': 'JellyfinEnhanced', 'tweaks': 'JellyTweaks', 'tmdb': 'Tmdb', 'cleaner': 'SessionCleaner',
                     'boxsets': 'TMDbBoxSets', 'themes': 'ThemeSongs', 'home': 'HomeScreenSections'}

@@ -91,6 +91,8 @@ check "media search harness" python3 scripts/ci/media-search-test.py
 check "media check harness" python3 scripts/ci/media-check-test.py
 # The picture check on a made-up library, with stand-ins for the same apps and their databases.
 check "picture check harness" python3 scripts/ci/picture-check-test.py
+# The download guard against a stand-in for qBittorrent, with made-up free space.
+check "download guard harness" python3 scripts/ci/download-guard-test.py
 # The subtitle check on a made-up library, with a stand-in for Docker that plays its sound.
 check "subtitle check harness" python3 scripts/ci/subtitle-check-test.py
 # The comparison of the apps with docs/apps/: on made-up apps with private values, none of which may

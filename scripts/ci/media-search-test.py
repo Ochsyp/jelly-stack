@@ -241,7 +241,7 @@ spec = importlib.util.spec_from_file_location('media_search', SCRIPT)
 job = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(job)
 FIXED = {'LOGFILE': '/var/log/media-search.log', 'TRANSACTION': '/var/lib/jelly-stack/transaction', 'STATEDIR': '/var/lib/jelly-stack/media-search',
-         'LOCKFILE': '/run/media-search.lock', 'PICTURES': '/var/lib/jelly-stack/picture-check/state.json', 'STACKDIR': '/srv/jelly-stack', 'DOWNLOADS': '/mnt/downloads'}
+         'LOCKFILE': '/run/media-search.lock', 'PICTURES': '/var/lib/jelly-stack/picture-check/state.json', 'GUARD': '/var/lib/jelly-stack/download-guard/state.json', 'STACKDIR': '/srv/jelly-stack', 'DOWNLOADS': '/mnt/downloads'}
 for name, value in FIXED.items():
     check('%s is %s' % (name, value), getattr(job, name) == value, getattr(job, name))
     setattr(job, name, str(SCRATCH / value.strip('/')))
@@ -400,12 +400,26 @@ world.paused['prowlarr'] = {1}
 run(hours=3)
 check('a source that is switched off is left alone', world.asked == [], world.asked)
 
+
+
+def guard(text):
+    path = pathlib.Path(job.GUARD)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+
+
 # When no search may start.
 HOLDS = (
+    ('the downloads are paused', lambda: guard('{"paused": "the system disk had less than 60 GB free", "forced": [], "told": ""}')),
     ('20 downloads wait', lambda: world.queue['sonarr'].extend(r for n in range(20) for r in entry('sonarr', n))),
     ('no source works', lambda: (world.paused.update(prowlarr={1, 2, 3}), world.dead.update({1, 2, 3}))),
     ('the disk would have less than 100 GB free', lambda: world.queue['sonarr'].extend(entry('sonarr', 1, size=200 * GB, left=158 * GB, items=8))),
     ('the download disk is not there', lambda: setattr(job, 'free_bytes', lambda: None)))
+
+# What the download guard left behind holds nothing back when it says so, or says nothing that can be read.
+for text in ('{"paused": "", "forced": [], "told": ""}', '{"paused": tr', '[]'):
+    guard(text)
+    check('the state %s holds nothing back' % text[:14], not job.downloads_paused())
 
 # --- downloads of 0 bytes --------------------------------------------------------------------------
 fresh()

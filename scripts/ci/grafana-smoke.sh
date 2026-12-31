@@ -228,7 +228,8 @@ done
 (( HISTORY > 0 )) || die "the daily-check panel's query found no Alerting line in the state history: $QUERY"
 
 # The media check's lines, made up, must reach the two rules and the home page's panels: what
-# needs a hand as one alert with its newest count, the daily line word for word.
+# needs a hand as one alert with its newest count, the daily line word for word. The download
+# guard's lines are one alert too, whatever the free space in them.
 python3 -c 'import json, sys, time
 now = time.time_ns()
 def stream(script, *lines):
@@ -241,6 +242,8 @@ print(json.dumps({"streams": [
            "State: free_gb=250 hands=1 imports=2 missing_episodes=22 missing_films=1 new_episodes=3 new_films=0 "
            "sources=2 sources_paused=1 tdarr_done=3 tdarr_failed=1 tdarr_waiting=5 release=v1.2.4"),
     stream("media-search", "Run finished: made up."),
+    stream("download-guard", "Paused 2 downloads.", "Downloads are paused: the system disk had less than 60 GB free | free_gb=59",
+           "Downloads are paused: the system disk had less than 60 GB free | free_gb=61"),
     stream("image-backup", "Backup finished successfully"),
     stream("update-containers", "Jelly Stack update complete.")]}))' |
   curl -fsS -H 'Content-Type: application/json' --data @- "$LOKI_URL/loki/api/v1/push" >/dev/null \
@@ -251,12 +254,13 @@ media_alerts() {
   api /api/prometheus/grafana/api/v1/rules | python3 -c 'import json, sys
 for g in json.load(sys.stdin)["data"]["groups"]:
     for r in g["rules"]:
-        if r["name"].startswith(("Something needs", "Media")):
+        if r["name"].startswith(("Something needs", "Media", "Downloads")):
             for a in r.get("alerts") or []:
                 if a["state"].startswith("Alerting"):
                     print(r["name"] + ": " + a["annotations"]["summary"])' | LC_ALL=C sort
 }
-WANT="Media: daily line: Missing: 22 episodes, 1 film. Tdarr: 3 done, 5 waiting.
+WANT="Downloads are paused: The downloads wait, because the system disk had less than 60 GB free. They go on by themselves from 100 GB on -- if that does not come, delete finished downloads in qBittorrent
+Media: daily line: Missing: 22 episodes, 1 film. Tdarr: 3 done, 5 waiting.
 Something needs a hand: Sonarr cannot import a download (count: 2)"
 SEEN=""
 for _ in $(seq 50); do

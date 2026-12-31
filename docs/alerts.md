@@ -14,6 +14,8 @@ arrives there, when it stays quiet, how to test it, and what to do when nothing 
   Tdarr's share of the CPU does not count. A line at the level fatal or critical pages at once.
 - "Something needs a hand" names what the hourly media check found, such as downloads that cannot be
   imported. It comes once, then once a day while it lasts ([host.md](host.md#the-media-check)).
+- "Downloads are paused" comes once when a disk is nearly full, and its resolve message once when they
+  go on ([host.md](host.md#the-download-guard)).
 - "Media: daily line" comes every day at 08:00 host time: what is new, what is missing, the torrent
   sources, Tdarr, the free space and what needs a hand.
 - The home dashboard shows all alerts that fire now, "Alert sends failed, 24 h" and "Last daily check

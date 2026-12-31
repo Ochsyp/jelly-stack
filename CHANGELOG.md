@@ -20,6 +20,16 @@ mountpoint /mnt/media && sudo install -D -m 0644 /dev/null /mnt/media/Videos/.li
 **If Pi-hole uses other upstream servers than Cloudflare's,** note them first: the install sets
 `1.1.1.1` and `1.0.0.1`.
 
+**In qBittorrent,** switch on "Recheck torrents on completion" under Options, Advanced. Nothing
+breaks without it, but a piece that was damaged on the disk then goes into the library.
+
+**After the install the download guard only watches.** Look at what it sees, then switch it on:
+
+```bash
+sudo /srv/jelly-stack/host/download-guard.py --look
+sudo /srv/jelly-stack/host/download-guard.py --on
+```
+
 ### Added
 
 - `youtube-worker` files a video only while a marker file is on the media disk. Without the disk,
@@ -32,11 +42,17 @@ mountpoint /mnt/media && sudo install -D -m 0644 /dev/null /mnt/media/Videos/.li
   account and no name of a source ([docs/apps.md](docs/apps.md#keeping-the-pages-true)).
 - The picture check finds files with missing scenes: 10 seconds or more without picture and sound.
   It replaces them like files without sound ([docs/host.md](docs/host.md#the-picture-check)).
+- The download guard, `host/download-guard.py`: it pauses the downloads below 60 GB free, and starts
+  the same ones again from 100 GB on. Discord gets one message for each. It is off after the
+  install ([docs/host.md](docs/host.md#the-download-guard)).
 
 ### Changed
 
 - The picture check reads each film it downloads before Sonarr or Radarr may import it. Until then
   it holds the download back in qBittorrent. So a damaged one never replaces the old file.
+- qBittorrent reads each finished download once more and fetches damaged pieces again. Sonarr and
+  Radarr wait for that ([docs/apps/qbittorrent.md](docs/apps/qbittorrent.md#the-other-settings)).
+- The media search and the picture check start nothing new while the downloads are paused.
 - Pi-hole's upstream servers and DNSSEC now stand in `docker-compose.yml`, so that a rebuilt host
   resolves names at once. Its page can no longer change them.
 - Pi-hole keeps its query log for 30 days instead of 91. It deletes the older entries in its first
