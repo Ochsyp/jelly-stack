@@ -61,8 +61,8 @@ To switch it off: "Settings", "Providers", then in each site the options for AI 
 ## Files that do not fit
 
 Fitting moves the whole file by one amount, or changes its speed. It cannot repair a file made for a
-version with other breaks. The [subtitle check](../host.md#the-subtitle-check) finds those at night and
-lists them.
+version with other breaks. The [subtitle check](../subtitle-check.md) finds those at night, and
+can repair them.
 
 ## Access
 
