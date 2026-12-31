@@ -124,6 +124,9 @@ Chosen in them:
 | TMDb Box Sets | makes a collection | from 2 films on |
 | Theme Songs | address for theme songs | empty ([README](../../README.md#services)) |
 
+**If Seerr ever gets a new key,** enter it in the settings of Home Screen Sections and Jellyfin Enhanced.
+Until then the rows "Discover Movies" and "Discover TV Shows" stay empty.
+
 **The look** is a theme of three style sheets, under Dashboard, Branding. Each visitor's browser loads them
 from an outside server.
 
