@@ -135,6 +135,7 @@ These steps leave two cron jobs and one unit without their program:
 | `prometheus/` | scrape and probe config, with the probe targets' examples |
 | `scripts/` | `check-local.sh`, the consistency checks, the dashboard fetch, and the test harnesses in `ci/` |
 | `squid/` | the egress proxy and the examples of its host-only lists |
+| `tdarr-flow/` | the flow that converts the films in Tdarr, its blocks and its tests |
 | `.github/`, `.githooks/` | the [standard's](https://github.com/Ochsyp/repo-standard) workflows, checks and hooks, and this repository's config |
 
 ## Related repositories

@@ -5,8 +5,8 @@ out, when Tdarr works, and what happens to the original.
 
 - **Why one form:** a device that cannot play a file makes Jellyfin convert it while someone watches.
   That is hard work for the host, and the film can stop and wait.
-- **The way it converts is a flow in Tdarr's own database,** and not in this repository. The nightly
-  backup image holds it ([host.md](../host.md#the-backup-image)).
+- **The way it converts is a flow.** This repository holds it, and [tdarr-flow.md](tdarr-flow.md) says
+  how it works and how to use it elsewhere.
 
 ## The way of a file
 
@@ -53,6 +53,10 @@ flowchart TD
 - **Subtitle files beside the film:** English, German and unmarked ones stay. Files in other languages are
   deleted as the last step. After a failed conversion they stay too.
 
+Three of these are not the flow's own defaults: German beside English, the deletion of subtitle files in
+other languages, and the word to Sonarr or Radarr. Here they are
+[variables of the libraries](tdarr-flow.md#change-a-setting).
+
 ## Broken files
 
 A film without any sound counts as broken. So does one whose sound goes on without a picture, or
@@ -92,11 +96,22 @@ How much of the processor and which folders Tdarr gets stands in `docker-compose
 
 ## Setting it up again
 
-On a new host the backup image brings everything back, the flow included. Without it:
+On a new host the backup image brings everything back, the flow's settings included. Without it:
 
 1. **Login and key:** the two files, as [setup.md](../setup.md#tdarrs-login) says, before the first start.
 2. **Libraries:** `/media/Movies`, `/media/Series` and `/media/Videos`, each with `/app/cache` as the
    folder for work in progress. Switch on the hourly search, and the caption check off.
-3. **The flow:** build one that does what [What comes out](#what-comes-out) says, and choose it in all
-   three libraries. Try it on copies first: a flow replaces files.
+3. **The flow:** import it as [tdarr-flow.md](tdarr-flow.md#bring-it-into-tdarr) says, and set these
+   variables in each library:
+
+   | Variable | Value |
+   |---|---|
+   | `sound_languages` | `eng, ger` |
+   | `subtitle_languages` | `eng, ger, unmarked` |
+   | `other_subtitles` | `delete` |
+   | `app` | `radarr` for Movies, `sonarr` for Series, `none` for Videos |
+   | `review_folder` | `/media/Review` |
+
+   The flow reaches the two apps by four global variables: `sonarr_url`, `sonarr_api_key`, `radarr_url`
+   and `radarr_api_key`.
 4. **The node:** the hours and limits of the table above.

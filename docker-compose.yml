@@ -355,6 +355,9 @@ services:
       - ${DOCKERCONFDIR}/tdarr/server:/app/server
       - ${DOCKERCONFDIR}/tdarr/configs:/app/configs
       - ${DOCKERCONFDIR}/tdarr/logs:/app/logs
+      # The blocks of the conversion flow, docs/apps/tdarr-flow.md, in a folder of their own beside
+      # any other local block. The node needs no mount: it fetches them when it connects to the server.
+      - ${DOCKERCONFDIR}/tdarr-flow/blocks:/app/server/Tdarr/Plugins/FlowPlugins/LocalFlowPlugins/jelly-stack:ro
       # On the media disk rather than under DOCKERCONFDIR: a single UHD job writes
       # tens of GB of intermediates, and the root filesystem also carries Squid's
       # access log, which Squid treats a failed write to as fatal. Keep this path
