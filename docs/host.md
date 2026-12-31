@@ -28,7 +28,7 @@ excluded by `.gitignore` and never leaves the host.
 | 01:50, 07:50 and every 3 hours until 22:50 | `picture-check.py`: finds films with missing scenes, without sound, with wrong colours or with far too little data, and fetches better ones; until you switch it on, it only writes ([below](#the-picture-check)) |
 | Every hour, at :00 | `media-check.py`: only reads, and notes what needs a hand, the numbers of Grafana's home page and, at 08:00, the daily line ([below](#the-media-check)) |
 | Every 5 minutes, at :03, :08 and so on | `download-guard.py`: pauses the downloads while a disk is nearly full; until you switch it on, it only writes ([below](#the-download-guard)) |
-| 23:00 until 02:30 at the latest | `subtitle-check.py`: finds subtitle files that do not fit the film and lists them ([below](#the-subtitle-check)) |
+| 23:00 until 02:30 at the latest | `subtitle-check.py`: lists subtitle files that do not fit the film; once you switch it on, it repairs them ([subtitle-check.md](subtitle-check.md)) |
 | Boot and Docker start | `docker-waits-for-mounts.service` holds Docker back until the media disk and the two loop images have mounted, or have failed to |
 | Boot and Docker restart | `update-firewall.service` writes the `DOCKER-USER` rules |
 | Boot | `update-release-recover.service` finishes or undoes an install a power cut stopped |
@@ -312,31 +312,8 @@ so nothing would start those downloads again.
 
 ## The subtitle check
 
-A subtitle file made for another version of an episode comes too early or too late. Bazarr moves a new
-file by one amount, but it does not see that a file still does not fit. `host/subtitle-check.py` does:
-
-1. **It compares** the English with the German file of each episode and film. Two files that fit each
-   other are taken as right.
-2. **Where they do not fit, it finds the wrong one.** A file Bazarr took out of the film itself is
-   right. Otherwise three pieces of sound of 4 minutes decide.
-3. **Where there is only one of the two languages,** it compares that file with the sound.
-
-**It changes no subtitle.** The files that do not fit, and how many seconds they are off, are in the
-list `Review/subtitles-that-do-not-fit.txt` on the media disk. The log,
-`/var/log/subtitle-check.log`, holds numbers only.
-
-**It keeps out of the way:** it works from 23:00 to 02:30, on one file at a time, with the lowest
-priority. It leaves out files that changed in the last day, and it stands still while a release is
-being installed. The first round takes some nights; after that it looks only at what is new or changed.
-
-**What it cannot tell:**
-
-- Two files that are off by the same amount fit each other, so it takes both as right.
-- A file that is off by more than a minute is found only if the other language fits the sound. It is
-  then listed without the number of seconds.
-- Music and effects can cover the speech. Then the file counts as unclear and is not listed.
-
-`sudo /srv/jelly-stack/host/subtitle-check.py --look` shows how far it is, and changes nothing.
+`host/subtitle-check.py` finds subtitle files that come too early or too late, and lists them. It can
+also repair them, once you switch that on: [subtitle-check.md](subtitle-check.md).
 
 ## The backup image
 

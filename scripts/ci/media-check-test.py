@@ -123,6 +123,7 @@ job.MARKER = str(SCRATCH / 'library-mounted')
 job.VERSION, job.PICTURES = str(SCRATCH / 'VERSION'), str(SCRATCH / 'pictures')
 job.media.GUARD = str(SCRATCH / 'guard')
 job.media.STATEDIR = str(SCRATCH / 'media-search')
+job.SUBTITLES = str(SCRATCH / 'subtitles')
 job.LOCKFILE, job.TRANSACTION, job.TDARR_DB = str(SCRATCH / 'lock'), str(SCRATCH / 'transaction'), str(SCRATCH / 'tdarr.db')
 
 
@@ -225,6 +226,18 @@ for text, words in (('{"cleared": ["2030-01-06T07:20:00", "2030-01-06T10:20:00",
     check('downloads that stood still and were removed, with the state ' + text, re.findall(r'Old downloads removed: [^.]*\.', run.text), words)
     check('and the daily line comes with the state ' + text, 'Daily:' in run.text)
 shutil.rmtree(SCRATCH / 'media-search')
+
+(SCRATCH / 'subtitles').mkdir()
+begin('2030-01-07 08:00')
+done = lambda at, result='done': {'at': at, 'result': result}
+for text, words in ((json.dumps({'files': {'a': done('2030-01-07T00:20:00'), 'b': done('2030-01-06T09:00:00'), 'c': done('2030-01-06T07:00:00'),
+                                           'd': done('2030-01-07T00:30:00', 'failed')}}), ['Subtitles repaired: 2.']),
+                    (json.dumps({'files': {'c': done('2030-01-06T07:00:00')}}), []), ('{"files', []), ('[]', []), ('{"files": {"a": 3}}', [])):
+    (SCRATCH / 'subtitles/repairs.json').write_text(text)
+    run('--look')
+    check('repaired subtitles, with the record ' + text, re.findall(r'Subtitles repaired: [^.]*\.', run.text), words)
+    check('and the daily line comes with the record ' + text, 'Daily:' in run.text)
+shutil.rmtree(SCRATCH / 'subtitles')
 
 (SCRATCH / 'pictures').mkdir()
 begin('2030-01-07 08:00')

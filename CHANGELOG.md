@@ -38,6 +38,14 @@ sudo /srv/jelly-stack/host/media-search.py --look
 sudo /srv/jelly-stack/host/media-search.py --stalled-on
 ```
 
+**The subtitle check can now repair what does not fit.** It does nothing until you ask. Let it repair
+ten files, look at the three films it names, then switch it on:
+
+```bash
+sudo /srv/jelly-stack/host/subtitle-check.py --trial 10
+sudo /srv/jelly-stack/host/subtitle-check.py --on
+```
+
 **Before a `--rollback` to a release without the guard,** run `download-guard.py --off`.
 Otherwise the downloads it has paused stay paused.
 
@@ -73,6 +81,10 @@ has no blocks then: each film fails before it begins, and the original stays.
 - The media search can remove downloads that received nothing for 14 days, and block their release.
   At most 3 a day, and it has a switch of its own
   ([docs/host.md](docs/host.md#downloads-that-stand-still)).
+- The subtitle check can repair files that do not fit, with the other language or with the sound. A
+  copy replaces the file only if it fits the sound, and the old file is kept for two days
+  ([docs/subtitle-check.md](docs/subtitle-check.md)).
+- The daily line says how many subtitles were repaired, on days with one.
 
 ### Changed
 

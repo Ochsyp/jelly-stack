@@ -158,6 +158,7 @@ The files that `.github/standard/MANIFEST` lists come from the
 | [docs/setup.md](docs/setup.md) | secrets, files only the host has, Tdarr's login, Jellyfin's user |
 | [docs/apps.md](docs/apps.md) | what each app does, and how it is set up and why |
 | [docs/host.md](docs/host.md) | folders, nightly jobs, units, the backup image |
+| [docs/subtitle-check.md](docs/subtitle-check.md) | how subtitles that do not fit are found and repaired |
 | [docs/alerts.md](docs/alerts.md) | what pages, quiet hours, tests |
 | [docs/releases.md](docs/releases.md) | how a release reaches the host, how to stop one, commands |
 | [docs/release-checks.md](docs/release-checks.md) | what the host checks, install and rollback in detail |

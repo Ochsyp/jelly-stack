@@ -40,6 +40,7 @@ PICTURES = '/var/lib/jelly-stack/picture-check'
 # Since when something is wrong, and the switch for Tdarr.
 STATEDIR = '/var/lib/jelly-stack/media-check'
 LOCKFILE = '/run/media-check.lock'
+SUBTITLES = '/var/lib/jelly-stack/subtitle-check'
 # The installed release. By day it is newer here than in the log of the nightly release check.
 VERSION = '/srv/jelly-stack/VERSION'
 # The marker youtube-worker looks for (LIBRARY_SENTINEL in docker-compose.yml). Without it the worker
@@ -261,6 +262,17 @@ class Job:
         except (OSError, ValueError, KeyError, TypeError):
             return []
 
+    def repaired(self):
+        """How many subtitle files the subtitle check has repaired since yesterday: nothing on most days."""
+        try:
+            with open(SUBTITLES + '/repairs.json') as f:
+                files = json.load(f)['files'].values()
+            yesterday = (now() - datetime.timedelta(days=1)).isoformat()
+            count = sum(x['result'] == 'done' and x['at'] > yesterday for x in files)
+            return ['Subtitles repaired: %d.' % count] if count else []
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            return []
+
     def daily_line(self):
         n = self.numbers
 
@@ -279,7 +291,7 @@ class Job:
         else:
             parts.append('Sources: not known.')
         parts.append('Tdarr: %d done, %d waiting.' % (n['tdarr_done'], n['tdarr_waiting']) if 'tdarr_done' in n else 'Tdarr: not known.')
-        parts += self.pictures() + self.removed()
+        parts += self.pictures() + self.repaired() + self.removed()
         parts.append('Free for downloads: %s.' % ('%d GB' % n['free_gb'] if 'free_gb' in n else 'not known'))
         if media.downloads_paused():
             parts.append('The downloads are paused.')

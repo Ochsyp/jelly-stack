@@ -94,8 +94,8 @@
 # nothing in Docker.
 3-59/5 * * * * root /srv/jelly-stack/host/download-guard.py
 
-# Subtitle check at 23:00: it looks for subtitle files that do not fit the film and lists them, and
-# changes none (docs/host.md). It stops by itself at 02:30, before the backup at 03:00, and writes
+# Subtitle check at 23:00: it lists subtitle files that do not fit the film, and repairs them once it is
+# switched on (docs/subtitle-check.md). It ends at 02:30, before the backup at 03:00, and writes
 # its own subtitle-check.log. Its own lock only: it changes nothing in Docker.
 0 23 * * * root nice -n 19 ionice -c3 /srv/jelly-stack/host/subtitle-check.py
 
