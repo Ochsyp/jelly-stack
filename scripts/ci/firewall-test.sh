@@ -219,8 +219,10 @@ make_copy() {
 
 # Run the copy with "$@"; RC gets its exit status. The pid file lets a stub signal the run.
 # Bounded, so a run that hangs fails its case instead of holding CI to GitHub's 6-hour limit.
+# A test started with & or nohup has INT or HUP ignored, and bash cannot trap what was ignored at its
+# start, so env gives the run the default signals, as cron and systemd do.
 run_fw() {
-  timeout 300 bash -c 'echo "$$" > "$FW_STATE/pid"; exec bash "$@"' _ "$COPY" "$@" > "$FW_STATE/out" 2>&1
+  timeout 300 env --default-signal=INT,HUP bash -c 'echo "$$" > "$FW_STATE/pid"; exec bash "$@"' _ "$COPY" "$@" > "$FW_STATE/out" 2>&1
   RC=$?
   [[ "$RC" != 124 ]] || fail 'the run did not end within 300s'
 }
@@ -446,7 +448,7 @@ done
 begin 'SIGHUP while the run waits, its terminal gone: the log still says so'
 rm -f "$FW_STATE/squid_ready"
 echo '2 HUP' > "$FW_STATE/signal_exec"
-timeout 300 bash -c 'echo "$$" > "$FW_STATE/pid"; exec bash "$1"' _ "$COPY" > /dev/full 2> "$FW_STATE/out"
+timeout 300 env --default-signal=INT,HUP bash -c 'echo "$$" > "$FW_STATE/pid"; exec bash "$1"' _ "$COPY" > /dev/full 2> "$FW_STATE/out"
 RC=$?
 expect_rc 129
 expect_chain expected
@@ -455,7 +457,7 @@ end
 
 # A `| tee` or `| less` whose reader is gone: every write to stdout fails, and the run carries on.
 begin 'stdout is a pipe nobody reads: the run completes'
-{ timeout 300 bash -c 'echo "$$" > "$FW_STATE/pid"; exec bash "$1"' _ "$COPY"; echo "$?" > "$FW_STATE/rc"; } 2> "$FW_STATE/out" | true
+{ timeout 300 env --default-signal=INT,HUP bash -c 'echo "$$" > "$FW_STATE/pid"; exec bash "$1"' _ "$COPY"; echo "$?" > "$FW_STATE/rc"; } 2> "$FW_STATE/out" | true
 RC="$(cat "$FW_STATE/rc")"
 expect_rc 0
 expect_chain expected

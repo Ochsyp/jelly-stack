@@ -98,6 +98,7 @@ has no blocks then: each film fails before it begins, and the original stays.
   could change the next one.
 - The test of Prowlarr's sources waits until Prowlarr gives its lists. Right after its start it can
   answer with an error, which failed the test on GitHub now and then.
+- The firewall test also passes when it is started in the background.
 
 ## [4.5.0] - 2026-12-26
 
