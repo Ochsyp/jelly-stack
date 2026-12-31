@@ -15,7 +15,10 @@
 #   - search for what is missing: one round a week, from Sunday on, and one more when a paused
 #     source works again, at most once a day;
 #   - search for a better version of what is below the target quality, each once in 30 days. It has
-#     a switch of its own and takes only what the others leave.
+#     a switch of its own and takes only what the others leave;
+#   - remove downloads that have received nothing for STILL_DAYS days, and block that release. This
+#     has a switch of its own too. qBittorrent's own numbers say what a download received, and how
+#     long it was neither stopped nor in the queue. Only time in which a source worked counts.
 # All searches together stay below MAX_SEARCHES a day. It holds back while an app has many
 # downloads waiting, no source works, or the download disk would run full.
 #
@@ -30,11 +33,14 @@
 #   sudo /srv/jelly-stack/host/media-search.py --off     # from now on it only writes down
 #   sudo /srv/jelly-stack/host/media-search.py --better-on     # from now on also better versions
 #   sudo /srv/jelly-stack/host/media-search.py --better-off    # no better versions any more
+#   sudo /srv/jelly-stack/host/media-search.py --stalled-on    # from now on also remove what stands still
+#   sudo /srv/jelly-stack/host/media-search.py --stalled-off   # remove none of them any more
 # -------------------------------------------------------
 
 import datetime
 import fcntl
 import http.client
+import importlib.util
 import json
 import os
 import re
@@ -50,7 +56,8 @@ import xml.etree.ElementTree as ET
 LOGFILE="/var/log/media-search.log"
 # An unfinished install of a release: every job that changes something stands still meanwhile.
 TRANSACTION = '/var/lib/jelly-stack/transaction'
-# The two switches, today's counters, the paused sources, the last searches and the empty downloads.
+# The switches, today's counters, the paused sources, the last searches, the empty downloads and those that
+# stand still.
 STATEDIR = '/var/lib/jelly-stack/media-search'
 LOCKFILE = '/run/media-search.lock'
 STACKDIR = '/srv/jelly-stack'
@@ -69,12 +76,23 @@ BETTER_AFTER = 30       # days until the same better version is searched for aga
 MAX_TESTS = 8           # a day, for one source in one app
 MAX_EMPTY = 5           # more empty downloads at once mean something else is wrong
 EMPTY_AFTER = 2.5       # hours; the runs are 3 hours apart
+STILL_DAYS = 14         # days a download may receive nothing
+MAX_STILL = 3           # of these a day
+# When nothing at all has arrived for so many hours, the connection is the fault and no single download.
+NOTHING_ARRIVES = min(72, STILL_DAYS * 24 / 4)
+LONGEST_GAP = 7         # hours one run can add; the runs are at most 6 hours apart
 QUEUE_FULL = 20         # downloads in one app
 KEEP_FREE = 100 * 10**9
 TIMEOUT = 30            # seconds
 TEST_TIMEOUT = 180      # a source behind a browser check answers slowly
 
-# Only the picture check asks qBittorrent.
+# In qBittorrent: the states in which a download could receive something, the tag that keeps one, and those of
+# the picture check and the download guard.
+RUNNING = ('downloading', 'stalledDL', 'metaDL', 'forcedDL', 'forcedMetaDL')
+STOPPED = ('stoppedDL', 'pausedDL')
+KEEP, CHECKED, GUARDED = 'keep', 'picture-check', 'low-disk'
+
+# The picture check knows how to ask qBittorrent.
 PORT = {'prowlarr': 9696, 'sonarr': 8989, 'radarr': 7878, 'qbittorrent': 8090}
 NAME = {'prowlarr': 'Prowlarr', 'sonarr': 'Sonarr', 'radarr': 'Radarr', 'qbittorrent': 'qBittorrent'}
 APPS = ('sonarr', 'radarr')
@@ -131,6 +149,25 @@ def downloads_paused():
         return False
 
 
+def pictures():
+    """The picture check, which knows how to talk to qBittorrent. Loaded only when a run needs it."""
+    sys.dont_write_bytecode = True
+    spec = importlib.util.spec_from_file_location('picture_check', os.path.join(os.path.dirname(os.path.realpath(__file__)), 'picture-check.py'))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def picture_runs(app):
+    """The downloads the picture check has started for an app: the episode or film of each, and what it noted."""
+    try:
+        with open(PICTURES) as f:
+            items = json.load(f)['items'].items()
+        return [(int(key.split(' ')[1]), item['run']) for key, item in items if key.split(' ')[0] == app and 'run' in item]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError):
+        return []
+
+
 class App:
     def __init__(self, app):
         self.app, self.name = app, NAME[app]
@@ -166,6 +203,7 @@ class Job:
     def __init__(self, live, look):
         self.live, self.look = live, look       # live: it acts; look: it writes no file at all
         self.better = os.path.exists(STATEDIR + '/better-on')
+        self.stalled = os.path.exists(STATEDIR + '/stalled-on')
         self.today = now().date().isoformat()
         self.apps, self.paused, self.back = {}, 0, False
         self.load()
@@ -178,7 +216,8 @@ class Job:
             write_log(line)
 
     def load(self):
-        empty = {'day': self.today, 'searches': 0, 'tests': {}, 'paused': [], 'week': '', 'extra': '', 'round': '', 'searched': {}, 'better': {}, 'empty': {}, 'alarm': ''}
+        empty = {'day': self.today, 'searches': 0, 'tests': {}, 'paused': [], 'week': '', 'extra': '', 'round': '', 'searched': {}, 'better': {}, 'empty': {}, 'alarm': '',
+                 'stalled': {}, 'traffic': {}, 'cleared': []}
         self.state = dict(empty)
         try:
             with open(STATEDIR + '/state.json') as f:
@@ -286,16 +325,9 @@ class Job:
         downloads = {}
         for record in app.get('queue?page=1&pageSize=1000')['records']:
             downloads.setdefault(record.get('downloadId') or 'record %d' % record['id'], []).append(record)
-        try:
-            with open(PICTURES) as f:
-                items = json.load(f)['items'].items()
-        except (OSError, ValueError, KeyError, TypeError, AttributeError):
-            items = ()
-        for key, item in items:
-            name, number = key.split(' ')
-            run = item.get('run', {})
-            if name == app.app and 'held' in run and 'passed' not in run:
-                downloads.setdefault(run['held'], []).append({'episodeId' if name == 'sonarr' else 'movieId': int(number), 'sizeleft': run.get('left', 0)})
+        for number, run in picture_runs(app.app):
+            if 'held' in run and 'passed' not in run:
+                downloads.setdefault(run['held'], []).append({'episodeId' if app.app == 'sonarr' else 'movieId': number, 'sizeleft': run.get('left', 0)})
         return downloads
 
     def clear_empty(self, queues, held):
@@ -460,6 +492,113 @@ class Job:
             self.say('INFO', '%s %d of %d searches for better versions that are due%s.' % (
                 'Started' if live else 'Would start', count, len(due), '' if self.better else '; --better-on switches that on'))
 
+    # --- downloads that stand still ----------------------------------------------------------------
+    def clear_still(self, queues, works):
+        """Count how long each download has received nothing, and remove those that have waited too long."""
+        module, clients = pictures(), {}
+        try:
+            for app in queues:
+                clients[app] = module.Client(app)
+            if not clients:
+                return
+            client = next(iter(clients.values()))
+            line, torrents = json.loads(client.send('transfer/info')[0]), client.get('info')
+            alive = self.traffic(line['dl_info_data']) and line['connection_status'] != 'disconnected'
+            due = self.count(torrents, {c.category: app for app, c in clients.items()}, bool(works) and alive and not downloads_paused())
+        except (module.AppDown, module.CannotRead, KeyError, TypeError, ValueError):
+            self.say('WARN', 'qBittorrent did not answer as expected; the next run counts on.')
+            return
+        self.save()
+        ready = [h for h in due if self.may_go(h, queues) and self.reachable(self.state['stalled'][h]['app'], lambda a, h=h: self.grabbed(a, h))]
+        if self.look:
+            self.show(torrents, due, ready)
+        if not works or not alive or downloads_paused():
+            return
+        room = MAX_STILL - sum(x.startswith(self.today) for x in self.state['cleared'])
+        if self.live and self.stalled:
+            for h in ready[:max(0, room)]:
+                app = self.state['stalled'][h]['app']
+                self.reachable(app, lambda a, h=h, c=clients[app], q=queues[app]: self.remove(a, c, module.AppDown, h, q[h.upper()][0]['id']))
+        elif ready and not self.look:
+            self.say('INFO', 'Would remove %d download%s that received nothing for %d days%s.' % (
+                len(ready), '' if len(ready) == 1 else 's', STILL_DAYS, '' if self.stalled else '; --stalled-on switches that on'))
+
+    def traffic(self, data):
+        """Whether qBittorrent has received anything lately. Its count starts at 0 when it does."""
+        seen = self.state['traffic']
+        if not seen or data > seen['data'] or 0 < data < seen['data']:
+            seen['at'] = now().isoformat()
+        seen['data'] = data
+        return now() - datetime.datetime.fromisoformat(seen['at']) < datetime.timedelta(hours=NOTHING_ARRIVES)
+
+    def count(self, torrents, apps, counts):
+        """Bring the hours of each download up to date; those that have waited long enough, the longest first."""
+        # Of an app that did not answer nothing is forgotten.
+        seen = self.state['stalled']
+        kept = {h: x for h, x in seen.items() if x['app'] not in apps.values()}
+        for t in torrents:
+            tags = tags_of(t)
+            if t['category'] not in apps or {KEEP, CHECKED} & tags:
+                continue
+            # Finished, or stopped by you. While only the list of its files is missing, nothing is left to load either.
+            if t['state'] not in RUNNING and (not t['amount_left'] or t['state'] in STOPPED and GUARDED not in tags):
+                continue
+            new = {'app': apps[t['category']], 'added': t['added_on'], 'got': t['downloaded'], 'active': t['time_active'], 'hours': 0}
+            old = seen.get(t['hash'])
+            # Its numbers can go back when qBittorrent was cut off. That is no new data, and no time either.
+            if old and old['added'] == new['added'] and new['got'] <= old['got']:
+                time = max(0, new['active'] - old['active']) / 3600 if counts and t['state'] in RUNNING else 0
+                new['hours'] = old['hours'] + min(LONGEST_GAP, time)
+            kept[t['hash']] = new
+        self.state['stalled'] = kept
+        return sorted((h for h, x in kept.items() if x['hours'] >= STILL_DAYS * 24 and x['app'] in apps.values()), key=lambda h: -kept[h]['hours'])
+
+    def may_go(self, h, queues):
+        """Whether its app has it in the queue, and the picture check has not started it."""
+        app = self.state['stalled'][h]['app']
+        records = queues[app].get(h.upper()) or [{}]
+        started = {number for number, _ in picture_runs(app)}
+        return 'id' in records[0] and not started & {r.get('episodeId' if app == 'sonarr' else 'movieId') for r in records}
+
+    def grabbed(self, app, h):
+        """Without a note of the grab the app would delete the download and could not block its release."""
+        rows = app.get('history?page=1&pageSize=100&downloadId=' + h.upper())['records']
+        return any(str(r.get('eventType')).lower() == 'grabbed' for r in rows)
+
+    def remove(self, app, client, down, h, record):
+        """Look once more, because the lists are some time old; then the app deletes it and blocks the release."""
+        seen = self.state['stalled'][h]
+        try:
+            t = client.torrent(h)
+        except down:
+            raise AppDown('qbittorrent') from None
+        if not t or t['downloaded'] != seen['got'] or t['state'] not in RUNNING or t['category'] != client.category or {KEEP, CHECKED} & tags_of(t):
+            return
+        # Counted and saved first, so that a crash cannot lead to more.
+        self.state['cleared'] = [x for x in self.state['cleared'] if x > (now() - datetime.timedelta(days=2)).isoformat()] + [now().isoformat()]
+        self.save()
+        status, _ = app.api('DELETE', 'queue/%d?removeFromClient=true&blocklist=true&skipRedownload=true' % record, allowed=(404,))
+        if status == 404:
+            self.state['cleared'].pop()
+            self.save()
+            return
+        del self.state['stalled'][h]
+        self.save()
+        self.say('INFO', 'Removed a download in %s that received nothing for %d days, and blocked that release. %d %% of it was there. %d of %d today.' % (
+            app.name, STILL_DAYS, int(t['progress'] * 100), sum(x.startswith(self.today) for x in self.state['cleared']), MAX_STILL))
+
+    def show(self, torrents, due, ready):
+        """What has waited for a day or more, by number: the day it was added finds it in qBittorrent's list."""
+        progress = {t['hash']: t['progress'] for t in torrents}
+        rows = sorted((x for x in self.state['stalled'].items() if x[1]['hours'] >= 24 and x[0] in progress), key=lambda x: -x[1]['hours'])
+        print('%d downloads have received nothing for a day or more.%s' % (len(rows), '' if self.stalled else ' Removing them is not switched on.'))
+        for n, (h, x) in enumerate(rows, 1):
+            what = ''
+            if h in due:
+                what = ': it would go, %d a day' % MAX_STILL if h in ready else ': it stays, because its app cannot block it or the picture check started it'
+            print('  %d. %s, added %s, %d %% there, %d of %d days without data%s' % (
+                n, NAME[x['app']], datetime.date.fromtimestamp(x['added']), int(progress[h] * 100), min(STILL_DAYS, x['hours'] // 24), STILL_DAYS, what))
+
     # --- one run -----------------------------------------------------------------------------------
     def run(self):
         if not self.live:
@@ -480,6 +619,7 @@ class Job:
         self.clear_empty(queues, held)
         missing, started = self.search(queues, held)
         self.improve(queues, held, started)
+        self.clear_still(queues, works)
         self.say('INFO', 'Run finished: %d of %d sources paused at the start, %d searches missing items need, %d of %d searches used today.' % (
             self.paused, len(sources), missing, self.state['searches'], MAX_SEARCHES))
 
@@ -500,14 +640,18 @@ def paused_rows(rows, health):
     return [paused[i] for i in sorted(paused)]
 
 
+def tags_of(torrent):
+    return {x.strip() for x in torrent['tags'].split(',')}
+
+
 def write_log(line):
     with open(LOGFILE, 'a') as f:
         f.write(line + '\n')
 
 
 def switch(name):
-    """--on, --off, --better-on and --better-off: a file in the state folder is the switch."""
-    path = STATEDIR + ('/better-on' if name.startswith('--better') else '/on')
+    """A file in the state folder is the switch, by its name without the dashes."""
+    path = '%s/%s' % (STATEDIR, name.strip('-').replace('off', 'on'))
     if name.endswith('on'):
         open(path, 'w').close()
     elif os.path.exists(path):
@@ -515,15 +659,17 @@ def switch(name):
     print({'--on': 'The media search is on: it works from its next run.',
            '--off': 'The media search is off: it only writes down what it would do. Downloads that run go on.',
            '--better-on': 'The search for better versions is on, from the next run.',
-           '--better-off': 'The search for better versions is off. Downloads that run go on.'}[name])
-    if name == '--better-on' and not os.path.exists(STATEDIR + '/on'):
-        print('The media search itself is off, so nothing is searched for until you run it with --on.')
+           '--better-off': 'The search for better versions is off. Downloads that run go on.',
+           '--stalled-on': 'The removal of downloads that receive nothing for %d days is on, from the next run.' % STILL_DAYS,
+           '--stalled-off': 'The removal of downloads that stand still is off. Their days are still counted.'}[name])
+    if name in ('--better-on', '--stalled-on') and not os.path.exists(STATEDIR + '/on'):
+        print('The media search itself is off, so nothing happens until you run it with --on.')
 
 
 def main(args):
-    switches = (['--on'], ['--off'], ['--better-on'], ['--better-off'])
+    switches = (['--on'], ['--off'], ['--better-on'], ['--better-off'], ['--stalled-on'], ['--stalled-off'])
     if args not in ([], ['--look']) + switches:
-        print('Usage: media-search.py [--look | --on | --off | --better-on | --better-off]', file=sys.stderr)
+        print('Usage: media-search.py [--look | --on | --off | --better-on | --better-off | --stalled-on | --stalled-off]', file=sys.stderr)
         return 64
     look = args == ['--look']
     try:

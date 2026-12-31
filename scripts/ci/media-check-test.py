@@ -122,6 +122,7 @@ job.LOGFILE, job.STATEDIR = str(SCRATCH / 'log'), str(SCRATCH / 'state')
 job.MARKER = str(SCRATCH / 'library-mounted')
 job.VERSION, job.PICTURES = str(SCRATCH / 'VERSION'), str(SCRATCH / 'pictures')
 job.media.GUARD = str(SCRATCH / 'guard')
+job.media.STATEDIR = str(SCRATCH / 'media-search')
 job.LOCKFILE, job.TRANSACTION, job.TDARR_DB = str(SCRATCH / 'lock'), str(SCRATCH / 'transaction'), str(SCRATCH / 'tdarr.db')
 
 
@@ -214,6 +215,16 @@ run(hours=24)
 check('the next day again', run.text.count('Daily:'), 1)
 check('it says that the downloads are paused', 'Free for downloads: 250 GB. The downloads are paused.' in run.text, True)
 pathlib.Path(job.media.GUARD).unlink()
+
+(SCRATCH / 'media-search').mkdir()
+begin('2030-01-07 08:00')
+for text, words in (('{"cleared": ["2030-01-06T07:20:00", "2030-01-06T10:20:00", "2030-01-07T01:20:00"]}', ['Old downloads removed: 2.']),
+                    ('{"cleared": ["2030-01-06T07:20:00"]}', []), ('{"searches": 3}', []), ('{"cle', []), ('[]', [])):
+    (SCRATCH / 'media-search/state.json').write_text(text)
+    run('--look')
+    check('downloads that stood still and were removed, with the state ' + text, re.findall(r'Old downloads removed: [^.]*\.', run.text), words)
+    check('and the daily line comes with the state ' + text, 'Daily:' in run.text)
+shutil.rmtree(SCRATCH / 'media-search')
 
 (SCRATCH / 'pictures').mkdir()
 begin('2030-01-07 08:00')

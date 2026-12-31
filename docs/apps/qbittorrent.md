@@ -67,6 +67,9 @@ Radarr show a download as queued while it runs, and take the file only after it.
 **The tag `low-disk`** marks a download that the [download guard](../host.md#the-download-guard) has
 paused. It starts it again by itself. Take the tag off, and the download stays paused.
 
+**The tag `keep`** is yours. A download with it stays, however long it
+[receives nothing](../host.md#downloads-that-stand-still).
+
 **Program files are never loaded.** Some releases brought them. The 27 patterns cover:
 
 - **programs:** `*.exe`, `*.scr`, `*.com`, `*.pif`, `*.cpl`, `*.msi`, `*.msp`, `*.dll`, `*.jar`, `*.apk`;

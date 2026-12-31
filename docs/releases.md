@@ -177,7 +177,7 @@ code that checks it.
 | `/var/lib/jelly-stack/failed`, `history` | Failed installs, and every record and install |
 | `/var/lib/jelly-stack/alert-path-watchdog/` | The alert path watchdog's state: the parts of an open alarm, the count of failed sends and the day of the last `.env` error |
 | `/var/lib/jelly-stack/media-check/` | The media check's state: since when something is wrong, the day of its last daily line, and the switch for Tdarr |
-| `/var/lib/jelly-stack/media-search/` | The media search's state: its two switches, today's searches and tests, the paused sources, the last searches, and the empty downloads it has seen |
+| `/var/lib/jelly-stack/media-search/` | The media search's state: its three switches, today's searches and tests, paused sources, last searches, empty downloads, and how long each download has received nothing |
 | `/var/lib/jelly-stack/picture-check/` | The picture check's state: its switches, what it found, the downloads it started, and where the old files were; root only |
 | `/var/lib/jelly-stack/download-guard/` | The download guard's state: its switch, and since when and why the downloads are paused; root only |
 | `/var/lib/jelly-stack/subtitle-check/` | What the subtitle check found, with the names of the films; root only |
