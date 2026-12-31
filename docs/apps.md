@@ -36,7 +36,7 @@ puts its videos into the library by itself; Tdarr and Jellyfin treat them like t
 | Prowlarr | knows the sources, and asks them for the two | [prowlarr.md](apps/prowlarr.md) |
 | qBittorrent, Jackett | download; search by hand | [qbittorrent.md](apps/qbittorrent.md) |
 | Bazarr | subtitles | [bazarr.md](apps/bazarr.md) |
-| Tdarr | converts every file into one form | [tdarr.md](apps/tdarr.md) |
+| Tdarr | converts every file into one form | [tdarr.md](apps/tdarr.md), and its flow in [tdarr-flow.md](apps/tdarr-flow.md) |
 | Jellyfin | shows the library and plays it | [jellyfin.md](apps/jellyfin.md) |
 | Seerr | takes requests | [seerr.md](apps/seerr.md) |
 | YouTube Manager | downloads videos and channels from YouTube | [youtube.md](apps/youtube.md) |

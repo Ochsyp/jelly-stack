@@ -1,0 +1,377 @@
+{
+ "_id": "jellySettings",
+ "name": "1 - Settings",
+ "description": "The values. Change only this flow",
+ "tags": "",
+ "flowPlugins": [
+  {
+   "name": "The film to work on 📁",
+   "sourceRepo": "Community",
+   "pluginName": "inputFile",
+   "version": "1.0.0",
+   "inputsDB": {
+    "fileAccessChecks": "true"
+   },
+   "fpEnabled": true,
+   "id": "jellySettings_in",
+   "position": {
+    "x": 0,
+    "y": 0
+   }
+  },
+  {
+   "name": "Can't read the file 🚨",
+   "sourceRepo": "Community",
+   "pluginName": "failFlow",
+   "version": "1.0.0",
+   "inputsDB": {
+    "reason": "The file cannot be read"
+   },
+   "fpEnabled": true,
+   "id": "jellySettings_bad",
+   "position": {
+    "x": 190,
+    "y": 60
+   }
+  },
+  {
+   "name": "Settings - Picture 🎯",
+   "sourceRepo": "Local",
+   "pluginName": "jellySetPicture",
+   "version": "1.0.0",
+   "inputsDB": {
+    "picture": "when needed",
+    "codec": "h264",
+    "max_size": "1080p",
+    "hdr": "normal colours",
+    "deinterlace": "smooth",
+    "max_key_gap": "12",
+    "key_frame_every": "2",
+    "above_4k": "like the rest",
+    "skip_picture": "",
+    "skip_film": "",
+    "extra_filter": ""
+   },
+   "fpEnabled": true,
+   "id": "jellySettings_setPicture",
+   "position": {
+    "x": 0,
+    "y": 130
+   }
+  },
+  {
+   "name": "Settings - Quality 🎯",
+   "sourceRepo": "Local",
+   "pluginName": "jellySetQuality",
+   "version": "1.0.0",
+   "inputsDB": {
+    "aim": "quality",
+    "max_rate_480p": "8000k",
+    "max_rate_576p": "8000k",
+    "max_rate_720p": "8000k",
+    "max_rate_1080p": "8000k",
+    "max_rate_1440p": "9000k",
+    "max_rate_4k": "24000k",
+    "max_rate_4k_hdr": "30000k",
+    "max_rate_8k": "60000k",
+    "own_rate_factor": "1.25",
+    "rate_480p": "1500k",
+    "rate_576p": "2000k",
+    "rate_720p": "2700k",
+    "rate_1080p": "5000k",
+    "rate_1440p": "7700k",
+    "rate_4k": "14000k",
+    "rate_4k_hdr": "17500k",
+    "rate_8k": "40000k",
+    "peak_factor": "2",
+    "buffer_factor": "4",
+    "rate_limit": "115",
+    "below_rate": "use quality"
+   },
+   "fpEnabled": true,
+   "id": "jellySettings_setQuality",
+   "position": {
+    "x": 0,
+    "y": 192
+   }
+  },
+  {
+   "name": "Settings - Encoder 🎯",
+   "sourceRepo": "Local",
+   "pluginName": "jellySetEncoder",
+   "version": "1.0.0",
+   "inputsDB": {
+    "encoder": "auto",
+    "encoder_fallback": "processor",
+    "hardware_decoding": "false",
+    "extra_input": "",
+    "extra_output": "-max_muxing_queue_size 9999",
+    "show_maker": "nvidia",
+    "show_format": "h264",
+    "quality_nvidia_h264": "25",
+    "speed_nvidia_h264": "p7",
+    "extra_nvidia_h264": "-bf 4 -spatial-aq 1 -rc-lookahead 27",
+    "quality_nvidia_hevc": "27",
+    "speed_nvidia_hevc": "p7",
+    "extra_nvidia_hevc": "-spatial-aq 1 -rc-lookahead 27",
+    "quality_nvidia_av1": "32",
+    "speed_nvidia_av1": "p7",
+    "extra_nvidia_av1": "-spatial-aq 1 -rc-lookahead 27",
+    "quality_intel_h264": "23",
+    "speed_intel_h264": "veryslow",
+    "extra_intel_h264": "",
+    "quality_intel_hevc": "25",
+    "speed_intel_hevc": "veryslow",
+    "extra_intel_hevc": "",
+    "quality_intel_av1": "30",
+    "speed_intel_av1": "veryslow",
+    "extra_intel_av1": "",
+    "quality_amd_h264": "23",
+    "speed_amd_h264": "quality",
+    "extra_amd_h264": "-usage transcoding",
+    "quality_amd_hevc": "25",
+    "speed_amd_hevc": "quality",
+    "extra_amd_hevc": "-usage transcoding",
+    "quality_amd_av1": "30",
+    "speed_amd_av1": "quality",
+    "extra_amd_av1": "-usage transcoding",
+    "quality_vaapi_h264": "23",
+    "speed_vaapi_h264": "29",
+    "extra_vaapi_h264": "",
+    "quality_vaapi_hevc": "25",
+    "speed_vaapi_hevc": "29",
+    "extra_vaapi_hevc": "",
+    "quality_vaapi_av1": "30",
+    "speed_vaapi_av1": "29",
+    "extra_vaapi_av1": "",
+    "quality_apple_h264": "60",
+    "speed_apple_h264": "",
+    "extra_apple_h264": "",
+    "quality_apple_hevc": "60",
+    "speed_apple_hevc": "",
+    "extra_apple_hevc": "",
+    "quality_rockchip_h264": "23",
+    "speed_rockchip_h264": "",
+    "extra_rockchip_h264": "",
+    "quality_rockchip_hevc": "25",
+    "speed_rockchip_hevc": "",
+    "extra_rockchip_hevc": "",
+    "quality_processor_h264": "20",
+    "speed_processor_h264": "medium",
+    "extra_processor_h264": "-x264-params rc-lookahead=32",
+    "quality_processor_hevc": "20",
+    "speed_processor_hevc": "medium",
+    "extra_processor_hevc": "-x265-params log-level=error",
+    "quality_processor_av1": "20",
+    "speed_processor_av1": "6",
+    "extra_processor_av1": "-svtav1-params mbr-overshoot-pct=0"
+   },
+   "fpEnabled": true,
+   "id": "jellySettings_setEncoder",
+   "position": {
+    "x": 0,
+    "y": 254
+   }
+  },
+  {
+   "name": "Settings - Sound 🎯",
+   "sourceRepo": "Local",
+   "pluginName": "jellySetSound",
+   "version": "1.0.0",
+   "inputsDB": {
+    "sound_tracks": "best of each language",
+    "sound_languages": "eng",
+    "sound_unmarked": "keep",
+    "sound_commentary": "remove",
+    "sound_codec": "aac",
+    "sound_channels": "5.1",
+    "sound_rate": "120k",
+    "sound_rate_mono": "240k",
+    "convert_sound": "when needed",
+    "sound_limit": "120k",
+    "loudness": "-16",
+    "loudness_mode": "whole film",
+    "loudness_peak": "-1.5",
+    "loudness_range": "11",
+    "max_boost": "20",
+    "channel_order": "most first",
+    "codec_order": "flac, truehd, pcm_s24le, pcm_s16le, dts, eac3, opus, ac3"
+   },
+   "fpEnabled": true,
+   "id": "jellySettings_setSound",
+   "position": {
+    "x": 0,
+    "y": 316
+   }
+  },
+  {
+   "name": "Settings - Subtitles & file 🎯",
+   "sourceRepo": "Local",
+   "pluginName": "jellySetSubtitles",
+   "version": "1.0.0",
+   "inputsDB": {
+    "container": "mp4",
+    "subtitles": "in the film",
+    "subtitle_languages": "eng, unmarked",
+    "subtitle_sdh": "keep",
+    "subtitle_commentary": "remove",
+    "picture_subtitles": "report",
+    "subtitle_folder": "",
+    "remove_duplicates": "true",
+    "remove_covers": "true",
+    "clean_titles": "true",
+    "keep_fonts": "true",
+    "keep_data": "true",
+    "mkv_statistics": "true"
+   },
+   "fpEnabled": true,
+   "id": "jellySettings_setSubtitles",
+   "position": {
+    "x": 0,
+    "y": 378
+   }
+  },
+  {
+   "name": "Settings - Checks & saving 🎯",
+   "sourceRepo": "Local",
+   "pluginName": "jellySetSaving",
+   "version": "1.0.0",
+   "inputsDB": {
+    "app": "none",
+    "keep_original": "false",
+    "result_folder": "",
+    "review_folder": "",
+    "review_tries": "new time stamps",
+    "tries": "4",
+    "too_large": "keep the old picture",
+    "live_size_limit": "500",
+    "live_size_wait": "40",
+    "check": "full",
+    "min_length": "99.5",
+    "max_length": "100.5",
+    "min_file_size": "3",
+    "max_file_size": "off",
+    "keep_date": "true",
+    "redo": "false"
+   },
+   "fpEnabled": true,
+   "id": "jellySettings_setSaving",
+   "position": {
+    "x": 0,
+    "y": 440
+   }
+  },
+  {
+   "name": "Go to Flow 2 Convert ➡️",
+   "sourceRepo": "Community",
+   "pluginName": "goToFlow",
+   "version": "2.0.0",
+   "inputsDB": {
+    "flowId": "jellyConvert",
+    "pluginId": "jellyConvert_start"
+   },
+   "fpEnabled": true,
+   "id": "jellySettings_go",
+   "position": {
+    "x": 0,
+    "y": 502
+   }
+  },
+  {
+   "name": "ℹ️ Double-click a block to change its values.\n\nA library variable with the same name wins, for example\nquality_nvidia_h264 = 23",
+   "sourceRepo": "Community",
+   "pluginName": "comment",
+   "version": "1.0.0",
+   "inputsDB": {},
+   "fpEnabled": true,
+   "id": "jellySettings_n_setPicture",
+   "position": {
+    "x": -190,
+    "y": -25
+   }
+  }
+ ],
+ "flowEdges": [
+  {
+   "source": "jellySettings_in",
+   "sourceHandle": "1",
+   "target": "jellySettings_setPicture",
+   "targetHandle": null,
+   "id": "jellySettings_in_1_setPicture",
+   "type": "smoothstep",
+   "animated": true
+  },
+  {
+   "source": "jellySettings_setPicture",
+   "sourceHandle": "1",
+   "target": "jellySettings_setQuality",
+   "targetHandle": null,
+   "id": "jellySettings_setPicture_1_setQuality",
+   "type": "smoothstep",
+   "animated": true
+  },
+  {
+   "source": "jellySettings_setQuality",
+   "sourceHandle": "1",
+   "target": "jellySettings_setEncoder",
+   "targetHandle": null,
+   "id": "jellySettings_setQuality_1_setEncoder",
+   "type": "smoothstep",
+   "animated": true
+  },
+  {
+   "source": "jellySettings_setEncoder",
+   "sourceHandle": "1",
+   "target": "jellySettings_setSound",
+   "targetHandle": null,
+   "id": "jellySettings_setEncoder_1_setSound",
+   "type": "smoothstep",
+   "animated": true
+  },
+  {
+   "source": "jellySettings_setSound",
+   "sourceHandle": "1",
+   "target": "jellySettings_setSubtitles",
+   "targetHandle": null,
+   "id": "jellySettings_setSound_1_setSubtitles",
+   "type": "smoothstep",
+   "animated": true
+  },
+  {
+   "source": "jellySettings_setSubtitles",
+   "sourceHandle": "1",
+   "target": "jellySettings_setSaving",
+   "targetHandle": null,
+   "id": "jellySettings_setSubtitles_1_setSaving",
+   "type": "smoothstep",
+   "animated": true
+  },
+  {
+   "source": "jellySettings_setSaving",
+   "sourceHandle": "1",
+   "target": "jellySettings_go",
+   "targetHandle": null,
+   "id": "jellySettings_setSaving_1_go",
+   "type": "smoothstep",
+   "animated": true
+  },
+  {
+   "source": "jellySettings_in",
+   "sourceHandle": "err1",
+   "target": "jellySettings_bad",
+   "targetHandle": null,
+   "id": "jellySettings_in_err1_bad",
+   "type": "smoothstep",
+   "animated": true
+  },
+  {
+   "source": "jellySettings_n_setPicture",
+   "sourceHandle": "1",
+   "target": "jellySettings_setPicture",
+   "targetHandle": null,
+   "id": "jellySettings_n_setPicture_1_setPicture",
+   "type": "smoothstep",
+   "animated": true
+  }
+ ]
+}

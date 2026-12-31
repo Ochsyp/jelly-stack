@@ -6,7 +6,7 @@
 # Runs every config check that needs no CI runner: shell syntax, JSON, cross-file
 # consistency, the firewall, updater, preflight, install, guards, container update, image pin,
 # mount watchdog, alert path watchdog, image and dashboard download, media search, media check,
-# subtitle check and check-local skip harnesses, plus
+# subtitle check and check-local skip harnesses, plus the Tdarr flow's tests that need only Node,
 # ShellCheck, yamllint, Compose, promtool, Loki and actionlint when they are on PATH. With podman
 # or Docker, the host scripts' harnesses also run in ci/test's pinned Debian 12 image with mawk,
 # the Pi's awk; under GitHub Actions ci/test runs them instead. CI's ci/lint runs it twice, in the
@@ -99,6 +99,8 @@ check "subtitle check harness" python3 scripts/ci/subtitle-check-test.py
 # show up. Then its list against the pages.
 check "app settings harness" python3 scripts/ci/app-settings-test.py
 check "app settings pages" python3 host/app-settings.py --pages
+# The Tdarr flow: its settings, choices and plans, and whether blocks/ is what src/ makes.
+optional node "Tdarr flow" node tdarr-flow/test/0-rules.cjs
 # How this script records the tools it could not find.
 check "check-local skip harness" bash scripts/ci/check-local-skip-test.sh
 # The harnesses above once more in Debian 12, with mawk, the Pi's awk, in podman or Docker.

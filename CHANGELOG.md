@@ -33,8 +33,22 @@ sudo /srv/jelly-stack/host/download-guard.py --on
 **Before a `--rollback` to a release without the guard,** run `download-guard.py --off`.
 Otherwise the downloads it has paused stay paused.
 
+**The Tdarr flow needs two steps of yours,** because Tdarr keeps its flows and variables in its own
+database:
+
+1. Before the install, stop the conversions, and set the variables of
+   [docs/apps/tdarr.md](docs/apps/tdarr.md#setting-it-up-again) in each library. The flow's own
+   defaults are English only.
+2. After it, import both files again and let the conversions go on
+   ([docs/apps/tdarr-flow.md](docs/apps/tdarr-flow.md#bring-it-into-tdarr)).
+
+A film never gets lost on the way: with the old flows the job stops, and the original stays. After a
+`--rollback`, import the old flows again.
+
 ### Added
 
+- The conversion flow for Tdarr is part of this repository, in `tdarr-flow/`, with its tests and a
+  guide ([docs/apps/tdarr-flow.md](docs/apps/tdarr-flow.md)). It works in any Tdarr.
 - `youtube-worker` files a video only while a marker file is on the media disk. Without the disk,
   videos would otherwise land on the system disk. The hourly media check says when the marker is
   missing.
@@ -56,6 +70,10 @@ Otherwise the downloads it has paused stay paused.
 - qBittorrent reads each finished download once more and fetches damaged pieces again. Sonarr and
   Radarr wait for that ([docs/apps/qbittorrent.md](docs/apps/qbittorrent.md#the-other-settings)).
 - The media search and the picture check start nothing new while the downloads are paused.
+- Tdarr takes the blocks of its flow from this repository, read-only. A release changes them, and a
+  rollback brings the old ones back.
+- The flow's setting `test_mode` is called `keep_original`, and `test_folder` is `result_folder`. If
+  an old name is still set, the job stops before it begins and says so.
 - Pi-hole's upstream servers and DNSSEC now stand in `docker-compose.yml`, so that a rebuilt host
   resolves names at once. Its page can no longer change them.
 - Pi-hole keeps its query log for 30 days instead of 91. It deletes the older entries in its first

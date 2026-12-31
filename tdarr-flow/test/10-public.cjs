@@ -1,0 +1,24 @@
+// Test 10: the values the forms come with, settings that have a new name, flows that are older than the blocks, and
+// blocks that are replaced while a film is on its way.   node 10-public.cjs [WORD IN THE NAME]
+const fs=require('fs'),path=require('path');const {say,walk,S}=require('./walk.cjs');const {readAll,collect,SETTINGS}=require('../src/settings.js');
+const src=S+'/h/src/',root=S+'/n10',only=process.argv[2];fs.rmSync(root,{recursive:true,force:true});let k=0,bad=0,all=0;
+const todo=[];const test=(name,run)=>{if(!only||name.includes(only))todo.push([name,run])};
+const film=(from,...beside)=>{const d=`${root}/${++k}/`;fs.mkdirSync(d,{recursive:true});const f=d+'Film'+path.extname(from);fs.copyFileSync(src+from,f);beside.forEach((l)=>fs.writeFileSync(`${d}Film.${l}.srt`,`1\n00:00:01,000 --> 00:00:02,000\n${l}\n`));return f};
+const same=(f,from)=>fs.existsSync(f)&&fs.readFileSync(f).equals(fs.readFileSync(src+from));
+const text=(r)=>r.reports.join(' | ')+(r.error?' ERR '+r.error.message:'');
+
+test('defaults: English sound and subtitles, nothing beside a film goes, no app, no folder',()=>{const s=readAll({});return[[s.sound_languages.join()==='eng',s.sound_languages],[s.subtitle_languages.join()==='eng,unmarked'||s.subtitle_languages.length===2,s.subtitle_languages],[s.other_subtitles==='keep',s.other_subtitles],[s.app==='none',s.app],[s.review_folder==='',s.review_folder],[s.keep_original===false,s.keep_original]]});
+test('defaults: a film with English and German keeps English, and German files beside it stay',async()=>{const f=film('twolang.mkv','de','fr');const r=await walk(f,{plain:true});const snd=r.file.ffProbeData.streams.filter(s=>s.codec_type==='audio').map(s=>s.tags.language).join();const left=fs.readdirSync(path.dirname(f)).filter(n=>/\.srt$/.test(n)).join();return[[r.outcome==='done',r.outcome+text(r)],[snd==='eng',snd],[left==='Film.de.srt,Film.fr.srt',left]]});
+for(const[old,now]of[['test_mode','keep_original'],['test_folder','result_folder']])for(const kind of['library','global'])for(const value of['true','false'])
+ test(`the old name ${old} as a ${kind} variable, ${value}`,async()=>{const f=film('fits.mp4');const o=kind==='library'?{set:{[old]:value}}:{global:{[old]:value}};const r=await walk(f,o);return[[r.outcome==='failed',r.outcome],[same(f,'fits.mp4'),'the film is another one'],[r.logs.join().includes(`"${old}" has the name "${now}" now`),r.logs.slice(-3).join()],[!r.visited.includes('look'),'it went on: '+r.visited]]});
+test('a flow that still has the old name in its form',()=>{let e='';try{collect('setSaving',{inputs:{test_mode:'false'},variables:{},jobLog(){}})}catch(x){e=x.message}return[[/Import both flows again/.test(e),e]]});
+test('the other forms do not mind the old name twice',()=>{const args={inputs:{},userVariables:{library:{test_mode:'true'}},variables:{},jobLog(){}};let e='';for(const f of new Set(SETTINGS.map(s=>s.form))){try{collect(f,args)}catch(x){e+=f+' '}}return[[e==='setSaving ',e]]});
+
+// The blocks change in front of this step: what the steps before it wrote down has another number.
+const STEPS=['tracks','measure','sound','subtitles','picture','encoder','command','try','check','aside','replace'];
+for(const at of STEPS)for(const layout of[1,undefined,3])test(`new blocks from "${at}" on, number ${layout}`,async()=>{const f=film('allsubs.mkv','en');const before=fs.readdirSync(path.dirname(f)).join();
+ const r=await walk(f,{set:{picture:'always'},onStep:(key,args)=>{if(key===at)args.variables.jelly.layout=layout}});const now=fs.readdirSync(path.dirname(f)).filter(n=>n!=='.tdarr-aside').join();
+ return[[r.outcome==='failed',r.outcome],[same(f,'allsubs.mkv'),'the film is another one'],[now===before,now],[/were updated while this film was on its way/.test(text(r)),text(r)],[r.visited.filter(v=>v==='again').length===1&&!r.visited.includes('jump'),r.visited.join()]]});
+test('new blocks from "back" on: the new film and its subtitles are in their place',async()=>{const f=film('allsubs.mkv','en');const r=await walk(f,{onStep:(key,args)=>{if(key==='back')args.variables.jelly.layout=1}});const left=fs.readdirSync(path.dirname(f)).filter(n=>n!=='.tdarr-aside').join();return[[r.outcome==='done',r.outcome+text(r)],[left==='Film.en.srt,Film.mp4',left]]});
+test('new blocks after the encode failed',async()=>{const f=film('fits.mp4');const r=await walk(f,{set:{picture:'always'},breakAt:'run',onStep:(key,args)=>{if(key==='again')args.variables.jelly.layout=1}});return[[r.outcome==='failed'&&same(f,'fits.mp4'),r.outcome],[r.visited.filter(v=>v==='run').length===1,r.visited.join()]]});
+(async()=>{for(const[name,run]of todo){all++;let res;try{res=await run()}catch(e){res=[[false,e.stack]]}const no=res.filter(([ok])=>!ok);if(no.length)bad++;say((no.length?'BAD ':'ok  ')+name+no.map(([,t])=>'\n   >> '+String(t).slice(0,500)).join(''))}say(`${all} cases, ${bad} bad`);process.exit(bad?1:0)})();

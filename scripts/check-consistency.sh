@@ -171,6 +171,17 @@ expect_equal "prometheus/prometheus.yml qbittorrent target port" \
 expect_equal "host/media-search.py qbittorrent port" \
   "$(sed -n "s/^PORT = .*'qbittorrent': \([0-9]*\).*/\1/p" host/media-search.py)" "$QBT_PORT"
 
+# The Tdarr flow writes its mark into every film it makes, and the picture check judges such a film
+# in another way. Only the version behind the mark may change without the picture check.
+FLOW_MARK="$(sed -n "s/^const MARK = '\(.*\), version [0-9]*'.*/\1/p" tdarr-flow/src/film.js)"
+expect_equal "host/picture-check.py mark of the Tdarr flow" \
+  "$(sed -n "s/^MARK = '\(.*\)'\$/\1/p" host/picture-check.py)" "$FLOW_MARK"
+# Tdarr's nodes fetch the blocks from the server, so one service mounts them, read-only, and in the
+# folder whose name the flows know.
+expect_equal "docker-compose.yml: the one mount of the Tdarr flow's blocks" \
+  "$(awk '/^  [a-z-]+:$/ { service = $1 } /tdarr-flow/ && /^ +- / { print service, $2 }' docker-compose.yml)" \
+  'tdarr: ${DOCKERCONFDIR}/tdarr-flow/blocks:/app/server/Tdarr/Plugins/FlowPlugins/LocalFlowPlugins/jelly:ro'
+
 # -------------------------------------------------------
 # What cron and systemd run, and where their logs go. Each check first runs on built-in bad
 # samples and must find the fault there, so a pattern that stops matching cannot pass on nothing.
@@ -1051,8 +1062,8 @@ expect_equal "ci/lint: one install of yamllint" "$(grep -cE 'yamllint==[0-9.]+' 
 
 # ci/lint runs check-local.sh once in the runner's locale and once under en_US.UTF-8, both with
 # REQUIRE_TOOLS exported, so a missing ShellCheck or yamllint fails CI instead of skipping.
-expect_equal "ci/lint: exports REQUIRE_TOOLS='shellcheck yamllint'" \
-  "$(grep -cxE "export PATH REQUIRE_TOOLS='shellcheck yamllint'" ci/lint)" 1
+expect_equal "ci/lint: exports REQUIRE_TOOLS='shellcheck yamllint node'" \
+  "$(grep -cxE "export PATH REQUIRE_TOOLS='shellcheck yamllint node'" ci/lint)" 1
 expect_equal "ci/lint: check-local.sh runs once in the runner's locale" \
   "$(grep -cxE ' *bash scripts/check-local\.sh \|\| status=1' ci/lint)" 1
 expect_equal "ci/lint: check-local.sh runs once under en_US.UTF-8" \
