@@ -38,8 +38,8 @@ sudo /srv/jelly-stack/host/media-search.py --look
 sudo /srv/jelly-stack/host/media-search.py --stalled-on
 ```
 
-**The subtitle check can now repair what does not fit.** It does nothing until you ask. Let it repair
-ten files, look at the three films it names, then switch it on:
+**The subtitle check can now repair what does not fit.** It does nothing until you ask. Let it
+repair ten files, look at the three films it names, then switch it on:
 
 ```bash
 sudo /srv/jelly-stack/host/subtitle-check.py --trial 10
