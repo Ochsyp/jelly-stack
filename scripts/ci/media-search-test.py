@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Media search harness
 
-Runs host/media-search.py against stand-ins for Prowlarr, Sonarr and Radarr on 127.0.0.1, with its
+Runs host/media-search.py against stand-ins for Prowlarr, Sonarr, Radarr and qBittorrent on 127.0.0.1, with its
 files in a scratch folder and a clock the cases move. The stand-ins refuse as the real apps do: a
 wrong key gets 401, a source is tested by asking for its feed, a failed test pauses it for longer,
 and a feed without an entry in the app's categories fails that test. Needs no root, no Docker and
@@ -18,6 +18,7 @@ import os
 import pathlib
 import re
 import shutil
+import sqlite3
 import stat
 import sys
 import tempfile
@@ -33,6 +34,8 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / 'host/media-search.py'
 SCRATCH = pathlib.Path(tempfile.mkdtemp())
 KEYS = {'prowlarr': 'made-up-key-p', 'sonarr': 'made-up-key-s', 'radarr': 'made-up-key-r'}
+LOGIN = {'username': 'made-up-user', 'password': 'made-up-password'}
+CATEGORY = {'sonarr': 'tv-sonarr', 'radarr': 'radarr'}
 TITLE = 'Made Up Title'      # in every answer of the stand-ins, and never in the log
 GB = 10**9
 failures = 0
@@ -63,6 +66,12 @@ class World:
         self.no_lists = set()               # apps that do not give the list of what is below the target
         self.asked, self.commands, self.removed = [], [], []
         self.down, self.hang = set(), set()
+        self.torrents = {}                  # what qBittorrent has, by hash
+        self.received = 1000                # what it has received in all since it started
+        self.line = 'connected'
+        self.grabs = {'sonarr': set(), 'radarr': set()}     # the downloads an app has noted a grab for
+        self.reads = 0                      # how often qBittorrent gave a list
+        self.meanwhile = None               # what happens between the first and the second list
         self.cut = set()                    # apps that close the connection in the middle of an answer
 
     def site(self, who, source):
@@ -123,6 +132,8 @@ class Handler(BaseHTTPRequestHandler):
             time.sleep(3)
         if app in world.down:
             return self.answer(503, {})
+        if app == 'qbittorrent':
+            return self.qbittorrent(url.path, query, data)
         if any(k in self.path for k in KEYS.values()):
             return self.answer(400, {'message': 'a key in the address'})
         if self.headers.get('X-Api-Key') != KEYS[app]:
@@ -140,6 +151,29 @@ class Handler(BaseHTTPRequestHandler):
         self.answer(404, {})
 
     do_GET = do_POST = do_PUT = do_DELETE = handle_any
+
+    def qbittorrent(self, path, query, data):
+        """A login, then the cookie. It only ever reads for this job: the app deletes."""
+        world = self.world
+        if path == '/api/v2/auth/login':
+            good = dict(urllib.parse.parse_qsl(data.decode())) == LOGIN
+            self.send_response(200)
+            if good:
+                self.send_header('Set-Cookie', 'SID=made-up-cookie; HttpOnly')
+            self.send_header('Content-Length', '3')
+            self.end_headers()
+            return self.wfile.write(b'Ok.')
+        if 'made-up-cookie' not in (self.headers.get('Cookie') or ''):
+            return self.answer(403, {})
+        if path == '/api/v2/transfer/info':
+            return self.answer(200, {'dl_info_data': world.received, 'connection_status': world.line, 'dht_nodes': 0})
+        if path == '/api/v2/torrents/info':
+            world.reads += 1
+            if world.reads > 1 and world.meanwhile:
+                world.meanwhile()
+            wanted = query.get('hashes')
+            return self.answer(200, [t for h, t in world.torrents.items() if not wanted or h in wanted.split('|')])
+        self.answer(405, {})
 
     def prowlarr(self, app, method, part, query, body):
         world = self.world
@@ -181,6 +215,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.answer(400, [{'errorMessage': 'Query successful, but no results in the configured categories'}])
         if (method, part) == ('GET', ['queue']):
             return self.answer(200, {'totalRecords': len(world.queue[app]), 'records': world.queue[app]})
+        if (method, part) == ('GET', ['history']):
+            rows = [{'eventType': 'grabbed', 'downloadId': i, 'sourceTitle': TITLE} for i in sorted(world.grabs[app])] + [
+                {'eventType': 'downloadFolderImported', 'downloadId': 'D77', 'sourceTitle': TITLE}]
+            rows = [r for r in rows if r['downloadId'] == query.get('downloadId')]
+            return self.answer(200, {'totalRecords': len(rows), 'records': rows})
         if (method, part) == ('GET', ['wanted', 'missing']):
             if query.get('monitored') != 'true':
                 return self.answer(400, {})
@@ -207,13 +246,15 @@ class Handler(BaseHTTPRequestHandler):
             if not hit:
                 return self.answer(404, {})
             world.queue[app] = [r for r in world.queue[app] if r['downloadId'] != hit[0]['downloadId']]
+            if query['removeFromClient'] == 'true':
+                world.torrents.pop(hit[0]['downloadId'].lower(), None)
             world.removed.append((hit[0]['downloadId'], query))
             return self.answer(200, {})
         self.answer(405, {})
 
 
 PORTS = {}
-for name in KEYS:
+for name in (*KEYS, 'qbittorrent'):
     server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
     server.app, server.daemon_threads = name, True
     PORTS[name] = server.server_address[1]
@@ -249,6 +290,18 @@ real_address = job.address
 job.address = lambda app: 'http://127.0.0.1:%d' % PORTS[app]
 job.free_bytes = lambda: 257 * GB
 job.TIMEOUT = 1
+real_pictures = job.pictures
+
+
+def pictures():
+    """The picture check, which talks to qBittorrent, pointed here too."""
+    module = real_pictures()
+    module.APP_DB = str(SCRATCH / 'srv/jelly-stack/%s/%s.db')
+    module.media.address, module.media.TIMEOUT = job.address, 1
+    return module
+
+
+job.pictures = pictures
 job.TEST_TIMEOUT = 2
 SATURDAY = datetime.datetime(2026, 12, 26, 7, 20)
 clock = [SATURDAY]
@@ -266,6 +319,13 @@ def fresh(on=True):
     for app, key in KEYS.items():
         (SCRATCH / 'srv/jelly-stack' / app).mkdir(parents=True)
         (SCRATCH / 'srv/jelly-stack' / app / 'config.xml').write_text('<Config><ApiKey>%s</ApiKey></Config>' % key)
+        if app != 'prowlarr':
+            db = sqlite3.connect(SCRATCH / 'srv/jelly-stack' / app / (app + '.db'))
+            db.execute('create table DownloadClients(Id integer primary key, Implementation, Enable, Settings)')
+            db.execute("insert into DownloadClients values (1, 'QBittorrent', 1, ?)", (json.dumps(dict(
+                LOGIN, **{'tvCategory' if app == 'sonarr' else 'movieCategory': CATEGORY[app]})),))
+            db.commit()
+            db.close()
     job.free_bytes = lambda: 257 * GB
     clock[0] = SATURDAY
     if on:
@@ -283,6 +343,7 @@ def run(*args, hours=0):
     run.log = (log.read_text() if log.exists() else '')[len(before):]
     run.out = out.getvalue()
     everything.append(run.out + run.log)
+    world.reads, world.meanwhile = 0, None
     return status
 
 
@@ -765,11 +826,11 @@ check('during an unfinished install it stands still', run() == 0 and not world.a
 
 fresh()
 import fcntl
-held = open(job.LOCKFILE, 'w')
-fcntl.flock(held, fcntl.LOCK_EX)
+taken = open(job.LOCKFILE, 'w')
+fcntl.flock(taken, fcntl.LOCK_EX)
 world.paused['prowlarr'] = {1}
 check('only one run at a time', run() == 0 and not world.asked and not run.log, (world.asked, run.log))
-held.close()
+taken.close()
 
 # --- the switch ------------------------------------------------------------------------------------
 fresh(on=False)
@@ -796,9 +857,293 @@ run(hours=48)
 check('--off stops it', (len(world.asked), len(world.commands)) == asked, world.asked)
 check('any other option is refused', run('--now') == 64 and run('--on', '--off') == 64 and run('--look', '--better-on') == 64, run.out)
 
+# --- downloads that stand still --------------------------------------------------------------------
+STATE = SCRATCH / 'var/lib/jelly-stack/media-search/state.json'
+
+
+def still(n, app='sonarr', state='stalledDL', items=1, queue=True, grab=True, **more):
+    """A download that has begun and stands still: in qBittorrent, in the app's queue and in its history."""
+    world.torrents['d%d' % n] = dict({'hash': 'd%d' % n, 'name': TITLE, 'state': state, 'category': CATEGORY[app], 'tags': '', 'downloaded': 5 * GB,
+                                      'time_active': 1000,      # as the real one: it does not move while nothing happens
+                                      'progress': .375, 'amount_left': 8 * GB, 'added_on': 1790000000 + n}, **more)
+    if queue:
+        world.queue[app] += entry(app, n, items=items)
+    if grab:
+        world.grabs[app].add('D%d' % n)
+
+
+def stands(on=True):
+    """A quiet world with the switch for downloads that stand still."""
+    fresh()
+    quiet_week()
+    if on:
+        run('--stalled-on')
+
+
+def wait(hours, traffic=True, args=()):
+    """Time goes by for qBittorrent too, then a run."""
+    world.received += traffic
+    return run(*args, hours=hours)
+
+
+def counted(n):
+    return json.loads(STATE.read_text())['stalled'].get('d%d' % n, {}).get('hours')
+
+
+def aged(*numbers, hours=job.STILL_DAYS * 24):
+    """As if these downloads had been counted for so long."""
+    run()
+    state = json.loads(STATE.read_text())
+    for n in numbers:
+        state['stalled']['d%d' % n]['hours'] = hours
+    STATE.write_text(json.dumps(state))
+
+
+gone = lambda: [r[0] for r in world.removed]
+
+check('a download may stand still for 14 days', job.STILL_DAYS == 14, job.STILL_DAYS)
+stands()
+still(1)
+still(2, 'radarr')
+still(3)
+for n in range(55):
+    wait(6)
+    if n == 10:
+        world.torrents['d3']['downloaded'] += 1
+check('nothing goes before 14 days are over', gone() == [] and counted(1) == 54 * 6, (gone(), counted(1)))
+check('one byte starts the count again', counted(3) == 43 * 6, counted(3))
+wait(6)
+wait(5)
+check('not even an hour before', gone() == [], (gone(), counted(1)))
+wait(3)
+check('after 14 days without data they go, in both apps', sorted(gone()) == ['D1', 'D2'], (gone(), run.log))
+check('with their data, the release blocked, and no search by the app', [r[1] for r in world.removed] == [
+    {'removeFromClient': 'true', 'blocklist': 'true', 'skipRedownload': 'true'}] * 2 and 'd1' not in world.torrents, world.removed)
+check('one line for each, with the share that was there', 'Removed a download in Sonarr that received nothing for 14 days, and blocked that release. 37 % of it was there. 1 of 3 today.' in run.log
+      and 'in Radarr that received nothing' in run.log and '2 of 3 today' in run.log, run.log)
+check('no search started for it in the same run', world.commands == [], world.commands)
+check('what is gone is forgotten', counted(1) is None and counted(3) is not None, STATE.read_text())
+
+stands()
+still(1)
+aged(1)
+world.missing['sonarr'] = [{'id': 900100, 'seriesId': 1, 'seasonNumber': 1, 'title': TITLE, 'series': {'seriesType': 'standard'}}]
+run()
+check('a missing episode was waiting for that download', gone() == ['D1'] and world.commands == [], (gone(), world.commands))
+run(hours=3)
+check('and is searched for in the next run', world.commands == [{'name': 'EpisodeSearch', 'episodeIds': [900100]}], world.commands)
+
+# What adds to the count, and what does not.
+def adds(what, hours, change=lambda: None, gap=6, traffic=True):
+    stands()
+    still(1)
+    wait(6)
+    change()
+    wait(gap, traffic)
+    check(what, counted(1) == hours, (counted(1), run.log))
+
+
+adds('six hours between two runs count as six', 6)
+adds('a job that did not run for five days counts seven hours', 7, gap=120)
+adds('time in the queue does not count', 0, lambda: world.torrents['d1'].update(state='queuedDL'))
+adds('time in which it is checked does not count', 0, lambda: world.torrents['d1'].update(state='checkingDL'))
+adds('without the list of its files it counts too', 6, lambda: world.torrents['d1'].update(state='metaDL'))
+adds('while no source works nothing counts', 0, lambda: (world.paused.update(prowlarr={1, 2, 3}), world.dead.update({1, 2, 3})))
+adds('without Prowlarr nobody knows whether one works', 0, lambda: world.down.add('prowlarr'))
+adds('while the guard holds the downloads nothing counts', 0, lambda: guard('{"paused": "a disk is full"}'))
+adds('without a connection nothing counts', 0, lambda: setattr(world, 'line', 'disconnected'))
+adds('a firewall in between says nothing', 6, lambda: setattr(world, 'line', 'firewalled'))
+adds('numbers that went back are no new data', 6, lambda: world.torrents['d1'].update(downloaded=4 * GB))
+adds('added anew it starts again', 0, lambda: world.torrents['d1'].update(added_on=1))
+
+stands()
+still(1)
+for _ in range(16):
+    wait(6, traffic=False)
+check('when nothing at all arrives for 3 days, the connection is the fault', 60 <= counted(1) <= 72, counted(1))
+before = counted(1)
+wait(6)
+wait(6)
+check('with the first data for any download it goes on', counted(1) == before + 6, (before, counted(1)))
+aged(1)
+for _ in range(13):
+    wait(6, traffic=False)
+check('and it is not removed meanwhile', gone() == ['D1'], gone())     # the first run, before the 3 days were over
+stands()
+still(1)
+for _ in range(13):
+    wait(6, traffic=False)
+aged(1)
+wait(6, traffic=False)
+check('nothing is removed while the connection is the fault', gone() == [], (gone(), run.log))
+world.received = 5
+run(hours=1)
+check('a restart of qBittorrent that brought data ends that', gone() == ['D1'], (gone(), run.log))
+
+# Without the list of its files, a download in the queue has 0 bytes left, like a finished one.
+stands()
+still(1, state='metaDL', amount_left=0, downloaded=0, progress=0)
+for _ in range(3):
+    wait(6)
+world.torrents['d1']['state'] = 'queuedDL'
+wait(6)
+check('in the queue without the list of its files: the count stays', counted(1) == 12, counted(1))
+
+# The download guard and the user's own stop.
+stands()
+still(1)
+for _ in range(3):
+    wait(6)
+world.torrents['d1'].update(state='stoppedDL', tags='mine, low-disk')
+wait(6)
+check('stopped by the download guard: the count stays where it was', counted(1) == 12, counted(1))
+world.torrents['d1'].update(state='stalledDL', tags='')
+wait(6)
+check('nor does the time in which it was started again', counted(1) == 12, counted(1))
+wait(6)
+check('and goes on afterwards', counted(1) == 18, counted(1))
+for what, change in (('stopped by you', {'state': 'stoppedDL'}), ('with the tag keep', {'tags': 'mine, keep'}), ('without an app\'s category', {'category': ''}), ('with a category of yours', {'category': 'mine'}),
+                     ('held back by the picture check', {'category': '', 'tags': 'picture-check'}), ('given back by it a moment ago', {'tags': 'picture-check'}), ('finished', {'state': 'stalledUP', 'amount_left': 0})):
+    stands()
+    still(1)
+    aged(1)
+    world.torrents['d1'].update(change)
+    wait(6)
+    check('%s: it stays, and the count is gone' % what, gone() == [] and counted(1) is None, (gone(), counted(1)))
+stands()
+still(1)
+aged(1)
+world.torrents['d1'].update(state='stoppedDL', tags='low-disk')
+guard('{"paused": "a disk is full"}')
+wait(6)
+check('due, but the guard holds it: it stays', gone() == [] and counted(1) == 336, (gone(), counted(1)))
+stands()
+still(1)
+aged(1)
+held(('sonarr 900100', {'started': '2026-12-01'}))
+wait(6)
+check('the picture check started it and has not held it back: it stays', gone() == [], gone())
+
+# The removal.
+stands()
+for n in range(1, 6):
+    still(n)
+aged(1, 2, 3, 4, 5)
+state = json.loads(STATE.read_text())
+state['stalled']['d4']['hours'] = 900
+STATE.write_text(json.dumps(state))
+run()
+check('at most 3 a day, the longest first', gone()[0] == 'D4' and len(gone()) == 3 and '3 of 3 today' in run.log, gone())
+run(hours=3)
+check('and no more on that day', len(gone()) == 3, gone())
+run(hours=24)
+check('the rest on the next day', len(gone()) == 5, gone())
+
+stands()
+still(1, items=9)
+aged(1)
+run()
+check('a season in one download goes once', gone() == ['D1'] and world.queue['sonarr'] == [], gone())
+
+for what, more in (('not in the app\'s queue', {'queue': False}), ('without a note of its grab, so that it could not be blocked', {'grab': False})):
+    stands()
+    still(1, **more)
+    aged(1)
+    run()
+    check(what + ': it stays', gone() == [] and 'd1' in world.torrents and '[ERROR]' not in run.log, (gone(), run.log))
+    run('--look')
+    check(what + ': --look says so', 'it stays' in run.out, run.out)
+
+for what, change in (('data arrives', {'downloaded': 6 * GB}), ('you stop it', {'state': 'stoppedDL'}), ('you give it the tag keep', {'tags': 'keep'}), ('you take it from the app', {'category': ''})):
+    stands()
+    still(1)
+    aged(1)
+    world.meanwhile = lambda: world.torrents['d1'].update(change)
+    run()
+    check('%s just before the removal: it stays' % what, gone() == [] and '[ERROR]' not in run.log, (gone(), run.log))
+
+for what, change in (('Sonarr is down', lambda: world.down.add('sonarr')), ('qBittorrent is down', lambda: world.down.add('qbittorrent')), ('qBittorrent refuses the login', lambda: LOGIN.update(password='another'))):
+    stands()
+    still(1)
+    still(2, 'radarr')
+    aged(1, 2)
+    change()
+    run()
+    LOGIN['password'] = 'made-up-password'
+    check('%s: a warning, and the rest of the run goes on' % what, '[WARN]' in run.log and '[ERROR]' not in run.log and 'Run finished' in run.log and 'D1' not in gone(), run.log)
+    check('%s: the count is kept' % what, counted(1) == 336, counted(1))
+    world.down.clear()
+    run()
+    check('%s: the next run removes it' % what, 'D1' in gone(), (gone(), run.log))
+
+stands()
+still(1)
+still(2, 'radarr')
+aged(1, 2)
+db = sqlite3.connect(SCRATCH / 'srv/jelly-stack/radarr/radarr.db')
+db.execute('update DownloadClients set Enable = 0')
+db.commit()
+db.close()
+run()
+check('an app without qBittorrent: the other one goes on, and its own count is kept', gone() == ['D1'] and counted(2) == 336, (gone(), run.log))
+check('and the log names it', 'Radarr gives no login for qBittorrent' in run.log and '[ERROR]' not in run.log, run.log)
+
+for what, change in (('no source works', lambda: (world.paused.update(prowlarr={1, 2, 3}), world.dead.update({1, 2, 3}))), ('the downloads are paused', lambda: guard('{"paused": "a disk is full"}')),
+                     ('qBittorrent has no connection', lambda: setattr(world, 'line', 'disconnected'))):
+    stands()
+    still(1)
+    aged(1)
+    change()
+    run()
+    check('%s: nothing goes' % what, gone() == [], gone())
+    run('--look')
+    check('%s: --look says why' % what, 'None goes now: ' + what in run.out and 'it would go' not in run.out, run.out)
+
+# The switches.
+stands(on=False)
+still(1)
+aged(1)
+wait(6)
+check('without its switch it counts, removes nothing, and says what it would do', gone() == [] and counted(1) == 342 and 'Would remove 1 download that received nothing for 14 days; --stalled-on switches that on.' in run.log, run.log)
+run('--stalled-on')
+check('--stalled-on says so', 'on' in run.out, run.out)
+run('--off')
+wait(6)
+check('with the media search off it only counts', gone() == [] and counted(1) == 348, (gone(), counted(1)))
+run('--stalled-on')
+check('--stalled-on says when the media search itself is off', '--on' in run.out.replace('--stalled-on', ''), run.out)
+before = STATE.read_text()
+wait(6, args=['--look'])
+check('--look names it by its number, app, day, share and time, and changes nothing',
+      re.search(r'1\. Sonarr, added \d{4}-\d\d-\d\d, 37 % there, 14 of 14 days without data', run.out) and STATE.read_text() == before and gone() == [] and not run.log, run.out)
+run('--on')
+run('--stalled-off')
+run()
+check('--stalled-off stops it', gone() == [], gone())
+stands()
+still(1)
+still(2)
+aged(1, hours=30)
+run('--look')
+check('--look leaves out what has waited for less than a day', '1. Sonarr' in run.out and '2. Sonarr' not in run.out and '1 of 14 days' in run.out, run.out)
+
+stands()
+still(1)
+aged(1)
+STATE.write_text('{"broken')
+run()
+check('a damaged state starts the count again', gone() == [] and counted(1) == 0 and '[ERROR]' not in run.log, run.log)
+stands()
+state = json.loads(STATE.read_text())
+del state['stalled'], state['traffic'], state['cleared']
+STATE.write_text(json.dumps(state))
+still(1)
+run()
+check('the state of the release before is read on, and counting starts', counted(1) == 0 and '[ERROR]' not in run.log, run.log)
+
 # --- secrets, titles, rights -----------------------------------------------------------------------
 text = '\n'.join(everything) + ''.join(p.read_text() for p in (SCRATCH / 'var').rglob('*') if p.is_file())
-check('no key in a log, on the terminal or in the state', not any(k in text for k in KEYS.values()))
+check('no key in a log, on the terminal or in the state', not any(k in text for k in (*KEYS.values(), 'made-up-password', 'made-up-user', 'made-up-cookie')))
 check('no title in a log, on the terminal or in the state', TITLE not in text)
 check('the state folder is for root only', stat.S_IMODE(os.stat(job.STATEDIR).st_mode) == 0o700, oct(os.stat(job.STATEDIR).st_mode))
 

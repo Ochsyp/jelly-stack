@@ -250,6 +250,17 @@ class Job:
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             return []
 
+    def removed(self):
+        """How many downloads that stood still the media search has removed since yesterday: nothing on most days."""
+        try:
+            with open(media.STATEDIR + '/state.json') as f:
+                times = json.load(f)['cleared']
+            yesterday = (now() - datetime.timedelta(days=1)).isoformat()
+            count = sum(x > yesterday for x in times)
+            return ['Old downloads removed: %d.' % count] if count else []
+        except (OSError, ValueError, KeyError, TypeError):
+            return []
+
     def daily_line(self):
         n = self.numbers
 
@@ -268,7 +279,7 @@ class Job:
         else:
             parts.append('Sources: not known.')
         parts.append('Tdarr: %d done, %d waiting.' % (n['tdarr_done'], n['tdarr_waiting']) if 'tdarr_done' in n else 'Tdarr: not known.')
-        parts += self.pictures()
+        parts += self.pictures() + self.removed()
         parts.append('Free for downloads: %s.' % ('%d GB' % n['free_gb'] if 'free_gb' in n else 'not known'))
         if media.downloads_paused():
             parts.append('The downloads are paused.')

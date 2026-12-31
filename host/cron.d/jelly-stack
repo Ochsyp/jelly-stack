@@ -72,6 +72,7 @@
 # Media search seven times a day, away from the backup at 03:00 and the updates from 04:55 on: it
 # wakes sources Prowlarr, Sonarr and Radarr have paused, removes downloads of 0 bytes, searches once
 # a week for what is missing, and once in 30 days for a better version of what is below the target.
+# It also removes downloads that have received nothing for 14 days.
 # It writes its own media-search.log, and only says what it would do until it is switched on
 # (docs/host.md). Its own lock only: it changes nothing in Docker.
 20 1,7,10,13,16,19,22 * * * root /srv/jelly-stack/host/media-search.py

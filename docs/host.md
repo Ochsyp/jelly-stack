@@ -24,7 +24,7 @@ excluded by `.gitignore` and never leaves the host.
 | Every 5 minutes | `pihole-exporter-watchdog.sh` and the cron heartbeat |
 | Every 5 minutes, at :01, :06 and so on | `mount-watchdog.sh`: restarts a container that sees the empty folder under a data mount instead of the disk, with an `[ERROR]` that pages |
 | Every 5 minutes, at :02, :07 and so on | `alert-path-watchdog.sh`: posts to Discord itself when Grafana, Prometheus or Loki stop answering, or Grafana's sends fail ([alerts.md](alerts.md)) |
-| 01:20, 07:20 and every 3 hours until 22:20 | `media-search.py`: wakes paused torrent sources, clears empty downloads, searches for what is missing and for better versions; until you switch it on, it only writes ([below](#the-media-search)) |
+| 01:20, 07:20 and every 3 hours until 22:20 | `media-search.py`: wakes paused torrent sources, removes empty and stalled downloads, searches for missing items and better versions; until you switch it on, it only writes ([below](#the-media-search)) |
 | 01:50, 07:50 and every 3 hours until 22:50 | `picture-check.py`: finds films with missing scenes, without sound, with wrong colours or with far too little data, and fetches better ones; until you switch it on, it only writes ([below](#the-picture-check)) |
 | Every hour, at :00 | `media-check.py`: only reads, and notes what needs a hand, the numbers of Grafana's home page and, at 08:00, the daily line ([below](#the-media-check)) |
 | Every 5 minutes, at :03, :08 and so on | `download-guard.py`: pauses the downloads while a disk is nearly full; until you switch it on, it only writes ([below](#the-download-guard)) |
@@ -72,7 +72,7 @@ runs is tracked with its executable bit, and that every host log has an Alloy ta
 ## The media search
 
 Sonarr and Radarr take new releases by themselves. They do not look again for what they once missed,
-and a source they paused after failures can stay paused for days. `host/media-search.py` does four
+and a source they paused after failures can stay paused for days. `host/media-search.py` does five
 things about that, in this order:
 
 1. **Paused sources:** it tests each one, first in Prowlarr, then in Sonarr or Radarr where the app
@@ -85,6 +85,8 @@ things about that, in this order:
 4. **Better versions:** it searches for what is below the target quality of its profile, each once in
    30 days. Where every file of a season is below, one search covers the season; elsewhere each
    episode has its own. This part has a switch of its own.
+5. **Downloads that stand still:** it removes what has received nothing for 14 days
+   ([below](#downloads-that-stand-still)). This part has a switch of its own too.
 
 The first round starts with the first run after you switch it on.
 
@@ -112,6 +114,40 @@ keeps up with new files.
 | `sudo /srv/jelly-stack/host/media-search.py --off` | It only writes down again. Downloads that run go on |
 | `sudo /srv/jelly-stack/host/media-search.py --better-on` | From the next run on it also searches for better versions |
 | `sudo /srv/jelly-stack/host/media-search.py --better-off` | It no longer does. Downloads that run go on |
+| `sudo /srv/jelly-stack/host/media-search.py --stalled-on` | From the next run on it also removes downloads that stand still |
+| `sudo /srv/jelly-stack/host/media-search.py --stalled-off` | It no longer does. It goes on counting their days |
+
+### Downloads that stand still
+
+A torrent without anyone who has the rest of it never ends. The media search deletes such a download with
+the data that is there, and Sonarr or Radarr blocks the release. The library does not change.
+
+**How the 14 days are counted:** qBittorrent itself says how much a download has received. The time
+between two runs counts when it was neither stopped nor in the queue at both of them. The days begin
+with the first run that sees it, also before you switch this on. Time does not count while:
+
+- no torrent source works, or the download guard has paused the downloads;
+- qBittorrent has no connection, or has received nothing for 3 days for any download. Then the
+  connection is the fault, not the download.
+
+**What stays:**
+
+- a download that you stopped, one with the tag `keep`, and one you started by hand in qBittorrent;
+- one the [picture check](#the-picture-check) started. It ends its own after 7 days;
+- one the app has no record of, because it could not block the release.
+
+At most 3 go in a day, the longest first. No search starts at that moment. What is missing now comes up
+in the next runs of the media search, within its limits.
+
+**What goes for good:** the data that was there, also the finished episodes of a season that never
+ended as a whole.
+
+**Where you see it:** each one is a line in the log, and the daily line at 08:00 says how many went.
+`--look` lists what has received nothing for a day or more, by app, date and share. The title is in
+Sonarr or Radarr under Activity, Blocklist.
+
+**To take one back,** delete its line in the Blocklist and choose it again in the app's own search. It
+starts from nothing.
 
 ## The media check
 

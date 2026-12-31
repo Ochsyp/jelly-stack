@@ -11,6 +11,7 @@ import http.client
 import json
 import re
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -41,6 +42,18 @@ def api(path, data=None, method=None):
         return e.code, e.read().decode()
 
 
+def rows(path):
+    """A list of Prowlarr's. Right after its start it can answer /ping already, but a list with an error."""
+    until = time.monotonic() + 60
+    while True:
+        status, body = api(path)
+        if status == 200 and isinstance(body, list):
+            return body
+        if time.monotonic() > until:
+            sys.exit('FAIL  %s gave no list in 60 seconds: %s %s' % (path, status, str(body).replace(KEY, '***')[:300]))
+        time.sleep(2)
+
+
 def set_mode(mode):
     opener.open(urllib.request.Request(SITE + 'mode', mode.encode())).read()
 
@@ -54,6 +67,8 @@ def ask(source, query, mode='ok'):
     set_mode(mode)
     status, text = api('/%d/api?extended=1&apikey=%s&%s' % (source, KEY, query))
     if status != 200 or not text.startswith('<?xml'):
+        if mode in ('ok', 'ignores-id'):
+            sys.exit('FAIL  a search was not answered: %s %s' % (status, str(text).replace(KEY, '***')[:300]))
         return status, text, asked()
     entries = []
     for item in ET.fromstring(text).iter('item'):
@@ -63,7 +78,7 @@ def ask(source, query, mode='ok'):
 
 
 def add(definition, name, priority, **settings):
-    source = next(x for x in api('/api/v1/indexer/schema')[1] if x.get('definitionName') == definition)
+    source = next(x for x in rows('/api/v1/indexer/schema') if x.get('definitionName') == definition)
     source.update(name=name, priority=priority, enable=True, appProfileId=1)
     settings['baseUrl'] = SITE
     for field in source['fields']:
@@ -74,7 +89,7 @@ def add(definition, name, priority, **settings):
 
 def fresh():
     """Both sources new, so that no pause of an earlier check counts."""
-    for source in api('/api/v1/indexer')[1]:
+    for source in rows('/api/v1/indexer'):
         api('/api/v1/indexer/%d' % source['id'], method='DELETE')
     ids = []
     for status, body in (add('json-by-imdb', 'By id', 25), add('json-by-source', 'By site', 11, source='siteone')):
@@ -93,7 +108,7 @@ FILM = 't=movie&cat=2000&q=Made+Up+Film+2026'
 
 
 def answer():
-    ids = {x['name']: x['id'] for x in api('/api/v1/indexer')[1]}
+    ids = {x['name']: x['id'] for x in rows('/api/v1/indexer')}
     check('both sources are there', set(ids) == {'By id', 'By site'}, ids)
     for name, query, count in (('By id', SEASON, 230), ('By site', FILM, 2)):
         status, entries, _ = ask(ids[name], query)
@@ -137,7 +152,7 @@ def full():
     for mode in ('500', '429', 'check', 'html', 'lost-list', 'lost-field'):
         for name, source, query in zip(('by id', 'by site'), fresh(), (SEASON, FILM)):
             status, entries, _ = ask(source, query, mode)
-            paused = any(x['indexerId'] == source for x in api('/api/v1/indexerstatus')[1])
+            paused = any(x['indexerId'] == source for x in rows('/api/v1/indexerstatus'))
             check('%s: the answer "%s" pauses the source' % (name, mode), status == 429 and paused, (status, entries))
     fresh()
     status, body = add('json-by-source', 'No site', 11)
@@ -145,7 +160,7 @@ def full():
 
 
 def placeholder():
-    source = next(x for x in api('/api/v1/indexer')[1] if x['name'] == 'By id')
+    source = next(x for x in rows('/api/v1/indexer') if x['name'] == 'By id')
     next(x for x in source['fields'] if x['name'] == 'baseUrl')['value'] = 'https://indexer.example.invalid/'
     source['enable'] = False
     status, body = api('/api/v1/indexer/%d' % source['id'], source, 'PUT')

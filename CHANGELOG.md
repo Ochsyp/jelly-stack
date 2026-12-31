@@ -30,6 +30,14 @@ sudo /srv/jelly-stack/host/download-guard.py --look
 sudo /srv/jelly-stack/host/download-guard.py --on
 ```
 
+**The media search now counts how long a download receives nothing.** It removes none until you
+switch that on. Nothing is due before 14 days are over:
+
+```bash
+sudo /srv/jelly-stack/host/media-search.py --look
+sudo /srv/jelly-stack/host/media-search.py --stalled-on
+```
+
 **Before a `--rollback` to a release without the guard,** run `download-guard.py --off`.
 Otherwise the downloads it has paused stay paused.
 
@@ -62,6 +70,9 @@ has no blocks then: each film fails before it begins, and the original stays.
 - The download guard, `host/download-guard.py`: it pauses the downloads below 60 GB free, and starts
   the same ones again at 100 GB. Discord gets one message for each. It is off after the
   install ([docs/host.md](docs/host.md#the-download-guard)).
+- The media search can remove downloads that received nothing for 14 days, and block their release.
+  At most 3 a day, and it has a switch of its own
+  ([docs/host.md](docs/host.md#downloads-that-stand-still)).
 
 ### Changed
 
@@ -85,6 +96,8 @@ has no blocks then: each film fails before it begins, and the original stays.
 
 - The test of the media search no longer fails now and then on GitHub: a late answer of one case
   could change the next one.
+- The test of Prowlarr's sources waits until Prowlarr gives its lists. Right after its start it can
+  answer with an error, which failed the test on GitHub now and then.
 
 ## [4.5.0] - 2026-12-26
 
